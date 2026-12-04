@@ -421,6 +421,27 @@ test('ログツリーは親子関係を保ち、入力ログを変更しない',
     assert.deepEqual(logs, originalLogs);
 });
 
+test('予期しない応答とゾーン頂点探索のエラーを異常色で表示する', () => {
+    const { renderLogTree } = loadPageWithSearch();
+    const target = createElement();
+    renderLogTree([
+        { server: 'ns1.example', parent: null, status: 'UNEXPECTED_RESPONSE' },
+        { server: 'ns2.example', parent: null, status: 'NETWORK_ERROR' },
+        { server: 'ns3.example', parent: null, status: 'ZONE_APEX_LOOKUP_TIMEOUT' },
+        { server: 'ns4.example', parent: null, status: 'QUERY_LIMIT_EXCEEDED' }
+    ], target);
+
+    const elements = [];
+    function visit(element) {
+        elements.push(element);
+        element.children.forEach(visit);
+    }
+    visit(target);
+
+    assert.equal(elements.filter(element => element.className === 'server-status ERROR-bg status-badge').length, 4);
+    assert.equal(elements.filter(element => element.className === 'server-row ERROR-border is-root').length, 4);
+});
+
 test('verdictがゾーン頂点探索と委任追跡の結果を概要表示する', () => {
     assert.equal(renderVerdict([
         { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },

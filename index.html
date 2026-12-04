@@ -336,8 +336,8 @@
         .COLOCATED-bg { background-color: #f0ad4e; }
         .LAME-border { border-left-color: #dc3545; background-color: #fdf2f2; }
         .LAME-bg { background-color: #dc3545; }
-        .ERROR-border { border-left-color: #6c757d; }
-        .ERROR-bg { background-color: #6c757d; }
+        .ERROR-border { border-left-color: #b42318; background-color: #fdf2f2; }
+        .ERROR-bg { background-color: #b42318; }
 
         .status-badge {
             display: inline-flex;
@@ -892,7 +892,7 @@ function renderLogTree(logData, target) {
             if (node.status === 'SUCCESS') typeKey = 'SUCCESS';
             if (node.status === 'COLOCATED_DELEGATION') typeKey = 'COLOCATED';
             if (node.status && node.status.startsWith('LAME_DELEGATION')) typeKey = 'LAME';
-            if (node.status === 'ERROR' || node.status === 'NETWORK_ERROR' || node.status === 'ADDRESS_RECORD_FOUND' || node.status === 'NO_DELEGATION_FOR_QNAME' || node.status === 'ZONE_APEX_LOOKUP_TIMEOUT' || node.status === 'QUERY_LIMIT_EXCEEDED') typeKey = 'ERROR';
+            if (node.status === 'ERROR' || node.status === 'NETWORK_ERROR' || node.status === 'ADDRESS_RECORD_FOUND' || node.status === 'NO_DELEGATION_FOR_QNAME' || node.status === 'ZONE_APEX_LOOKUP_TIMEOUT' || node.status === 'QUERY_LIMIT_EXCEEDED' || node.status === 'UNEXPECTED_RESPONSE') typeKey = 'ERROR';
 
             const itemBlock = document.createElement('div');
             itemBlock.className = 'server-item-block';
