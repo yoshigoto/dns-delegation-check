@@ -110,9 +110,9 @@ test('入力検証は TLD 名を受け付けるが localhost を拒否する', (
     assert.equal(normalizeUserDomain('localhost'), '');
 });
 
-function renderVerdict(logData, parentDelegationUnavailable = false, delegationLogData = logData) {
+function renderVerdict(logData, parentDelegationUnavailable = false) {
     const { buildSummary, summaryPanel } = loadBuildSummary();
-    buildSummary(logData, parentDelegationUnavailable, delegationLogData);
+    buildSummary(logData, parentDelegationUnavailable);
     return summaryPanel.children[0].textContent;
 }
 
@@ -480,18 +480,38 @@ test('verdictがゾーン頂点探索と委任追跡の結果を概要表示す�
     assert.equal(renderVerdict([
         { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
         { status: 'NETWORK_ERROR', detail: '通信エラーです。' }
-    ]), '⚠️  要確認: 通信エラーにより委任状態を確認できません');
-
-    assert.equal(renderVerdict([
-        { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
-        { status: 'NETWORK_ERROR', detail: 'ゾーン頂点探索中の通信エラーです。' },
-        { status: 'SUCCESS', detail: '委任は正常です。' }
-    ], false, [
-        { status: 'SUCCESS', detail: '委任は正常です。' }
-    ]), '✅  正常: 正しく委任されています');
+    ]), '⚠️  要確認: 通信エラーが発生したため、委任状態を確実に確認できませんでした');
 
     assert.equal(renderVerdict([
         { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
         { status: 'COLOCATED_DELEGATION', detail: '親子同居です。' }
     ], true), '⚠️  検査対象外: 親子ゾーンが同じ権威サーバーのため、親子 NS 情報を比較しません');
+});
+
+test('ゾーン頂点探索中の通信エラーは追跡に成功しても要確認とし、通信エラー件数に含める', () => {
+    const { buildDualLogView, summaryPanel } = loadPageWithSearch();
+    const target = createElement();
+    const zoneApexLog = [
+        { server: 'ns1', parent: null, status: 'NETWORK_ERROR', detail: 'ゾーン頂点探索中のエラー: TIMEOUT' },
+        { server: 'ns2', parent: null, status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' }
+    ];
+    const traceLog = [{ server: 'ns2', parent: null, status: 'SUCCESS', detail: '委任は正常です。' }];
+    buildDualLogView(zoneApexLog, traceLog, target);
+
+    assert.equal(summaryPanel.children[0].className, 'summary-verdict warning');
+    assert.equal(summaryPanel.children[0].textContent, '⚠️  要確認: 通信エラーが発生したため、委任状態を確実に確認できませんでした');
+    const networkItem = summaryPanel.children[2].children.find(item => item.children[0].textContent === '通信エラー');
+    assert.equal(networkItem.className, 'summary-item warning');
+    assert.equal(networkItem.children[1].textContent, '1 件');
+});
+
+test('ゾーン頂点を特定できない通信エラーを日英の概要に表示する', () => {
+    const logs = [{ status: 'NETWORK_ERROR', detail: 'ゾーン頂点探索中のエラー: TIMEOUT' }];
+    assert.equal(renderVerdict(logs), '⚠️  要確認: 通信エラーが発生したため、委任状態を確実に確認できませんでした');
+
+    const { context, elements } = loadPage('en');
+    context.buildSummary(logs);
+    const verdict = elements.get('summary-panel').children[0];
+    assert.equal(verdict.className, 'summary-verdict warning');
+    assert.equal(verdict.textContent, '⚠️ Review needed: A network error prevented reliable delegation checks.');
 });
