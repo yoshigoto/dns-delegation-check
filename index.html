@@ -701,6 +701,7 @@ function buildSummary(logData, parentDelegationUnavailable = false, delegationLo
     const delegationNetworkErrors = delegationLogData.filter(item => item.status === 'NETWORK_ERROR');
     const nameServerAddressFailures = logData.filter(isNameServerAddressResolutionFailure);
     const partialNsResolutionWarnings = logData.filter(hasPartialNsResolutionWarning);
+    const unexpectedResponses = logData.filter(item => item.status === 'UNEXPECTED_RESPONSE');
     const successCount = logData.filter(item => item.status === 'SUCCESS').length;
     const missingAuthorityNsCount = logData.filter(item => item.status === 'LAME_DELEGATION_NO_AUTHORITY_NS').length;
     const maxDepthCount = logData.filter(item => item.status === 'LAME_DELEGATION_MAX_DEPTH').length;
@@ -756,6 +757,13 @@ function buildSummary(logData, parentDelegationUnavailable = false, delegationLo
                 ? (isEnglish ? String(delegationNetworkErrors.length) : `${delegationNetworkErrors.length} 件`)
                 : (isEnglish ? 'None' : 'なし'),
             tone: delegationNetworkErrors.length > 0 ? 'warning' : 'success'
+        },
+        {
+            label: isEnglish ? 'Unexpected DNS responses' : '予期しない DNS 応答',
+            value: unexpectedResponses.length > 0
+                ? (isEnglish ? String(unexpectedResponses.length) : `${unexpectedResponses.length} 件`)
+                : (isEnglish ? 'None' : 'なし'),
+            tone: unexpectedResponses.length > 0 ? 'warning' : 'success'
         }
     ];
 
@@ -776,7 +784,9 @@ function buildSummary(logData, parentDelegationUnavailable = false, delegationLo
                                     ? '⚠️ Review needed: Zone apex discovery timed out.'
                                     : delegationNetworkErrors.length > 0
                                         ? '⚠️ Review needed: A network error prevented delegation checks.'
-                                        : '⚠️ Review needed: Could not determine the zone apex.')
+                                        : unexpectedResponses.length > 0
+                                            ? '⚠️ Review needed: An unexpected DNS response prevented reliable zone apex discovery.'
+                                            : '⚠️ Review needed: Could not determine the zone apex.')
                 : (colocatedDelegation
                     ? '⚠️ Not checked: The parent and child zones use the same authoritative servers; NS records were not compared.'
                     : nameServerAddressFailures.length > 0
@@ -785,7 +795,9 @@ function buildSummary(logData, parentDelegationUnavailable = false, delegationLo
                             ? '⚠️ Issues found: Delegation data does not match.'
                             : delegationNetworkErrors.length > 0
                                 ? '⚠️ Review needed: A network error prevented delegation checks.'
-                                : '✅ Healthy: Delegation is configured correctly.')
+                                : unexpectedResponses.length > 0
+                                    ? '⚠️ Review needed: An unexpected DNS response prevented reliable delegation checks.'
+                                    : '✅ Healthy: Delegation is configured correctly.')
         : queryLimitExceeded
         ? '⚠️  要確認: DNS メッセージ送信数が上限に達したため、検査結果は不完全です'
         : !isApexDetermined
@@ -801,7 +813,9 @@ function buildSummary(logData, parentDelegationUnavailable = false, delegationLo
                 ? '⚠️  要確認: ゾーン頂点の探索がタイムアウトしたため、委任状態を確認できません'
             : delegationNetworkErrors.length > 0
                 ? '⚠️  要確認: 通信エラーにより委任状態を確認できません'
-                : '⚠️  要確認: ゾーン頂点を確定できませんでした')
+                : unexpectedResponses.length > 0
+                    ? '⚠️  要確認: 予期しない DNS 応答があり、ゾーン頂点を確実に特定できませんでした'
+                    : '⚠️  要確認: ゾーン頂点を確定できませんでした')
         : (colocatedDelegation
             ? '⚠️  検査対象外: 親子ゾーンが同じ権威サーバーのため、親子 NS 情報を比較しません'
             : nameServerAddressFailures.length > 0
@@ -810,7 +824,9 @@ function buildSummary(logData, parentDelegationUnavailable = false, delegationLo
                 ? '⚠️  異常検出: 委任に不整合があります'
             : delegationNetworkErrors.length > 0
                 ? '⚠️  要確認: 通信エラーにより委任状態を確認できません'
-                : '✅  正常: 正しく委任されています');
+                : unexpectedResponses.length > 0
+                    ? '⚠️  要確認: 予期しない DNS 応答があり、委任状態を確実に確認できませんでした'
+                    : '✅  正常: 正しく委任されています');
 
     verdict.className = `summary-verdict ${
         queryLimitExceeded ||
@@ -821,7 +837,8 @@ function buildSummary(logData, parentDelegationUnavailable = false, delegationLo
         maxDepthCount > 0 ||
         missingAuthorityNsCount > 0 ||
         partialNsResolutionWarnings.length > 0 ||
-        delegationNetworkErrors.length > 0
+        delegationNetworkErrors.length > 0 ||
+        unexpectedResponses.length > 0
             ? 'warning'
             : 'success'
     }`;

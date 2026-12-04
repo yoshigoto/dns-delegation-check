@@ -454,6 +454,16 @@ test('verdictがゾーン頂点探索と委任追跡の結果を概要表示す�
         { status: 'SUCCESS', detail: '委任は正常です。' }
     ]), '✅  正常: 正しく委任されています');
 
+    const { buildSummary, summaryPanel } = loadBuildSummary();
+    buildSummary([
+        { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
+        { status: 'SUCCESS', detail: '委任は正常です。' },
+        { status: 'UNEXPECTED_RESPONSE', detail: 'SERVFAIL が返されました。' }
+    ]);
+    assert.equal(summaryPanel.children[0].className, 'summary-verdict warning');
+    assert.equal(summaryPanel.children[0].textContent, '⚠️  要確認: 予期しない DNS 応答があり、委任状態を確実に確認できませんでした');
+    assert.equal(summaryPanel.children[2].children.at(-1).className, 'summary-item warning');
+
     assert.equal(renderVerdict([
         { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
         { status: 'LAME_DELEGATION_NO_AUTHORITY_NS', detail: '委任情報が欠落しています。' }
