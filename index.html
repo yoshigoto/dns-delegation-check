@@ -686,7 +686,7 @@ function hasPartialNsResolutionWarning(item) {
     return !!(item && item.nsResolutionWarning && Array.isArray(item.nsResolutionWarning.names) && item.nsResolutionWarning.names.length > 0);
 }
 
-function buildSummary(logData, parentDelegationUnavailable = false, delegationLogData = logData) {
+function buildSummary(logData, parentDelegationUnavailable = false) {
     const summaryPanel = document.getElementById('summary-panel');
     summaryPanel.innerHTML = '';
     summaryPanel.classList.remove('visible');
@@ -698,7 +698,7 @@ function buildSummary(logData, parentDelegationUnavailable = false, delegationLo
         rootInfo?.detail?.match(/ゾーン頂点は\s*([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)/i);
     const apexName = apexMatch ? apexMatch[1] : (isEnglish ? 'Undetermined' : '未判定');
     const failureEntries = logData.filter(item => item.status && item.status.startsWith('LAME_DELEGATION'));
-    const delegationNetworkErrors = delegationLogData.filter(item => item.status === 'NETWORK_ERROR');
+    const networkErrors = logData.filter(item => item.status === 'NETWORK_ERROR');
     const nameServerAddressFailures = logData.filter(isNameServerAddressResolutionFailure);
     const partialNsResolutionWarnings = logData.filter(hasPartialNsResolutionWarning);
     const unexpectedResponses = logData.filter(item => item.status === 'UNEXPECTED_RESPONSE');
@@ -753,10 +753,10 @@ function buildSummary(logData, parentDelegationUnavailable = false, delegationLo
         },
         {
             label: isEnglish ? 'Network errors' : '通信エラー',
-            value: delegationNetworkErrors.length > 0
-                ? (isEnglish ? String(delegationNetworkErrors.length) : `${delegationNetworkErrors.length} 件`)
+            value: networkErrors.length > 0
+                ? (isEnglish ? String(networkErrors.length) : `${networkErrors.length} 件`)
                 : (isEnglish ? 'None' : 'なし'),
-            tone: delegationNetworkErrors.length > 0 ? 'warning' : 'success'
+            tone: networkErrors.length > 0 ? 'warning' : 'success'
         },
         {
             label: isEnglish ? 'Unexpected DNS responses' : '予期しない DNS 応答',
@@ -782,8 +782,8 @@ function buildSummary(logData, parentDelegationUnavailable = false, delegationLo
                                 ? '⚠️ Not checked: The input is not a zone apex.'
                                 : zoneApexLookupTimedOut
                                     ? '⚠️ Review needed: Zone apex discovery timed out.'
-                                    : delegationNetworkErrors.length > 0
-                                        ? '⚠️ Review needed: A network error prevented delegation checks.'
+                                    : networkErrors.length > 0
+                                        ? '⚠️ Review needed: A network error prevented reliable delegation checks.'
                                         : unexpectedResponses.length > 0
                                             ? '⚠️ Review needed: An unexpected DNS response prevented reliable zone apex discovery.'
                                             : '⚠️ Review needed: Could not determine the zone apex.')
@@ -793,8 +793,8 @@ function buildSummary(logData, parentDelegationUnavailable = false, delegationLo
                         ? '⚠️ Review needed: Could not resolve an authoritative server address.'
                         : failureEntries.length > 0 || maxDepthCount > 0 || missingAuthorityNsCount > 0 || partialNsResolutionWarnings.length > 0
                             ? '⚠️ Issues found: Delegation data does not match.'
-                            : delegationNetworkErrors.length > 0
-                                ? '⚠️ Review needed: A network error prevented delegation checks.'
+                            : networkErrors.length > 0
+                                ? '⚠️ Review needed: A network error prevented reliable delegation checks.'
                                 : unexpectedResponses.length > 0
                                     ? '⚠️ Review needed: An unexpected DNS response prevented reliable delegation checks.'
                                     : '✅ Healthy: Delegation is configured correctly.')
@@ -811,8 +811,8 @@ function buildSummary(logData, parentDelegationUnavailable = false, delegationLo
                 ? '⚠️  検査対象外: 入力名はゾーン頂点ではないため、委任状態を確認できません'
             : zoneApexLookupTimedOut
                 ? '⚠️  要確認: ゾーン頂点の探索がタイムアウトしたため、委任状態を確認できません'
-            : delegationNetworkErrors.length > 0
-                ? '⚠️  要確認: 通信エラーにより委任状態を確認できません'
+            : networkErrors.length > 0
+                ? '⚠️  要確認: 通信エラーが発生したため、委任状態を確実に確認できませんでした'
                 : unexpectedResponses.length > 0
                     ? '⚠️  要確認: 予期しない DNS 応答があり、ゾーン頂点を確実に特定できませんでした'
                     : '⚠️  要確認: ゾーン頂点を確定できませんでした')
@@ -822,8 +822,8 @@ function buildSummary(logData, parentDelegationUnavailable = false, delegationLo
                 ? '⚠️  要確認: 権威サーバーについて名前解決できないため、委任状態を確認できません'
             : failureEntries.length > 0 || maxDepthCount > 0 || missingAuthorityNsCount > 0 || partialNsResolutionWarnings.length > 0
                 ? '⚠️  異常検出: 委任に不整合があります'
-            : delegationNetworkErrors.length > 0
-                ? '⚠️  要確認: 通信エラーにより委任状態を確認できません'
+            : networkErrors.length > 0
+                ? '⚠️  要確認: 通信エラーが発生したため、委任状態を確実に確認できませんでした'
                 : unexpectedResponses.length > 0
                     ? '⚠️  要確認: 予期しない DNS 応答があり、委任状態を確実に確認できませんでした'
                     : '✅  正常: 正しく委任されています');
@@ -837,7 +837,7 @@ function buildSummary(logData, parentDelegationUnavailable = false, delegationLo
         maxDepthCount > 0 ||
         missingAuthorityNsCount > 0 ||
         partialNsResolutionWarnings.length > 0 ||
-        delegationNetworkErrors.length > 0 ||
+        networkErrors.length > 0 ||
         unexpectedResponses.length > 0
             ? 'warning'
             : 'success'
@@ -1102,7 +1102,7 @@ function renderGlueServerInfo(info, target) {
 
 function buildDualLogView(zoneApexLog, traceLog, container, parentDelegationUnavailable = false, parentGlueInfos) {
     container.innerHTML = '';
-    buildSummary([...zoneApexLog, ...traceLog], parentDelegationUnavailable, traceLog);
+    buildSummary([...zoneApexLog, ...traceLog], parentDelegationUnavailable);
 
     const wrapper = document.createElement('div');
     wrapper.className = 'dual-log-layout';
