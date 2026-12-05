@@ -445,6 +445,10 @@ test('委任のない権威応答でゾーン頂点探索を終了する', async
 
     assert.equal(result.zoneApex, 'example.com');
     assert.equal(result.hasNoDelegationForQname, true);
+    assert.equal(
+        result.explorationLogs.find(log => log.status === 'NO_DELEGATION_FOR_QNAME').detail,
+        'host.example.com への委任 NS は見つかりませんでした。上位ゾーンを特定できた場合は、その委任状態を確認します。'
+    );
     assert.deepEqual(result.explorationLogs.map(log => log.status), [
         'FOLLOW_DELEGATION',
         'FOLLOW_DELEGATION',

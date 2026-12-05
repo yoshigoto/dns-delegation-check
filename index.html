@@ -600,6 +600,10 @@ function translateDetail(detail, status = '') {
         const responseDetails = detail.match(/\(([^()]*)\)/);
         return `Unexpected DNS response.${responseDetails ? ` (${responseDetails[1]})` : ''}`;
     }
+    if (status === 'NO_DELEGATION_FOR_QNAME') {
+        const match = detail.match(/^(.+?) への委任 NS は見つかりませんでした。/);
+        return `No delegation NS records were found${match ? ` for ${match[1]}` : ''}. If an ancestor zone is identified, its delegation will be checked.`;
+    }
     if (status === 'LAME_DELEGATION_TIMEOUT') {
         // 日本語の詳細に付く送信回数とキャッシュ再利用の注記を英語でも残す
         const attempts = detail.match(/\((\d+) 回送信\)/);
@@ -623,7 +627,6 @@ function translateDetail(detail, status = '') {
         CNAME_FOUND: 'The input name is a CNAME and is not eligible for delegation checks.',
         DNAME_FOUND: 'A DNAME record prevents the zone apex from being determined.',
         ADDRESS_RECORD_FOUND: 'The input name is a host with an A or AAAA record, not a zone apex.',
-        NO_DELEGATION_FOR_QNAME: 'No child-zone delegation was found. The input name is not a zone apex.',
         SUCCESS: 'The delegation is correct.',
         DELEGATED: 'The server returned NS records for the delegated zone.',
         FOLLOW_DELEGATION: 'Following the delegation to the listed name servers.',
@@ -919,7 +922,7 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
             if (node.status === 'COLOCATED_DELEGATION') typeKey = 'COLOCATED';
             if (node.status && node.status.startsWith('LAME_DELEGATION')) typeKey = 'LAME';
             if (node.status === 'ERROR' || node.status === 'NETWORK_ERROR' || node.status === 'ADDRESS_RECORD_FOUND' || node.status === 'NO_DELEGATION_FOR_QNAME' || node.status === 'ZONE_APEX_LOOKUP_TIMEOUT' || node.status === 'QUERY_LIMIT_EXCEEDED' || node.status === 'UNEXPECTED_RESPONSE') typeKey = 'ERROR';
-            if (isZoneApexLog && (node.status === 'NETWORK_ERROR' || node.status === 'UNEXPECTED_RESPONSE')) typeKey = 'WARNING';
+            if (isZoneApexLog && (node.status === 'NETWORK_ERROR' || node.status === 'UNEXPECTED_RESPONSE' || node.status === 'NO_DELEGATION_FOR_QNAME')) typeKey = 'WARNING';
 
             const itemBlock = document.createElement('div');
             itemBlock.className = 'server-item-block';
