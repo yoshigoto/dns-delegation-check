@@ -53,10 +53,13 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 | `LAME_DELEGATION_TIMEOUT` | DNS サーバーから応答がない（UDP は再送を含め 3 回送信しても無応答） |
 | `LAME_DELEGATION_MAX_DEPTH` | 委任チェーンが追跡上限に達した |
 | `NETWORK_ERROR` | DNS 通信または応答の処理中にエラーが発生した |
+| `UNEXPECTED_RESPONSE` | ゾーン頂点探索または委任追跡で予期しない DNS 応答を受け取った（SERVFAIL など） |
 | `QUERY_LIMIT_EXCEEDED` | 1 回の検査で送信できる DNS メッセージ数の上限に達した |
 | `ZONE_APEX_LOOKUP_TIMEOUT` | ゾーン頂点の探索が 30 秒以内に完了しなかった |
 | `CNAME_FOUND` | 入力名が CNAME のため、委任検査を終了した |
 | `DNAME_FOUND` | DNAME が見つかり、ゾーン頂点を確定できなかった |
+
+ゾーン頂点探索では、問い合わせエラーや SERVFAIL などを警告として記録し、別の応答を使って探索を続けます。委任追跡では、問い合わせたサーバーからの NOERROR 以外の応答を警告し、正常な委任応答として扱いません。
 
 ## 必要な環境
 

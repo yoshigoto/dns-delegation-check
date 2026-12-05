@@ -318,6 +318,19 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
         return logEntry;
     };
 
+    const logExplorationError = (res, qname, qType, serverIp, parent, parentLogId) => {
+        if (res.error) {
+            const status = res.error === 'QUERY_LIMIT_EXCEEDED' ? 'QUERY_LIMIT_EXCEEDED' : 'NETWORK_ERROR';
+            pushExplorationLog(status, `ゾーン頂点探索中のエラー (${serverIp}, qname: ${qname}, qtype: ${qType}): ${res.error}${res.detail ? ' - ' + res.detail : ''}`, currentNs, parent, { parentLogId });
+            return true;
+        }
+        if (res.rcode !== undefined && res.rcode !== 'NOERROR' && res.rcode !== 'NXDOMAIN') {
+            pushExplorationLog('UNEXPECTED_RESPONSE', `予期しない DNS 応答です (${serverIp}, qname: ${qname}, qtype: ${qType}, rcode: ${res.rcode}, AA: ${(res.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0})。`, currentNs, parent, { parentLogId });
+            return true;
+        }
+        return false;
+    };
+
     const minimizedQnames = getMinimizedQnames(domain);
     let qnameIndex = 0;
     let parentDelegationUnavailable = false;
@@ -329,6 +342,7 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
         const currentParent = parentNs && parentNs !== currentNs ? parentNs : null;
         const currentParentLogId = parentNs === currentNs ? colocatedParentLogId : null;
         let delegation = null;
+        let decisiveResponse = false;
         const authoritativeResponses = [];
         const serverResponses = await Promise.all(currentServerIPs.map(async (serverIp) => ({
             serverIp,
@@ -336,11 +350,7 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
         })));
 
         for (const { serverIp, res } of serverResponses) {
-            if (res.error) {
-                const status = res.error === 'QUERY_LIMIT_EXCEEDED' ? 'QUERY_LIMIT_EXCEEDED' : 'NETWORK_ERROR';
-                pushExplorationLog(status, `ゾーン頂点探索中のエラー (${serverIp}): ${res.error}${res.detail ? ' - ' + res.detail : ''}`, currentNs, currentParent, { parentLogId: currentParentLogId });
-                continue;
-            }
+            if (logExplorationError(res, qname, 'NS', serverIp, currentParent, currentParentLogId)) continue;
 
             const isAuthoritative = (res.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0;
             const answers = res.answers || [];
@@ -349,26 +359,32 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
             const cnameRecord = answers.find(r => r.type === 'CNAME');
             const dnameRecord = answers.find(r => r.type === 'DNAME');
             if (cnameRecord || dnameRecord) {
+                if (decisiveResponse) continue;
                 const detail = cnameRecord
                     ? `入力名は CNAME (${normalizeDnsName(cnameRecord.name)} -> ${normalizeDnsName(cnameRecord.data)}) です。CNAME の委任先は追跡せず、ゾーン頂点としての委任検査を終了します。 (${serverIp})`
                     : `回答に DNAME が含まれており、ゾーン頂点を確定できませんでした。 (${serverIp})`;
                 pushExplorationLog(cnameRecord ? 'CNAME_FOUND' : 'DNAME_FOUND', detail, currentNs, currentParent, { parentLogId: currentParentLogId });
                 hasCnameOrDname = true;
-                break;
+                decisiveResponse = true;
+                continue;
             }
 
             const validNsRecords = authorities.filter(r => r.type === 'NS' && isValidReferral(
                 r.name, currentZone, qname, { queryNamePolicy: 'exact', requireBelowServerZone: false }
             ));
             if (validNsRecords.length > 0) {
-                delegation = { nsRecords: validNsRecords, additionals: res.additionals || [], serverIp, nextZone: qname };
-                break;
+                if (!decisiveResponse) {
+                    delegation = { nsRecords: validNsRecords, additionals: res.additionals || [], serverIp, nextZone: qname };
+                    decisiveResponse = true;
+                }
+                continue;
             }
 
             const addressRecord = answers.find(record =>
                 (record.type === 'A' || record.type === 'AAAA') && normalizeDnsName(record.name) === qname
             );
             if (addressRecord) {
+                if (decisiveResponse) continue;
                 pushExplorationLog(
                     'ADDRESS_RECORD_FOUND',
                     `${qname} は ${addressRecord.type} レコードを持つホスト名であり、AUTHORITY SECTION に下位ゾーンへの委任 NS レコードがありません。ゾーン名を指定して委任状態を確認してください。 (${serverIp})`,
@@ -377,10 +393,12 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
                     { parentLogId: currentParentLogId }
                 );
                 hasAddressRecordWithoutDelegation = true;
-                break;
+                decisiveResponse = true;
+                continue;
             }
 
             if (isAuthoritative) {
+                if (decisiveResponse) continue;
                 authoritativeResponses.push({ serverIp, answers, authorities });
                 pushExplorationLog('AUTHORITATIVE_NO_DELEGATION', `${qname} に対して ${currentNs} は権威応答を返し、下位ゾーンへの委任はありません。 (${serverIp})`, currentNs, currentParent, { parentLogId: currentParentLogId });
                 continue;
@@ -399,7 +417,7 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
             if (!childNsResponse) {
                 for (const { serverIp } of authoritativeResponses) {
                     const dsResponse = await queryUDP(qname, serverIp, dnsResponseCache, 'DS');
-                    if (dsResponse.error) continue;
+                    if (logExplorationError(dsResponse, qname, 'DS', serverIp, currentParent, currentParentLogId)) continue;
 
                     const dsAnswers = dsResponse.answers || [];
                     if (dsAnswers.some(record => record.type === 'DS' && normalizeDnsName(record.name) === qname)) {
@@ -547,7 +565,8 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
                 response: await queryUDP(qname, nextServerIp, dnsResponseCache, 'NS')
             })));
             for (const { serverIp, response: childResponse } of childResponses) {
-                if (childResponse.error) continue;
+                if (logExplorationError(childResponse, qname, 'NS', serverIp, currentNs, delegationLog.id)) continue;
+                if (hasCnameOrDname) continue;
 
                 const childCnameRecord = (childResponse.answers || []).find(record => record.type === 'CNAME');
                 const childDnameRecord = (childResponse.answers || []).find(record => record.type === 'DNAME');
@@ -557,7 +576,6 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
                         : `回答に DNAME が含まれており、ゾーン頂点を確定できませんでした。 (${serverIp})`;
                     pushExplorationLog(childCnameRecord ? 'CNAME_FOUND' : 'DNAME_FOUND', detail, currentNs, currentNs, { parentLogId: delegationLog.id });
                     hasCnameOrDname = true;
-                    break;
                 }
             }
         }
@@ -650,7 +668,14 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
 
         if (res.error) {
             logEntry.status = 'NETWORK_ERROR';
-            logEntry.detail = `エラー: ${res.detail || res.error}`;
+            logEntry.detail = `エラー: ${res.error}${res.detail ? ' - ' + res.detail : ''}`;
+            results.push(logEntry);
+            return results;
+        }
+
+        if (res.rcode !== undefined && res.rcode !== 'NOERROR') {
+            logEntry.status = 'UNEXPECTED_RESPONSE';
+            logEntry.detail = `予期しない DNS 応答です (${serverIp}, qname: ${domain}, qtype: NS, rcode: ${res.rcode}, AA: ${(res.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0})。`;
             results.push(logEntry);
             return results;
         }

@@ -338,6 +338,8 @@
         .LAME-bg { background-color: #dc3545; }
         .ERROR-border { border-left-color: #b42318; background-color: #fdf2f2; }
         .ERROR-bg { background-color: #b42318; }
+        .WARNING-border, .server-row.is-root.WARNING-border { border-left-color: #d39e00; background-color: #fff3cd; }
+        .WARNING-bg { background-color: #ffc107; color: #664d03; }
 
         .status-badge {
             display: inline-flex;
@@ -591,6 +593,13 @@ function translateDetail(detail, status = '') {
         if (match) return `${match[3]} referred ${match[1]} to ${match[2]}.`;
     }
     if (detail.startsWith('エラー: ')) return `Error: ${detail.slice('エラー: '.length)}`;
+    if (status === 'NETWORK_ERROR' && detail.startsWith('ゾーン頂点探索中のエラー ')) {
+        return `Zone apex discovery error ${detail.slice('ゾーン頂点探索中のエラー '.length)}`;
+    }
+    if (status === 'UNEXPECTED_RESPONSE') {
+        const responseDetails = detail.match(/\(([^()]*)\)/);
+        return `Unexpected DNS response.${responseDetails ? ` (${responseDetails[1]})` : ''}`;
+    }
     if (status === 'LAME_DELEGATION_TIMEOUT') {
         // 日本語の詳細に付く送信回数とキャッシュ再利用の注記を英語でも残す
         const attempts = detail.match(/\((\d+) 回送信\)/);
@@ -873,7 +882,7 @@ function buildSummary(logData, parentDelegationUnavailable = false) {
     summaryPanel.classList.add('visible');
 }
 
-function renderLogTree(logData, target) {
+function renderLogTree(logData, target, isZoneApexLog = false) {
     const nodes = logData.map((item, index) => ({
         ...item,
         id: item.id || `${item.server}_${index}`,
@@ -910,6 +919,7 @@ function renderLogTree(logData, target) {
             if (node.status === 'COLOCATED_DELEGATION') typeKey = 'COLOCATED';
             if (node.status && node.status.startsWith('LAME_DELEGATION')) typeKey = 'LAME';
             if (node.status === 'ERROR' || node.status === 'NETWORK_ERROR' || node.status === 'ADDRESS_RECORD_FOUND' || node.status === 'NO_DELEGATION_FOR_QNAME' || node.status === 'ZONE_APEX_LOOKUP_TIMEOUT' || node.status === 'QUERY_LIMIT_EXCEEDED' || node.status === 'UNEXPECTED_RESPONSE') typeKey = 'ERROR';
+            if (isZoneApexLog && (node.status === 'NETWORK_ERROR' || node.status === 'UNEXPECTED_RESPONSE')) typeKey = 'WARNING';
 
             const itemBlock = document.createElement('div');
             itemBlock.className = 'server-item-block';
@@ -1118,7 +1128,7 @@ function buildDualLogView(zoneApexLog, traceLog, container, parentDelegationUnav
     const zoneBody = document.createElement('div');
     zoneBody.className = 'log-panel-body';
     if (zoneApexLog.length > 0) {
-        renderLogTree(zoneApexLog, zoneBody);
+        renderLogTree(zoneApexLog, zoneBody, true);
     } else {
         zoneBody.innerHTML = `<div class="empty-log">${isEnglish ? 'No logs to display.' : '表示するログがありません'}</div>`;
     }

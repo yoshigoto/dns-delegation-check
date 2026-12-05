@@ -859,6 +859,7 @@ test('委任追跡のエラー・空応答・最大深度を記録する', async
         createTraceTestDependencies({ '192.0.2.10': { error: 'SOCKET_ERROR', detail: 'connection refused' } })
     );
     assert.equal(networkError[0].status, 'NETWORK_ERROR');
+    assert.match(networkError[0].detail, /SOCKET_ERROR.*connection refused/);
 
     const maxDepth = await traceDomain('child.example.com', [], new Map(), null, 11);
     assert.equal(maxDepth[0].status, 'LAME_DELEGATION_MAX_DEPTH');
@@ -935,7 +936,7 @@ test('委任先の一部が追跡済みなら同じ応答の他の子NSへ追跡
     assert.equal(result.some(log => log.status === 'LAME_DELEGATION_MAX_DEPTH'), false);
 });
 
-test('委任先が親と別サーバーの場合は権威応答で子ゾーンの有無を判定する', async () => {
+test('委任先が NXDOMAIN を返した場合は応答コードを警告する', async () => {
     const queriedServers = [];
     const result = await traceDomain(
         'child.example.com',
@@ -970,8 +971,83 @@ test('委任先が親と別サーバーの場合は権威応答で子ゾーン�
     assert.deepEqual(queriedServers, ['192.0.2.10', '192.0.2.20']);
     assert.deepEqual(result.map(log => log.status), [
         'DELEGATED',
-        'LAME_DELEGATION_NO_ZONE'
+        'UNEXPECTED_RESPONSE'
     ]);
+    assert.match(result[1].detail, /rcode: NXDOMAIN/);
+});
+
+test('ゾーン頂点探索は先行する委任応答を使いつつ、後続サーバーの異常を記録する', async () => {
+    const rootResponse = referralResponse('com', 'ns.com', '192.0.2.2');
+    rootResponse.additionals = ['192.0.2.2', '192.0.2.3', '192.0.2.4'].map(data => ({
+        type: 'A', name: 'ns.com', data
+    }));
+    const result = await getZoneApex('example.com', new Map(), createZoneApexTestDependencies([
+        { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: rootResponse },
+        { qname: 'example.com', serverIp: '192.0.2.2', qType: 'NS', value: referralResponse('example.com', 'ns.example.com', '192.0.2.10') },
+        { qname: 'example.com', serverIp: '192.0.2.3', qType: 'NS', value: {
+            flags: 1024, rcode: 'SERVFAIL', answers: [{ type: 'NS', name: 'example.com', data: 'bad.example.com' }]
+        } },
+        { qname: 'example.com', serverIp: '192.0.2.4', qType: 'NS', value: { error: 'TIMEOUT' } },
+        { qname: 'example.com', serverIp: '192.0.2.10', qType: 'NS', value: {
+            flags: 1024, rcode: 'NOERROR', answers: [{ type: 'NS', name: 'example.com', data: 'ns.example.com' }]
+        } }
+    ]));
+    assert.equal(result.zoneApex, 'example.com');
+    assert.deepEqual(result.parentServerIPs, ['192.0.2.2']);
+    const unexpected = result.explorationLogs.find(log => log.status === 'UNEXPECTED_RESPONSE');
+    assert.match(unexpected.detail, /192\.0\.2\.3.*rcode: SERVFAIL.*AA: true/);
+    assert.match(result.explorationLogs.find(log => log.status === 'NETWORK_ERROR').detail, /192\.0\.2\.4.*TIMEOUT/);
+});
+
+test('最終委任先の探索問い合わせのエラーを記録し、ゾーン頂点の探索を続ける', async () => {
+    const result = await getZoneApex('com', new Map(), createZoneApexTestDependencies([
+        { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: referralResponse('com', 'ns.com', '192.0.2.2') },
+        { qname: 'com', serverIp: '192.0.2.2', qType: 'NS', value: { error: 'TIMEOUT' } }
+    ]));
+    assert.equal(result.zoneApex, 'com');
+    assert.match(result.explorationLogs.find(log => log.status === 'NETWORK_ERROR').detail, /192\.0\.2\.2.*TIMEOUT/);
+});
+
+test('探索中は先に受けた SERVFAIL を無視して別の委任応答を使う', async () => {
+    const rootResponse = referralResponse('com', 'ns.com', '192.0.2.2');
+    rootResponse.additionals.push({ type: 'A', name: 'ns.com', data: '192.0.2.3' });
+    const result = await getZoneApex('example.com', new Map(), createZoneApexTestDependencies([
+        { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: rootResponse },
+        { qname: 'example.com', serverIp: '192.0.2.2', qType: 'NS', value: {
+            flags: 1024, rcode: 'SERVFAIL', answers: [], authorities: []
+        } },
+        { qname: 'example.com', serverIp: '192.0.2.3', qType: 'NS', value: referralResponse('example.com', 'ns.example.com', '192.0.2.10') },
+        { qname: 'example.com', serverIp: '192.0.2.10', qType: 'NS', value: { flags: 1024, rcode: 'NOERROR', answers: [] } }
+    ]));
+    assert.equal(result.zoneApex, 'example.com');
+    assert.deepEqual(result.parentServerIPs, ['192.0.2.3']);
+    assert.match(result.explorationLogs.find(log => log.status === 'UNEXPECTED_RESPONSE').detail, /rcode: SERVFAIL/);
+    assert.equal(result.explorationLogs.some(log => log.status === 'AUTHORITATIVE_NO_DELEGATION'), false);
+});
+
+test('同居ゾーン確認の DS 問い合わせエラーを探索ログに記録する', async () => {
+    const result = await getZoneApex('com', new Map(), createZoneApexTestDependencies([
+        { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: { flags: 1024, rcode: 'NOERROR', answers: [] } },
+        { qname: 'com', serverIp: '192.0.2.1', qType: 'DS', value: { error: 'TIMEOUT' } }
+    ]));
+    assert.match(result.explorationLogs.find(log => log.status === 'NETWORK_ERROR').detail, /qtype: DS.*TIMEOUT/);
+});
+
+test('委任追跡では SERVFAIL や REFUSED を AA と回答内容に関係なく警告する', async () => {
+    for (const rcode of ['SERVFAIL', 'REFUSED']) {
+        for (const flags of [0, 1024]) {
+            const result = await traceDomain('example.com', ['192.0.2.1'], new Map(), null, 1, [], {},
+                createTraceTestDependencies({
+                    '192.0.2.1': {
+                        flags, rcode,
+                        answers: [{ type: 'NS', name: 'example.com', data: 'ns.example.com' }],
+                        authorities: [{ type: 'NS', name: 'example.com', data: 'ns.example.com' }]
+                    }
+                }));
+            assert.deepEqual(result.map(log => log.status), ['UNEXPECTED_RESPONSE']);
+            assert.match(result[0].detail, new RegExp(`rcode: ${rcode}`));
+        }
+    }
 });
 
 test('複数の委任先 NS は並列に問い合わせ、タイムアウト待ちを累積しない', async () => {
