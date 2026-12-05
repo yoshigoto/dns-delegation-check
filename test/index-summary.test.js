@@ -172,6 +172,10 @@ test('英語表示は切替 URL にドメインを引き継ぎ、概要と詳細
         context.translateDetail('ゾーン頂点探索中のエラー (192.0.2.1, qname: example.com, qtype: NS): TIMEOUT', 'NETWORK_ERROR'),
         'Zone apex discovery error (192.0.2.1, qname: example.com, qtype: NS): TIMEOUT'
     );
+    assert.equal(
+        context.translateDetail('host.example.com への委任 NS は見つかりませんでした。上位ゾーンを特定できた場合は、その委任状態を確認します。', 'NO_DELEGATION_FOR_QNAME'),
+        'No delegation NS records were found for host.example.com. If an ancestor zone is identified, its delegation will be checked.'
+    );
     for (const [detail, expected] of [
         ['サーバーから応答がありません。', 'The server did not respond.'],
         ['サーバーから応答がありません。(3 回送信)', 'The server did not respond. (3 attempts)'],
@@ -450,14 +454,15 @@ test('委任追跡の予期しない応答とエラーを異常色で表示す�
     assert.equal(elements.filter(element => element.className === 'server-row ERROR-border is-root').length, 4);
 });
 
-test('ゾーン頂点探索で無視できるエラーは黄色で、打ち切りや委任追跡のエラーは異常色で表示する', () => {
+test('ゾーン頂点探索の警告は黄色で、打ち切りや委任追跡のエラーは異常色で表示する', () => {
     const { buildDualLogView } = loadPageWithSearch();
     const target = createElement();
     buildDualLogView([
         { id: 'root', server: 'ns1', parent: null, status: 'NETWORK_ERROR' },
         { server: 'ns2', parentLogId: 'root', status: 'UNEXPECTED_RESPONSE' },
         { server: 'ns3', parent: null, status: 'ZONE_APEX_LOOKUP_TIMEOUT' },
-        { server: 'ns4', parent: null, status: 'QUERY_LIMIT_EXCEEDED' }
+        { server: 'ns4', parent: null, status: 'QUERY_LIMIT_EXCEEDED' },
+        { server: 'ns7', parent: null, status: 'NO_DELEGATION_FOR_QNAME' }
     ], [
         { server: 'ns5', parent: null, status: 'NETWORK_ERROR' },
         { server: 'ns6', parent: null, status: 'UNEXPECTED_RESPONSE' }
@@ -471,7 +476,8 @@ test('ゾーン頂点探索で無視できるエラーは黄色で、打ち切�
     };
     const zoneElements = collect(wrapper.children[0]);
     const traceElements = collect(wrapper.children[1]);
-    assert.equal(zoneElements.filter(element => element.className === 'server-status WARNING-bg status-badge').length, 2);
+    const warnings = zoneElements.filter(element => element.className === 'server-status WARNING-bg status-badge');
+    assert.deepEqual(warnings.map(element => element.textContent), ['NETWORK_ERROR', 'UNEXPECTED_RESPONSE', 'NO_DELEGATION_FOR_QNAME']);
     assert.ok(zoneElements.some(element => element.className === 'server-row WARNING-border is-root'));
     assert.ok(zoneElements.some(element => element.className === 'server-row WARNING-border '));
     assert.equal(zoneElements.filter(element => element.className === 'server-status ERROR-bg status-badge').length, 2);
