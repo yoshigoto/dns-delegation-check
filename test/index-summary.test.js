@@ -429,7 +429,7 @@ test('ログツリーは親子関係を保ち、入力ログを変更しない',
     assert.deepEqual(logs, originalLogs);
 });
 
-test('予期しない応答とゾーン頂点探索のエラーを異常色で表示する', () => {
+test('委任追跡の予期しない応答とエラーを異常色で表示する', () => {
     const { renderLogTree } = loadPageWithSearch();
     const target = createElement();
     renderLogTree([
@@ -448,6 +448,34 @@ test('予期しない応答とゾーン頂点探索のエラーを異常色で�
 
     assert.equal(elements.filter(element => element.className === 'server-status ERROR-bg status-badge').length, 4);
     assert.equal(elements.filter(element => element.className === 'server-row ERROR-border is-root').length, 4);
+});
+
+test('ゾーン頂点探索で無視できるエラーは黄色で、打ち切りや委任追跡のエラーは異常色で表示する', () => {
+    const { buildDualLogView } = loadPageWithSearch();
+    const target = createElement();
+    buildDualLogView([
+        { id: 'root', server: 'ns1', parent: null, status: 'NETWORK_ERROR' },
+        { server: 'ns2', parentLogId: 'root', status: 'UNEXPECTED_RESPONSE' },
+        { server: 'ns3', parent: null, status: 'ZONE_APEX_LOOKUP_TIMEOUT' },
+        { server: 'ns4', parent: null, status: 'QUERY_LIMIT_EXCEEDED' }
+    ], [
+        { server: 'ns5', parent: null, status: 'NETWORK_ERROR' },
+        { server: 'ns6', parent: null, status: 'UNEXPECTED_RESPONSE' }
+    ], target);
+
+    const wrapper = target.children[0];
+    const collect = (element, result = []) => {
+        result.push(element);
+        element.children.forEach(child => collect(child, result));
+        return result;
+    };
+    const zoneElements = collect(wrapper.children[0]);
+    const traceElements = collect(wrapper.children[1]);
+    assert.equal(zoneElements.filter(element => element.className === 'server-status WARNING-bg status-badge').length, 2);
+    assert.ok(zoneElements.some(element => element.className === 'server-row WARNING-border is-root'));
+    assert.ok(zoneElements.some(element => element.className === 'server-row WARNING-border '));
+    assert.equal(zoneElements.filter(element => element.className === 'server-status ERROR-bg status-badge').length, 2);
+    assert.equal(traceElements.filter(element => element.className === 'server-status ERROR-bg status-badge').length, 2);
 });
 
 test('verdictがゾーン頂点探索と委任追跡の結果を概要表示する', () => {
