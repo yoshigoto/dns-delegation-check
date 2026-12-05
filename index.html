@@ -591,6 +591,13 @@ function translateDetail(detail, status = '') {
         if (match) return `${match[3]} referred ${match[1]} to ${match[2]}.`;
     }
     if (detail.startsWith('エラー: ')) return `Error: ${detail.slice('エラー: '.length)}`;
+    if (status === 'NETWORK_ERROR' && detail.startsWith('ゾーン頂点探索中のエラー ')) {
+        return `Zone apex discovery error ${detail.slice('ゾーン頂点探索中のエラー '.length)}`;
+    }
+    if (status === 'UNEXPECTED_RESPONSE') {
+        const responseDetails = detail.match(/\(([^()]*)\)/);
+        return `Unexpected DNS response.${responseDetails ? ` (${responseDetails[1]})` : ''}`;
+    }
     if (status === 'LAME_DELEGATION_TIMEOUT') {
         // 日本語の詳細に付く送信回数とキャッシュ再利用の注記を英語でも残す
         const attempts = detail.match(/\((\d+) 回送信\)/);

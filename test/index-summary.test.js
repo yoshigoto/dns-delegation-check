@@ -164,6 +164,14 @@ test('英語表示は切替 URL にドメインを引き継ぎ、概要と詳細
         vm.runInNewContext("translateDetail('委任は正常です。', 'SUCCESS')", context),
         'The delegation is correct.'
     );
+    assert.equal(
+        context.translateDetail('予期しない DNS 応答です (192.0.2.1, qname: example.com, qtype: NS, rcode: SERVFAIL, AA: true)。', 'UNEXPECTED_RESPONSE'),
+        'Unexpected DNS response. (192.0.2.1, qname: example.com, qtype: NS, rcode: SERVFAIL, AA: true)'
+    );
+    assert.equal(
+        context.translateDetail('ゾーン頂点探索中のエラー (192.0.2.1, qname: example.com, qtype: NS): TIMEOUT', 'NETWORK_ERROR'),
+        'Zone apex discovery error (192.0.2.1, qname: example.com, qtype: NS): TIMEOUT'
+    );
     for (const [detail, expected] of [
         ['サーバーから応答がありません。', 'The server did not respond.'],
         ['サーバーから応答がありません。(3 回送信)', 'The server did not respond. (3 attempts)'],
