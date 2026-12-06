@@ -88,7 +88,7 @@ npm start
 
 WSL2 を使う場合は、リポジトリを Windows 側ではなく Linux ファイルシステム上に配置し、Ubuntu のターミナルからコマンドを実行してください。
 
-サーバーは `127.0.0.1:3001` で待ち受けます。ブラウザーで <http://localhost:3001/> を開いてください。PM2 を使う場合は、起動用の `server.js` を指定します。
+サーバーは `127.0.0.1:3001` で待ち受けます。ポート番号は環境変数 `PORT` で変更できます (例: `PORT=3011 npm start`)。ブラウザーで <http://localhost:3001/> を開いてください。PM2 を使う場合は、起動用の `server.js` を指定します。
 
 ```bash
 pm2 start server.js --name dns-delegation-check
@@ -106,6 +106,33 @@ location / {
    proxy_set_header X-Forwarded-Proto $scheme;
 }
 ```
+
+### FreeBSD (rc.d)
+
+FreeBSD 向けの rc.d スクリプトを `FreeBSD/rc.d/dns_delegation_check` に用意しています。アプリケーションを `/usr/local/www/dns-delegation-check` に配置し、スクリプトを `/usr/local/etc/rc.d/` にコピーして有効にします。
+
+```sh
+cp FreeBSD/rc.d/dns_delegation_check /usr/local/etc/rc.d/
+chmod 555 /usr/local/etc/rc.d/dns_delegation_check
+sysrc dns_delegation_check_enable=YES
+service dns_delegation_check start
+```
+
+ポート番号などの環境変数は、`/etc/rc.conf` の `dns_delegation_check_env` に空白区切りで指定します。rc.subr が、指定した環境変数を設定してから起動します。
+
+```sh
+sysrc dns_delegation_check_env="PORT=3001"
+service dns_delegation_check restart
+```
+
+| rc.conf の変数 | 既定値 | 内容 |
+| --- | --- | --- |
+| `dns_delegation_check_env` | (なし) | 起動時に設定する環境変数 (`PORT`) |
+| `dns_delegation_check_chdir` | `/usr/local/www/dns-delegation-check` | アプリケーションのディレクトリ |
+| `dns_delegation_check_node` | `/usr/local/bin/node` | Node.js の実行ファイル |
+| `dns_delegation_check_script` | `server.js` | 起動するスクリプト |
+| `dns_delegation_check_log` | `/var/log/dns_delegation_check.log` | ログファイル |
+| `dns_delegation_check_pidfile` | `/var/run/dns_delegation_check.pid` | PID ファイル |
 
 ## テスト
 

@@ -972,15 +972,27 @@ async function handleTrace(req, res, dnsDependencies) {
 const app = createApp();
 
 const HOST = '127.0.0.1';
-const PORT = 3001;
+const DEFAULT_PORT = 3001;
+
+// 環境変数 PORT で待ち受けるポート番号を変更できる。不正な値は既定値に戻さず起動を止める。
+function parsePort(value, defaultPort) {
+    if (value === undefined || value === '') return defaultPort;
+    const port = Number(value);
+    if (!/^\d+$/.test(value) || !Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new Error(`Invalid PORT: ${value}`);
+    }
+    return port;
+}
 
 function startServer() {
+    const PORT = parsePort(process.env.PORT, DEFAULT_PORT);
     const server = app.listen(PORT, HOST, () => console.log(`Server running on http://${HOST}:${PORT}`));
     server.timeout = 120000;
     return server;
 }
 
 export {
+    parsePort,
     app,
     createApp,
     getMinimizedQnames,
