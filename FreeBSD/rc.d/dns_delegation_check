@@ -3,6 +3,18 @@
 # PROVIDE: dns_delegation_check
 # REQUIRE: NETWORKING
 # KEYWORD: shutdown
+#
+# Add the following lines to /etc/rc.conf to enable dns_delegation_check:
+#
+# dns_delegation_check_enable="YES"
+# dns_delegation_check_env="PORT=3001"
+#
+# dns_delegation_check_env:     Environment variables (PORT)
+# dns_delegation_check_chdir:   Application directory (default: /usr/local/www/dns-delegation-check)
+# dns_delegation_check_node:    Path to node (default: /usr/local/bin/node)
+# dns_delegation_check_script:  Script to run (default: server.js)
+# dns_delegation_check_log:     Log file (default: /var/log/dns_delegation_check.log)
+# dns_delegation_check_pidfile: PID file (default: /var/run/dns_delegation_check.pid)
 
 . /etc/rc.subr
 

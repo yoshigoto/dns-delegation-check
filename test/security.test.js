@@ -400,3 +400,13 @@ test('共通APIへ渡す問い合わせ関数は boolean の useEdns 指定を�
 
     assert.deepEqual(received, [false, true, undefined]);
 });
+
+test('PORT 環境変数の値を検証し、未指定なら既定のポート番号を使う', async () => {
+    const { parsePort } = await import('../dns-delegation-check.js');
+    assert.equal(parsePort(undefined, 3001), 3001);
+    assert.equal(parsePort('', 3001), 3001);
+    assert.equal(parsePort('8080', 3001), 8080);
+    for (const value of ['0', '65536', 'abc', '80.5', ' 80', '-1']) {
+        assert.throws(() => parsePort(value, 3001), /Invalid PORT/);
+    }
+});
