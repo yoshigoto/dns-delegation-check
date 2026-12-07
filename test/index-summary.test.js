@@ -450,7 +450,7 @@ test('委任 NS RRset がない親サーバーごとに対象ゾーンと欠落�
     const japaneseText = getElementText(japaneseTarget);
     assert.match(japaneseText, /ns1\.parent\.example \(192\.0\.2\.1\) の応答に対象ゾーン child\.example の委任 NS RRset がありません/);
     assert.match(japaneseText, /ns2\.parent\.example \(192\.0\.2\.2\) の応答に対象ゾーン child\.example の委任 NS RRset がありません/);
-    const japaneseList = japaneseTarget.children[1].children.find(child =>
+    const japaneseList = japaneseTarget.children[2].children.find(child =>
         child.className === 'missing-ns-rrset-list'
     );
     assert.equal(japaneseList.children.length, 2);
@@ -461,7 +461,7 @@ test('委任 NS RRset がない親サーバーごとに対象ゾーンと欠落�
     const englishText = getElementText(englishTarget);
     assert.match(englishText, /No delegation NS RRset for child\.example in response from ns1\.parent\.example \(192\.0\.2\.1\)/);
     assert.match(englishText, /No delegation NS RRset for child\.example in response from ns2\.parent\.example \(192\.0\.2\.2\)/);
-    const englishList = englishTarget.children[1].children.find(child =>
+    const englishList = englishTarget.children[2].children.find(child =>
         child.className === 'missing-ns-rrset-list'
     );
     assert.equal(englishList.children.length, 2);
@@ -1123,6 +1123,10 @@ test('親サーバー間の NS 名と Glue アドレスを区別して表示し�
         const panel = target.children[0].children[2];
         const nodes = collectElements(panel);
         assert.equal(nodes.find(node => node.id === 'parent-ns-comparison').textContent, nsLabel);
+        const parentBody = panel.children[1];
+        assert.equal(parentBody.children[0].id, 'parent-ns-comparison');
+        assert.ok(parentBody.children[1].textContent.includes(nsNote));
+        assert.ok(parentBody.children[2].className.startsWith('parent-ns-comparison'));
         assert.ok(nodes.find(node => node.id === 'parent-address-comparison'));
         const text = getElementText(panel);
         assert.ok(text.includes(nsNote));
@@ -1139,6 +1143,9 @@ test('親サーバー間の NS 名と Glue アドレスを区別して表示し�
 
         const empty = createElement();
         context.renderGlueInfo([], empty);
+        assert.equal(empty.children[0].id, 'parent-ns-comparison');
+        assert.ok(empty.children[1].textContent.includes(nsNote));
+        assert.equal(empty.children[2].className, 'empty-log');
         assert.ok(collectElements(empty).find(node => node.id === 'parent-ns-comparison'));
         assert.ok(collectElements(empty).find(node => node.id === 'parent-address-comparison'));
         assert.ok(!collectElements(empty).find(node => node.className === 'glue-note glue-column-notes'));

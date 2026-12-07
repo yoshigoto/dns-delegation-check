@@ -1662,6 +1662,14 @@ function renderGlueInfo(
     comparisonTitle.id = 'parent-ns-comparison';
     comparisonTitle.textContent = isEnglish ? 'Delegated NS names across parent servers' : '親サーバー間の委任先 NS 名';
     target.appendChild(comparisonTitle);
+
+    const comparisonNote = document.createElement('p');
+    comparisonNote.className = 'glue-note';
+    comparisonNote.textContent = isEnglish
+        ? 'Compares the sets of delegated NS names returned by parent authoritative servers, ignoring order, case and trailing dots. This does not compare the NS addresses or TTLs.'
+        : '親の権威サーバーが返した委任先 NS 名の集合を比較します。順序・大文字小文字・末尾のドットは区別せず、NS のアドレスや TTL は比較しません。';
+    target.appendChild(comparisonNote);
+
     if (parentNsComparison) renderParentNsRrsetComparison(parentNsComparison, target, infos);
     else {
         const message = document.createElement('div');
@@ -1675,13 +1683,6 @@ function renderGlueInfo(
                 : '親サーバーの応答を取得できず、委任 NS RRset を比較できません。');
         target.appendChild(message);
     }
-
-    const comparisonNote = document.createElement('p');
-    comparisonNote.className = 'glue-note';
-    comparisonNote.textContent = isEnglish
-        ? 'Compares the sets of delegated NS names returned by parent authoritative servers, ignoring order, case and trailing dots. This does not compare the NS addresses or TTLs.'
-        : '親の権威サーバーが返した委任先 NS 名の集合を比較します。順序・大文字小文字・末尾のドットは区別せず、NS のアドレスや TTL は比較しません。';
-    target.appendChild(comparisonNote);
 
     const glueTitle = document.createElement('h3');
     glueTitle.className = 'response-subsection-title';
