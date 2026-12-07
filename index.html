@@ -1894,7 +1894,12 @@ function renderParentChildComparison(rows, target) {
             appendLines(glueCell, row.glue.map(({ address, classification, count }) =>
                 `${address} (${classification || (isEnglish ? 'Not classified' : '分類対象外')})${count < row.glueServerCount ? ` ⚠️ ${count}/${row.glueServerCount}${isEnglish ? ' servers' : ' 台'}` : ''}`));
         } else {
-            glueCell.textContent = isEnglish ? 'None (resolved by name)' : 'なし（名前解決で追跡）';
+            const labels = {
+                RESOLVED: isEnglish ? 'None (resolved by name)' : 'なし（名前解決済み）',
+                UNRESOLVED: isEnglish ? 'None (name resolution failed)' : 'なし（名前解決失敗）',
+                SKIPPED: isEnglish ? 'None (name resolution not attempted)' : 'なし（名前解決未実施）'
+            };
+            glueCell.textContent = labels[row.status] || (isEnglish ? 'None' : 'なし');
         }
         const childCell = document.createElement('td');
         if (row.ips.length > 0) appendLines(childCell, row.ips);

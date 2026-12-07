@@ -940,6 +940,26 @@ test('親子照合表は glue を採用せず名前解決した NS 名の解決�
     assert.deepEqual(byName['ns.dead.org'].slice(3), ['取得できません', '⚠️ 解決できません']);
 });
 
+test('親の Glue がない場合は名前解決の結果に応じた表示にする', () => {
+    for (const [lang, expected] of [
+        ['ja', ['なし（名前解決済み）', 'なし（名前解決失敗）', 'なし（名前解決未実施）', 'なし']],
+        ['en', ['None (resolved by name)', 'None (name resolution failed)', 'None (name resolution not attempted)', 'None']]
+    ]) {
+        const { context } = loadPage(lang);
+        const infos = [{ nsRrset: ['a.example.net', 'b.example.net', 'c.example.net', 'd.example.net'], records: [] }];
+        const traceLog = [{ nsAddressResolutions: [
+            { nsName: 'a.example.net', resolvedIps: ['192.0.2.1'] },
+            { nsName: 'b.example.net', resolvedIps: [] },
+            { nsName: 'c.example.net', resolvedIps: null }
+        ] }];
+        const rows = context.buildNsAddressRows(infos, traceLog, null);
+        const target = createElement();
+        context.renderParentChildComparison(rows, target);
+        const table = target.children.find(element => element.className === 'glue-table');
+        assert.deepEqual(table.children[1].children.map(row => row.children[2].textContent), expected);
+    }
+});
+
 test('名前解決の未実施を失敗と区別し、後から得た結果を優先する', () => {
     for (const [lang, label, summary] of [
         ['ja', '未実施', '2 件: 未実施 2'],
