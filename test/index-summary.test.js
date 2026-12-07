@@ -204,12 +204,13 @@ test('英語表示は切替 URL にドメインを引き継ぎ、概要と詳細
     assert.match(summaryText, /DNS delegation summary/);
 });
 
-test('グルー情報の箱は委任追跡ログの下に表示し、親サーバーごとの応答を表示する', () => {
+test('親権威サーバーの応答パネルを区分見出し付きで表示する', () => {
     const { buildDualLogView } = loadPageWithSearch();
     const target = createElement();
     const info = {
         server: '192.0.2.1', serverName: 'ns.example.com', parentZone: 'example.com',
         delegatedZone: 'child.example.com',
+        nsRrset: ['ns.child.example.com'],
         records: [
             { name: 'ns.child.example.com', ttl: 3600, class: 'IN', type: 'A', data: '192.0.2.10', classification: 'in-domain' },
             { name: 'ns.sibling.example.com', ttl: 60, type: 'AAAA', data: '2001:db8::1', classification: 'sibling domain' },
@@ -220,14 +221,28 @@ test('グルー情報の箱は委任追跡ログの下に表示し、親サー�
     buildDualLogView([], [
         { server: '192.0.2.1', parent: null, status: 'DELEGATED', glueInfo: info },
         { server: '192.0.2.2', parent: null, status: 'DELEGATED', glueInfo: { ...info, server: 'SECOND_SERVER', records: [] } }
-    ], target);
+    ], target, false, undefined, {
+        status: 'MATCH',
+        queriedServerCount: 2,
+        respondingServerCount: 2,
+        groups: [{
+            nsNames: ['ns.child.example.com'],
+            servers: [
+                { server: '192.0.2.1', serverName: 'ns.example.com' },
+                { server: '192.0.2.2', serverName: 'ns.example.com' }
+            ]
+        }],
+        missingServers: [],
+        unavailableServers: []
+    });
     const panels = target.children[0].children;
     assert.deepEqual(panels.map(panel => panel.children[0].textContent),
-        ['ゾーン頂点探索ログ', '委任追跡ログ', 'グルー情報']);
+        ['ゾーン頂点探索ログ', '委任追跡ログ', '親の権威サーバー応答']);
     const body = panels[2].children[1];
     const text = getElementText(body);
     for (const expected of ['ns.example.com (192.0.2.1)', 'child.example.com', '3600', 'IN', 'AAAA',
-        '192.0.2.10', '2001:db8::1', 'in-domain', 'sibling domain', 'unrelated', '分類対象外', '{"value":"test"}']) {
+        '192.0.2.10', '2001:db8::1', 'in-domain', 'sibling domain', 'unrelated', '分類対象外',
+        '{"value":"test"}', '委任 NS RRset の比較', 'ADDITIONAL SECTION（Glue）', '委任 NS RRset: ns.child.example.com']) {
         assert.ok(text.includes(expected), expected);
     }
     assert.ok(text.includes('SECOND_SERVER'));

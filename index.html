@@ -193,6 +193,10 @@
         .glue-note {
             font-size: 0.8rem;
         }
+        .response-subsection-title {
+            margin: 14px 0 6px;
+            font-size: 0.95rem;
+        }
         .glue-source {
             font-size: 0.9rem;
         }
@@ -1167,6 +1171,36 @@ function renderGlueInfo(
     const infos = parentDelegationUnavailable ? [] : Array.isArray(parentGlueInfos) ? parentGlueInfos
         : traceLog.some(item => item.glueInfo) ? traceLog.filter(item => item.glueInfo).map(item => item.glueInfo)
         : fallbackInfo ? [fallbackInfo] : [];
+    const comparisonTitle = document.createElement('h3');
+    comparisonTitle.className = 'response-subsection-title';
+    comparisonTitle.textContent = isEnglish ? 'Delegation NS RRset comparison' : '委任 NS RRset の比較';
+    target.appendChild(comparisonTitle);
+    if (parentNsComparison) renderParentNsRrsetComparison(parentNsComparison, target);
+    else {
+        const message = document.createElement('div');
+        message.className = 'empty-log';
+        message.textContent = parentDelegationUnavailable
+            ? (isEnglish
+                ? 'The parent and child zones use the same authoritative servers, so a parent-side delegation RRset is unavailable for comparison.'
+                : '親子ゾーンが同じ権威サーバーのため、親側の委任 NS RRset を取得できず比較できません。')
+            : (isEnglish
+                ? 'Could not compare the parent NS RRset because no parent response was available.'
+                : '親サーバーの応答を取得できず、委任 NS RRset を比較できません。');
+        target.appendChild(message);
+    }
+
+    const glueTitle = document.createElement('h3');
+    glueTitle.className = 'response-subsection-title';
+    glueTitle.textContent = isEnglish ? 'ADDITIONAL SECTION (Glue)' : 'ADDITIONAL SECTION（Glue）';
+    target.appendChild(glueTitle);
+
+    const note = document.createElement('p');
+    note.className = 'glue-note';
+    note.textContent = isEnglish
+        ? 'The following table shows each server response (OPT is excluded). RFC 9499 classification applies to A/AAAA records corresponding to delegated NS names. These addresses are not necessarily used when tracing the delegation.'
+        : '各サーバー応答の内容を表示します（表から OPT を除外）。RFC 9499 の分類は委任先 NS に対応する A/AAAA レコードに適用します。表示された IP アドレスが委任追跡に必ず採用されるわけではありません。';
+    target.appendChild(note);
+
     if (infos.length === 0) {
         const message = document.createElement('div');
         message.className = 'empty-log';
@@ -1180,15 +1214,6 @@ function renderGlueInfo(
         target.appendChild(message);
         return;
     }
-
-    const note = document.createElement('p');
-    note.className = 'glue-note';
-    note.textContent = isEnglish
-        ? 'Parent responses and delegated NS RRset comparison are shown by server IP. The table excludes OPT; RFC 9499 classification applies to A/AAAA records corresponding to delegated NS names. These addresses are not necessarily used when tracing the delegation.'
-        : '親の権威サーバーの応答と委任 NS RRset の比較結果をサーバー IP アドレスごとに表示します。表では OPT を除外し、RFC 9499 の分類は委任先 NS に対応する A/AAAA レコードに適用します。表示された IP アドレスが委任追跡に必ず採用されるわけではありません。';
-    target.appendChild(note);
-
-    if (parentNsComparison) renderParentNsRrsetComparison(parentNsComparison, target);
 
     infos.forEach(info => {
         const section = document.createElement('div');
@@ -1320,7 +1345,7 @@ function buildDualLogView(
     gluePanel.className = 'log-panel';
     const glueHeader = document.createElement('div');
     glueHeader.className = 'log-panel-header';
-    glueHeader.textContent = isEnglish ? 'Glue information' : 'グルー情報';
+    glueHeader.textContent = isEnglish ? 'Parent authoritative server responses' : '親の権威サーバー応答';
     gluePanel.appendChild(glueHeader);
     const glueBody = document.createElement('div');
     glueBody.className = 'log-panel-body';

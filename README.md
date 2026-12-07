@@ -26,7 +26,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 - 親の権威サーバー間で委任 NS RRset を比較し、各サーバーの応答と不一致を表示
 - 委任の不一致、CNAME / DNAME、タイムアウト、通信エラーなどを診断結果として表示
 - ゾーン頂点探索と委任追跡の結果をツリー形式で表示
-- 親の権威サーバーごとに ADDITIONAL SECTION を表示し、空の応答と通信失敗を区別
+- 「親の権威サーバー応答」パネルに NS RRset 比較と、各サーバーの ADDITIONAL SECTION（Glue）を表示
 - TLD 名を入力した場合は、ルートゾーンからの委任状態を確認
 - IPv4 / IPv6 に対応し、DNS 応答を短時間キャッシュ
 
@@ -174,13 +174,14 @@ Content-Type: application/json
 {"domain":"example.com"}
 ```
 
-成功時は、ゾーン頂点探索ログ `zoneApexLog`、委任追跡ログ `traceLog`、および親の権威サーバーごとのグルー情報 `parentGlueInfos` を含む JSON を返します。
+成功時は、ゾーン頂点探索ログ `zoneApexLog`、委任追跡ログ `traceLog`、親サーバーごとの応答 `parentGlueInfos`、および親サーバー間の委任 NS RRset 比較 `parentNsComparison` を含む JSON を返します。
 
 ```json
 {
   "success": true,
   "parentDelegationUnavailable": false,
   "parentGlueInfos": [],
+  "parentNsComparison": null,
   "zoneApexLog": [],
   "traceLog": []
 }
