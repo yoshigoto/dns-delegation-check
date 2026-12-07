@@ -1812,13 +1812,16 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison) {
                     : child.failed
                         ? 'MISMATCH'
                         : child.resolvedByName && glue.length === 0 ? 'RESOLVED' : 'MATCH';
+        // その NS 名を委任として返したサーバーだけを Glue の比較対象にする（NS RRset の差は別の項目で扱う）
+        const glueServerCount = infosWithRecords.filter(info =>
+            !Array.isArray(info.nsRrset) || info.nsRrset.some(nsName => normalize(nsName) === name)).length;
         return {
             name,
             parentCount: parentNsCounts.get(name),
             parentResponseCount,
             glue,
-            glueServerCount: infosWithRecords.length,
-            glueInconsistent: glue.some(({ count }) => count < infosWithRecords.length),
+            glueServerCount,
+            glueInconsistent: glue.some(({ count }) => count < glueServerCount),
             ips: child ? [...child.ips].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })) : [],
             status
         };
@@ -1861,7 +1864,7 @@ function summarizeGlueConsistency(rows) {
     if (inconsistent > 0) {
         return { text: isEnglish ? `Mismatch: ${inconsistent} NS` : `不一致 ${inconsistent} 件`, tone: 'warning' };
     }
-    const serverCount = rows[0]?.glueServerCount || 0;
+    const serverCount = Math.max(0, ...rows.map(row => row.glueServerCount));
     if (serverCount === 0) return { text: isEnglish ? 'Not checked' : '未確認', tone: 'info' };
     if (!rows.some(row => row.glue.length > 0)) {
         return { text: isEnglish ? 'No glue to compare' : '比較対象の Glue なし', tone: 'info' };

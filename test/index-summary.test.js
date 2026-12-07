@@ -102,6 +102,7 @@ function loadPageWithSearch(search = '', fetchImpl, savedDomain = '') {
         renderGlueInfo: context.renderGlueInfo,
         buildNsAddressRows: context.buildNsAddressRows,
         summarizeNsAddressRows: context.summarizeNsAddressRows,
+        summarizeGlueConsistency: context.summarizeGlueConsistency,
         buildDualLogView: context.buildDualLogView
     };
 }
@@ -1071,6 +1072,24 @@ test('親サーバー間の Glue は NS アドレスの内訳とは別に表示�
         assert.equal(glue.className, 'summary-item warning');
         assert.equal(glue.href, '#panel-parent-response');
     }
+});
+
+test('親サーバー間の Glue は、その NS 名を委任として返したサーバーだけで比較する', () => {
+    const { buildNsAddressRows, summarizeGlueConsistency } = loadPageWithSearch();
+    const glue = name => ({ name, type: 'A', data: '192.0.2.1', classification: 'in-domain' });
+    const infos = [
+        { nsRrset: ['ns1.example.org', 'ns2.example.org'], records: [glue('ns1.example.org'), glue('ns2.example.org')] },
+        { nsRrset: ['ns1.example.org'], records: [glue('ns1.example.org')] },
+        { nsRrset: [], records: [] }
+    ];
+    const rows = buildNsAddressRows(infos, [], null);
+    assert.deepEqual(Array.from(rows, row => row.glueServerCount), [2, 1]);
+    assert.ok(rows.every(row => !row.glueInconsistent));
+    assert.equal(summarizeGlueConsistency(rows).tone, 'success');
+
+    infos[1].records = [];
+    const inconsistent = buildNsAddressRows(infos, [], null);
+    assert.deepEqual(Array.from(inconsistent, row => row.glueInconsistent), [true, false]);
 });
 
 test('親サーバー間の Glue は比較可能な応答の範囲を示す', () => {
