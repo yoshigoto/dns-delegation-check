@@ -1230,10 +1230,12 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
     target.appendChild(mainListWrapper);
 }
 
-function renderParentNsRrsetComparison(comparison, target) {
+function renderParentNsRrsetComparison(comparison, target, parentGlueInfos = []) {
     const box = document.createElement('div');
     const isConsistent = comparison.status === 'MATCH';
     box.className = `parent-ns-comparison ${isConsistent ? 'match-success' : 'match-fail'}`;
+    const formatServer = server =>
+        server.serverName ? `${server.serverName} (${server.server})` : server.server;
 
     const summary = document.createElement('p');
     const groupCount = comparison.groups.length;
@@ -1263,28 +1265,25 @@ function renderParentNsRrsetComparison(comparison, target) {
 
     comparison.groups.forEach((group, index) => {
         const row = document.createElement('p');
-        const servers = group.servers.map(server =>
-            server.serverName ? `${server.serverName} (${server.server})` : server.server
-        ).join(', ');
+        const servers = group.servers.map(formatServer).join(', ');
         row.textContent = `RRset ${index + 1}: [${group.nsNames.join(', ')}] - ${servers}`;
         box.appendChild(row);
     });
 
-    if (comparison.missingServers.length > 0) {
+    comparison.missingServers.forEach(server => {
         const row = document.createElement('p');
-        const servers = comparison.missingServers.map(server =>
-            server.serverName ? `${server.serverName} (${server.server})` : server.server
-        ).join(', ');
+        const serverLabel = formatServer(server);
+        const delegatedZone = parentGlueInfos.find(info => info.server === server.server)?.delegatedZone;
         row.textContent = isEnglish
-            ? `No delegation NS RRset in response: ${servers}`
-            : `委任 NS RRset が応答にありません: ${servers}`;
+            ? `No delegation NS RRset${delegatedZone ? ` for ${delegatedZone}` : ''} in response from ${serverLabel}.`
+            : `${serverLabel} の応答に${delegatedZone ? `対象ゾーン ${delegatedZone} の` : ''}委任 NS RRset がありません。`;
         box.appendChild(row);
-    }
+    });
 
     if (comparison.unavailableServers.length > 0) {
         const row = document.createElement('p');
         const servers = comparison.unavailableServers.map(server =>
-            `${server.serverName ? `${server.serverName} (${server.server})` : server.server}${server.error ? `: ${server.error}` : ''}`
+            `${formatServer(server)}${server.error ? `: ${server.error}` : ''}`
         ).join(', ');
         row.textContent = isEnglish
             ? `No response: ${servers}`
@@ -1308,7 +1307,7 @@ function renderGlueInfo(
     comparisonTitle.className = 'response-subsection-title';
     comparisonTitle.textContent = isEnglish ? 'Delegation NS RRset comparison' : '委任 NS RRset の比較';
     target.appendChild(comparisonTitle);
-    if (parentNsComparison) renderParentNsRrsetComparison(parentNsComparison, target);
+    if (parentNsComparison) renderParentNsRrsetComparison(parentNsComparison, target, infos);
     else {
         const message = document.createElement('div');
         message.className = 'empty-log';

@@ -401,6 +401,39 @@ test('親権威サーバー別の委任 NS RRset と不一致グループを表�
     assert.ok(sections.every(section => getElementText(section).includes('委任 NS RRset:')));
 });
 
+test('委任 NS RRset がない親サーバーごとに対象ゾーンと欠落内容を表示する', () => {
+    const infos = [
+        {
+            server: '192.0.2.1', serverName: 'ns1.parent.example',
+            delegatedZone: 'child.example', nsRrset: [], records: []
+        },
+        {
+            server: '192.0.2.2', serverName: 'ns2.parent.example',
+            delegatedZone: 'child.example', nsRrset: [], records: []
+        }
+    ];
+    const comparison = {
+        status: 'NO_RRSET',
+        queriedServerCount: 2,
+        respondingServerCount: 2,
+        groups: [],
+        missingServers: infos.map(({ server, serverName }) => ({ server, serverName })),
+        unavailableServers: []
+    };
+    const japaneseTarget = createElement();
+    loadPageWithSearch().renderGlueInfo([], japaneseTarget, false, [], infos, comparison);
+    const japaneseText = getElementText(japaneseTarget);
+    assert.match(japaneseText, /ns1\.parent\.example \(192\.0\.2\.1\) の応答に対象ゾーン child\.example の委任 NS RRset がありません/);
+    assert.match(japaneseText, /ns2\.parent\.example \(192\.0\.2\.2\) の応答に対象ゾーン child\.example の委任 NS RRset がありません/);
+
+    const { context: english } = loadPage('en');
+    const englishTarget = createElement();
+    english.renderGlueInfo([], englishTarget, false, [], infos, comparison);
+    const englishText = getElementText(englishTarget);
+    assert.match(englishText, /No delegation NS RRset for child\.example in response from ns1\.parent\.example \(192\.0\.2\.1\)/);
+    assert.match(englishText, /No delegation NS RRset for child\.example in response from ns2\.parent\.example \(192\.0\.2\.2\)/);
+});
+
 test('空の ADDITIONAL と取得不能を区別し、後続サーバーのレコードも表示する', () => {
     const { renderGlueInfo } = loadPageWithSearch();
     const target = createElement();
