@@ -32,8 +32,10 @@ function referralResponse(zone, nsName, nsIp) {
 function createTraceTestDependencies(responseByServer, resolvedIPs = {}) {
     return {
         resolveServerIPs: async (name) => resolvedIPs[name] || null,
-        queryDirectlyUDP: async (domain, serverIp) => {
-            const response = responseByServer[serverIp];
+        queryDirectlyUDP: async (domain, serverIp, cache, qType) => {
+            const response = qType === 'SOA'
+                ? { flags: 1024, answers: [{ type: 'SOA', name: domain, data: {} }], authorities: [] }
+                : responseByServer[serverIp];
             assert.ok(response, `モック DNS 応答がありません: ${domain} (${serverIp})`);
             return response;
         }
@@ -300,13 +302,96 @@ test('ゾーン頂点探索は全親サーバーの ADDITIONAL と通信失敗�
     const infos = result.parentGlueInfos;
     assert.deepEqual(infos.map(info => info.server), parentIPs);
     assert.ok(infos.every(info => info.parentZone === 'com' && info.delegatedZone === 'example.com' && info.serverName === 'ns.com'));
+    assert.deepEqual(infos[0].nsRrset, ['ns.example.com']);
     assert.equal(infos[0].records[0].classification, 'in-domain');
     assert.equal(infos[0].records[0].data, '192.0.2.10');
+    assert.deepEqual(infos[1].nsRrset, []);
     assert.deepEqual(infos[1].records, []);
+    assert.equal(infos[2].nsRrset, null);
     assert.equal(infos[2].records, null);
     assert.equal(infos[2].error, 'TIMEOUT');
     assert.equal(infos[2].detail, 'no response');
+    assert.deepEqual(infos[3].nsRrset, ['ns.example.net', 'ns.other.com']);
     assert.deepEqual(infos[3].records.map(record => record.classification), ['sibling domain', 'unrelated']);
+    assert.equal(result.parentNsComparison.status, 'MISMATCH_INCOMPLETE');
+    assert.equal(result.parentNsComparison.queriedServerCount, 4);
+    assert.equal(result.parentNsComparison.respondingServerCount, 3);
+    assert.deepEqual(result.parentNsComparison.missingServers, [{
+        server: parentIPs[1], serverName: 'ns.com'
+    }]);
+    assert.deepEqual(result.parentNsComparison.unavailableServers, [{
+        server: parentIPs[2], serverName: 'ns.com', error: 'TIMEOUT', detail: 'no response'
+    }]);
+});
+
+test('親サーバーの委任 NS RRset 比較は順序・大文字小文字・末尾ドットを無視する', async () => {
+    const rootIP = '192.0.2.1';
+    const parentIPs = ['192.0.2.2', '192.0.2.3'];
+    const rootResponse = referralResponse('com', 'ns.com', parentIPs[0]);
+    rootResponse.additionals = parentIPs.map(data => ({ type: 'A', name: 'ns.com', data }));
+    const childAddresses = ['192.0.2.10', '192.0.2.11'];
+    const firstParent = {
+        flags: 0,
+        authorities: [
+            { type: 'NS', name: 'example.com', data: 'NS1.Example.COM.' },
+            { type: 'NS', name: 'example.com', data: 'ns2.example.com' }
+        ],
+        additionals: childAddresses.map((data, index) => ({
+            type: 'A', name: `ns${index + 1}.example.com`, data
+        }))
+    };
+    const secondParent = {
+        flags: 0,
+        authorities: [
+            { type: 'NS', name: 'EXAMPLE.COM.', data: 'NS2.EXAMPLE.COM.' },
+            { type: 'NS', name: 'example.com.', data: 'ns1.example.com' }
+        ],
+        additionals: childAddresses.map((data, index) => ({
+            type: 'A', name: `ns${index + 1}.example.com`, data
+        }))
+    };
+    const responses = [
+        { qname: 'com', serverIp: rootIP, qType: 'NS', value: rootResponse },
+        { qname: 'example.com', serverIp: parentIPs[0], qType: 'NS', value: firstParent },
+        { qname: 'example.com', serverIp: parentIPs[1], qType: 'NS', value: secondParent },
+        ...childAddresses.map(serverIp => ({
+            qname: 'example.com', serverIp, qType: 'NS', value: { flags: 1024, answers: [] }
+        }))
+    ];
+    const result = await getZoneApex('example.com', new Map(), createZoneApexTestDependencies(responses));
+
+    assert.equal(result.parentNsComparison.status, 'MATCH');
+    assert.deepEqual(result.parentNsComparison.groups, [{
+        nsNames: ['ns1.example.com', 'ns2.example.com'],
+        servers: parentIPs.map(server => ({ server, serverName: 'ns.com' }))
+    }]);
+});
+
+test('親サーバーの SERVFAIL 応答は委任 NS RRset 比較の未応答として扱う', async () => {
+    const rootResponse = referralResponse('com', 'ns.com', '192.0.2.2');
+    rootResponse.additionals.push({ type: 'A', name: 'ns.com', data: '192.0.2.3' });
+    const result = await getZoneApex('example.com', new Map(), createZoneApexTestDependencies([
+        { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: rootResponse },
+        { qname: 'example.com', serverIp: '192.0.2.2', qType: 'NS', value: referralResponse('example.com', 'ns.example.com', '192.0.2.10') },
+        {
+            qname: 'example.com', serverIp: '192.0.2.3', qType: 'NS',
+            value: {
+                flags: 1024,
+                rcode: 'SERVFAIL',
+                authorities: [{ type: 'NS', name: 'example.com', data: 'bad.example.com' }]
+            }
+        },
+        { qname: 'example.com', serverIp: '192.0.2.10', qType: 'NS', value: { flags: 1024, answers: [] } }
+    ]));
+
+    assert.equal(result.parentNsComparison.status, 'INCOMPLETE');
+    assert.equal(result.parentNsComparison.respondingServerCount, 1);
+    assert.deepEqual(result.parentNsComparison.unavailableServers, [{
+        server: '192.0.2.3',
+        serverName: 'ns.com',
+        error: 'SERVFAIL',
+        detail: '親サーバーが予期しない DNS 応答を返しました (rcode: SERVFAIL)。'
+    }]);
 });
 
 test('NS の IP アドレス未取得でも親サーバー別情報を保持し、対象外入力には祖先の情報を表示しない', async () => {
@@ -577,6 +662,13 @@ test('ゾーン頂点探索で得た親ゾーン名を委任追跡に渡し、�
                 authorities: []
             }
         },
+        {
+            qname: 'cf.example.net', serverIp: '192.0.2.4', qType: 'SOA', value: {
+                flags: 1024,
+                answers: [{ type: 'SOA', name: 'cf.example.net', data: {} }],
+                authorities: []
+            }
+        },
         { qname: 'ns.example.red', serverIp: '192.0.2.4', qType: 'A', value: { flags: 1024, answers: [], authorities: [] } },
         { qname: 'ns.example.red', serverIp: '192.0.2.4', qType: 'AAAA', value: { flags: 1024, answers: [], authorities: [] } }
     ]);
@@ -797,6 +889,175 @@ test('委任追跡の基本ステータスを判定する', async () => {
     );
     assert.equal(mismatch[0].status, 'LAME_DELEGATION_NOT_MATCH');
     assert.equal(mismatch[0].nsMatch.success, false);
+});
+
+test('委任先は対象ゾーン名の SOA を AA=1 で返す必要がある', async () => {
+    const zone = 'child.example.com';
+    const server = '192.0.2.20';
+    const soaData = {
+        mname: 'ns1.child.example.com',
+        rname: 'hostmaster.child.example.com',
+        serial: 2026120701,
+        refresh: 3600,
+        retry: 600,
+        expire: 1209600,
+        minimum: 300
+    };
+    const nsResponse = {
+        flags: 1024,
+        answers: [{ type: 'NS', name: zone, data: 'ns1.child.example.com' }],
+        authorities: []
+    };
+    const runTrace = async soaResponse => traceDomain(
+        zone,
+        [server],
+        new Map(),
+        '192.0.2.10',
+        2,
+        ['ns1.child.example.com'],
+        {},
+        {
+            queryDirectlyUDP: async (name, serverIp, cache, qType) => {
+                assert.equal(name, zone);
+                assert.equal(serverIp, server);
+                return qType === 'SOA' ? soaResponse : nsResponse;
+            }
+        },
+        {},
+        zone
+    );
+
+    const authoritativeSoa = await runTrace({
+        flags: 1024,
+        answers: [{ type: 'SOA', name: 'CHILD.EXAMPLE.COM.', ttl: 3600, data: soaData }]
+    });
+    assert.equal(authoritativeSoa[0].status, 'SUCCESS');
+    assert.equal(authoritativeSoa[0].soaMatch.success, true);
+    assert.match(authoritativeSoa[0].soaMatch.msg, /SERIAL=2026120701/);
+    assert.match(authoritativeSoa[0].soaMatch.msg, /TTL=3600/);
+
+    for (const soaResponse of [
+        { flags: 0, answers: [{ type: 'SOA', name: zone, data: {} }] },
+        { flags: 1024, answers: [] },
+        { flags: 1024, answers: [{ type: 'SOA', name: 'other.example.com', data: {} }] }
+    ]) {
+        const result = await runTrace(soaResponse);
+        assert.equal(result[0].status, 'LAME_DELEGATION_NO_AUTHORITY_SOA');
+        assert.equal(result[0].soaMatch.success, false);
+    }
+
+    const nonAuthoritativeNs = await traceDomain(
+        zone,
+        [server],
+        new Map(),
+        '192.0.2.10',
+        2,
+        [],
+        {},
+        {
+            queryDirectlyUDP: async () => ({ flags: 0, answers: [], authorities: [] })
+        },
+        {},
+        zone
+    );
+    assert.equal(nonAuthoritativeNs[0].status, 'LAME_DELEGATION_NO_AUTHORITY_SOA');
+    assert.equal(nonAuthoritativeNs[0].soaMatch.success, false);
+});
+
+test('委任先間で SOA 内容、シリアル番号、TTL を比較する', async () => {
+    const zone = 'child.example.com';
+    const servers = ['192.0.2.20', '192.0.2.21'];
+    const soaData = {
+        mname: 'ns1.child.example.com',
+        rname: 'hostmaster.child.example.com',
+        serial: 2026120701,
+        refresh: 3600,
+        retry: 600,
+        expire: 1209600,
+        minimum: 300
+    };
+    const runTrace = async (soaRecords, targetServers = servers, nsTimeoutServers = []) => traceDomain(
+        zone,
+        targetServers,
+        new Map(),
+        '192.0.2.10',
+        2,
+        [],
+        {},
+        {
+            queryDirectlyUDP: async (name, serverIp, cache, qType) => nsTimeoutServers.includes(serverIp)
+                ? { error: 'TIMEOUT' }
+                : qType === 'SOA'
+                ? {
+                    flags: 1024,
+                    answers: [{ type: 'SOA', name, ttl: soaRecords[serverIp].ttl, data: soaRecords[serverIp].data }]
+                }
+                : {
+                    flags: 1024,
+                    answers: [{ type: 'NS', name: zone, data: 'ns1.child.example.com' }],
+                    authorities: []
+                }
+        },
+        {},
+        zone
+    );
+
+    const matching = await runTrace(Object.fromEntries(servers.map(server => [
+        server, { data: { ...soaData }, ttl: 3600 }
+    ])));
+    assert.deepEqual(matching.map(log => log.status), ['SUCCESS', 'SUCCESS']);
+    assert.ok(matching.every(log => log.soaMatch.success));
+    assert.ok(matching.every(log => log.soaMatch.msg.includes('2 台')));
+
+    for (const differingRecord of [
+        { data: { ...soaData, serial: soaData.serial + 1 }, ttl: 3600 },
+        { data: { ...soaData, refresh: soaData.refresh + 1 }, ttl: 3600 },
+        { data: { ...soaData }, ttl: 1800 }
+    ]) {
+        const mismatching = await runTrace({
+            [servers[0]]: { data: { ...soaData }, ttl: 3600 },
+            [servers[1]]: differingRecord
+        });
+        assert.deepEqual(mismatching.map(log => log.status), [
+            'LAME_DELEGATION_SOA_MISMATCH', 'LAME_DELEGATION_SOA_MISMATCH'
+        ]);
+        assert.ok(mismatching.every(log => !log.soaMatch.success));
+        assert.ok(mismatching.every(log => log.soaMatch.msg.includes('一致しません')));
+    }
+
+    const incomplete = await runTrace({
+        [servers[0]]: { data: { ...soaData, minimum: undefined }, ttl: 3600 },
+        [servers[1]]: { data: { ...soaData }, ttl: 3600 }
+    });
+    assert.deepEqual(incomplete.map(log => log.status), [
+        'SOA_COMPARISON_INCOMPLETE', 'SUCCESS'
+    ]);
+    assert.ok(incomplete.every(log => !log.soaMatch.success));
+    assert.ok(incomplete.every(log => log.soaMatch.comparisonStatus === 'INCOMPLETE'));
+
+    const timeoutServer = '192.0.2.22';
+    const targetsWithTimeout = [...servers, timeoutServer];
+    const matchingWithTimeout = await runTrace({
+        [servers[0]]: { data: { ...soaData }, ttl: 3600 },
+        [servers[1]]: { data: { ...soaData }, ttl: 3600 }
+    }, targetsWithTimeout, [timeoutServer]);
+    assert.ok(matchingWithTimeout.slice(0, 2).every(log =>
+        log.soaMatch.comparisonStatus === 'INCOMPLETE'
+    ));
+
+    const oneSoaAndTimeout = await runTrace({
+        [servers[0]]: { data: { ...soaData }, ttl: 3600 }
+    }, servers, [servers[1]]);
+    assert.equal(oneSoaAndTimeout[0].soaMatch.comparisonStatus, 'INCOMPLETE');
+
+    const mismatchWithTimeout = await runTrace({
+        [servers[0]]: { data: { ...soaData }, ttl: 3600 },
+        [servers[1]]: { data: { ...soaData, serial: soaData.serial + 1 }, ttl: 3600 }
+    }, targetsWithTimeout, [timeoutServer]);
+    assert.ok(mismatchWithTimeout.slice(0, 2).every(log =>
+        log.soaMatch.comparisonStatus === 'MISMATCH_INCOMPLETE' &&
+        log.soaMatch.msg.includes('SOA データが不足しています')
+    ));
 });
 
 test('委任追跡は DNS クエリに AbortSignal を渡す', async () => {
@@ -1157,7 +1418,14 @@ test('委任追跡は Unrelated な ADDITIONAL アドレスを採用しない', 
         {},
         {
             resolveServerIPs: async () => null,
-            queryDirectlyUDP: async (domain, serverIp) => {
+            queryDirectlyUDP: async (domain, serverIp, cache, qType) => {
+                if (qType === 'SOA') {
+                    return {
+                        flags: 1024,
+                        answers: [{ type: 'SOA', name: domain, data: {} }],
+                        authorities: []
+                    };
+                }
                 if (serverIp === '192.0.2.1') {
                     return {
                         flags: 0,

@@ -193,6 +193,151 @@ function buildGlueInfo(additionals, nsRecords, parentZone, server, serverName) {
     };
 }
 
+function getDelegationNsRrset(nsRecords, delegatedZone) {
+    return [...new Set(nsRecords
+        .filter(record => record.type === 'NS' && normalizeDnsName(record.name) === delegatedZone)
+        .map(record => normalizeDnsName(record.data)))].sort();
+}
+
+function summarizeNsRrsets(infos) {
+    const groupsByRrset = new Map();
+    const missingServers = [];
+    const unavailableServers = [];
+
+    for (const info of infos) {
+        const server = { server: info.server, serverName: info.serverName || '' };
+        if (info.nsRrset === null) {
+            unavailableServers.push({ ...server, error: info.error || '', detail: info.detail || '' });
+        } else if (info.nsRrset.length === 0) {
+            missingServers.push(server);
+        } else {
+            const key = JSON.stringify(info.nsRrset);
+            if (!groupsByRrset.has(key)) groupsByRrset.set(key, { nsNames: info.nsRrset, servers: [] });
+            groupsByRrset.get(key).servers.push(server);
+        }
+    }
+
+    const groups = [...groupsByRrset.values()];
+    const inconsistent = groups.length > 1 || (groups.length > 0 && missingServers.length > 0);
+    const status = inconsistent
+        ? unavailableServers.length > 0 ? 'MISMATCH_INCOMPLETE' : 'MISMATCH'
+        : groups.length === 0
+            ? unavailableServers.length > 0 ? 'INCOMPLETE' : 'NO_RRSET'
+            : unavailableServers.length > 0
+                ? 'INCOMPLETE'
+                : infos.length < 2 ? 'SINGLE_SERVER' : 'MATCH';
+
+    return {
+        status,
+        queriedServerCount: infos.length,
+        respondingServerCount: infos.length - unavailableServers.length,
+        groups,
+        missingServers,
+        unavailableServers
+    };
+}
+
+function summarizeChildNsRrsets(traceLog) {
+    const childServerLogs = traceLog.filter(log => Object.hasOwn(log, 'childNsRrset'));
+    if (childServerLogs.length === 0) return null;
+    const uniqueChildServerLogs = [...new Map(childServerLogs.map(log => [log.server, log])).values()];
+
+    const comparison = summarizeNsRrsets(uniqueChildServerLogs.map(log => ({
+        server: log.server,
+        serverName: log.serverName,
+        nsRrset: log.childNsRrset,
+        error: log.childNsRrset === null ? log.status : '',
+        detail: log.childNsRrset === null ? log.detail : ''
+    })));
+    const groups = comparison.groups.map(group => new Set(group.nsNames));
+    const differingNsNames = [...new Set(comparison.groups.flatMap(group => group.nsNames))]
+        .filter(nsName => comparison.missingServers.length > 0 ||
+            (groups.length > 1 && groups.some(group => group.has(nsName)) &&
+                groups.some(group => !group.has(nsName))));
+
+    comparison.differingNsNames = differingNsNames;
+    for (const log of childServerLogs) {
+        if (Array.isArray(log.childNsRrset)) {
+            log.childNsInfo = {
+                nsRrset: log.childNsRrset,
+                differingNsNames,
+                comparisonStatus: comparison.status
+            };
+        }
+    }
+
+    return comparison;
+}
+
+function getSoaRecordData(record) {
+    const data = record.data || {};
+    return {
+        mname: normalizeDnsName(data.mname),
+        rname: normalizeDnsName(data.rname),
+        serial: data.serial ?? null,
+        refresh: data.refresh ?? null,
+        retry: data.retry ?? null,
+        expire: data.expire ?? null,
+        minimum: data.minimum ?? null,
+        ttl: record.ttl ?? null
+    };
+}
+
+function formatSoaRecordData(record) {
+    return `SOA 内容: MNAME=${record.mname || '未取得'}, RNAME=${record.rname || '未取得'}, SERIAL=${record.serial ?? '未取得'}, REFRESH=${record.refresh ?? '未取得'}, RETRY=${record.retry ?? '未取得'}, EXPIRE=${record.expire ?? '未取得'}, MINIMUM=${record.minimum ?? '未取得'}, TTL=${record.ttl ?? '未取得'}`;
+}
+
+function summarizeSoaResponses(logs) {
+    const soaLogs = logs.filter(log => log.soaMatch?.zone);
+    if (soaLogs.length === 0) return;
+
+    const completeLogs = soaLogs.filter(({ soaMatch }) =>
+        soaMatch.record &&
+        ['mname', 'rname', 'serial', 'refresh', 'retry', 'expire', 'minimum', 'ttl']
+            .every(field => soaMatch.record[field] !== null && soaMatch.record[field] !== '')
+    );
+    const recordsMismatch = completeLogs.length > 1 && completeLogs.some(({ soaMatch }) =>
+        JSON.stringify(soaMatch.record) !== JSON.stringify(completeLogs[0].soaMatch.record)
+    );
+    const hasIncompleteData = completeLogs.length !== logs.length;
+    const comparisonStatus = logs.length < 2
+        ? 'SINGLE_SERVER'
+        : recordsMismatch
+            ? hasIncompleteData ? 'MISMATCH_INCOMPLETE' : 'MISMATCH'
+            : hasIncompleteData ? 'INCOMPLETE' : 'MATCH';
+
+    for (const log of soaLogs) {
+        const { soaMatch } = log;
+        soaMatch.comparisonStatus = comparisonStatus;
+        if (soaMatch.record) {
+            soaMatch.msg += `\n${formatSoaRecordData(soaMatch.record)}`;
+        }
+
+        if (comparisonStatus === 'MATCH') {
+            soaMatch.msg += `\n✅ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しました (${logs.length} 台)。`;
+        } else if (comparisonStatus === 'MISMATCH' || comparisonStatus === 'MISMATCH_INCOMPLETE') {
+            soaMatch.msg += `\n⚠️ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません (${completeLogs.length}/${logs.length} 台から比較可能な応答)。`;
+            if (comparisonStatus === 'MISMATCH_INCOMPLETE') {
+                soaMatch.msg += `\n⚠️ 一部の委任先から SOA を取得できないか SOA データが不足しています (${completeLogs.length}/${logs.length} 台)。`;
+            }
+            soaMatch.success = false;
+            if (log.status === 'SUCCESS') {
+                log.status = 'LAME_DELEGATION_SOA_MISMATCH';
+                log.detail = '権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません。';
+            }
+        } else if (comparisonStatus === 'SINGLE_SERVER') {
+            soaMatch.msg += '\nℹ️ SOA 内容、シリアル番号、TTL の比較対象は1台です。';
+        } else {
+            soaMatch.msg += `\n⚠️ SOA 内容、シリアル番号、TTL を権威サーバー間で比較できません (比較可能な応答 ${completeLogs.length}/${logs.length} 台)。`;
+            soaMatch.success = false;
+            if (soaMatch.record && !completeLogs.includes(log) && log.status === 'SUCCESS') {
+                log.status = 'SOA_COMPARISON_INCOMPLETE';
+                log.detail = 'SOA データが不完全なため、権威サーバー間で比較できません。';
+            }
+        }
+    }
+}
+
 function buildAddressSelectionNotes(blockedServerIPs, truncatedServerIPs, serverNameMap) {
     const formatIPs = ips => ips.map(ip => serverNameMap[ip] ? `${serverNameMap[ip]}: ${ip}` : ip).join(', ');
     const notes = [];
@@ -292,6 +437,7 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
     let parentServerNameMap = {};
     let parentZone = '';
     let parentGlueInfos = [];
+    let parentNsComparison = null;
     let zoneApex = '';
     let hasCnameOrDname = false;
     let hasAddressRecordWithoutDelegation = false;
@@ -498,8 +644,16 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
             if (res.error) {
                 return {
                     server: serverIp, serverName, parentZone: currentZone || '.',
-                    delegatedZone: qname, records: null,
+                    delegatedZone: qname, records: null, nsRrset: null,
                     error: res.error, detail: res.detail || ''
+                };
+            }
+            if (res.rcode !== undefined && res.rcode !== 'NOERROR' && res.rcode !== 'NXDOMAIN') {
+                return {
+                    server: serverIp, serverName, parentZone: currentZone || '.',
+                    delegatedZone: qname, records: null, nsRrset: null,
+                    error: res.rcode,
+                    detail: `親サーバーが予期しない DNS 応答を返しました (rcode: ${res.rcode})。`
                 };
             }
             const nsRecords = (res.authorities || []).filter(record =>
@@ -507,9 +661,11 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
             );
             return {
                 ...buildGlueInfo(res.additionals || [], nsRecords, currentZone, serverIp, serverName),
-                delegatedZone: qname
+                delegatedZone: qname,
+                nsRrset: getDelegationNsRrset(nsRecords, qname)
             };
         });
+        parentNsComparison = summarizeNsRrsets(parentGlueInfos);
 
         const delegationLog = pushExplorationLog('FOLLOW_DELEGATION', `${qname} に対して ${nextNsNames.join(', ')} を示しました。 (${delegation.serverIp})`, currentNs, currentParent, {
             parentLogId: currentParentLogId,
@@ -598,6 +754,8 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
         parentZone: parentZone,
         parentGlueInfos: parentDelegationUnavailable || (!zoneApex && !hasZoneApexLookupFailure)
             ? [] : parentGlueInfos,
+        parentNsComparison: parentDelegationUnavailable || (!zoneApex && !hasZoneApexLookupFailure)
+            ? null : parentNsComparison,
         zoneApex: zoneApex,
         hasCnameOrDname,
         hasAddressRecordWithoutDelegation,
@@ -628,6 +786,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         return results;
     }
 
+    const queriedServerLogs = [];
     const serverResults = await Promise.all(servers.map(async (serverIp) => {
         let results = [];
         let logEntry = {
@@ -637,8 +796,11 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             status: 'Querying',
             detail: '',
             nsMatch: null,
-            glueMatch: null
+            glueMatch: null,
+            soaMatch: null,
+            ...(currentDepth === 2 ? { childNsRrset: null } : {})
         };
+        queriedServerLogs.push(logEntry);
         const visitedOnPath = new Set([...visitedServerIPs, serverIp]);
 
         const res = await queryUDP(domain, serverIp, dnsResponseCache, 'NS');
@@ -680,6 +842,63 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             return results;
         }
 
+        if (currentDepth === 2) logEntry.childNsRrset = [];
+
+        let soaFailureStatus = null;
+        let soaFailureDetail = '';
+        if (currentDepth > 1) {
+            const soaName = normalizeDnsName(currentZone || domain);
+            const soaRes = await queryUDP(soaName, serverIp, dnsResponseCache, 'SOA');
+            const soaCacheNote = soaRes.isCached ? ' (キャッシュ再利用)' : '';
+            if (soaRes.error) {
+                if (soaRes.error === 'TIMEOUT') {
+                    soaFailureStatus = 'LAME_DELEGATION_TIMEOUT';
+                    const attemptNote = soaRes.udpAttempts > 1 ? `(${soaRes.udpAttempts} 回送信)` : '';
+                    soaFailureDetail = `SOA 問い合わせに応答がありません。${attemptNote}${soaCacheNote}`;
+                } else if (soaRes.error === 'BLOCKED_ADDRESS') {
+                    soaFailureStatus = 'LAME_DELEGATION_NON_PUBLIC_ADDRESS';
+                    soaFailureDetail = soaRes.detail;
+                } else if (soaRes.error === 'QUERY_LIMIT_EXCEEDED') {
+                    soaFailureStatus = 'QUERY_LIMIT_EXCEEDED';
+                    soaFailureDetail = soaRes.detail;
+                } else {
+                    soaFailureStatus = 'NETWORK_ERROR';
+                    soaFailureDetail = `SOA 問い合わせエラー: ${soaRes.error}${soaRes.detail ? ` - ${soaRes.detail}` : ''}`;
+                }
+                logEntry.soaMatch = { success: false, zone: soaName, record: null, msg: `⚠️ ${soaFailureDetail}` };
+            } else if (soaRes.rcode !== undefined && soaRes.rcode !== 'NOERROR') {
+                soaFailureStatus = 'UNEXPECTED_RESPONSE';
+                soaFailureDetail = `SOA 問い合わせが予期しない応答を返しました (${serverIp}, qname: ${soaName}, qtype: SOA, rcode: ${soaRes.rcode}, AA: ${(soaRes.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0})。`;
+                logEntry.soaMatch = { success: false, zone: soaName, record: null, msg: `⚠️ ${soaFailureDetail}` };
+            } else {
+                const soaIsAuthoritative = (soaRes.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0;
+                const soaRecord = (soaRes.answers || []).find(record =>
+                    record.type === 'SOA' && normalizeDnsName(record.name) === soaName
+                );
+                if (soaIsAuthoritative && soaRecord) {
+                    logEntry.soaMatch = {
+                        success: true,
+                        zone: soaName,
+                        record: getSoaRecordData(soaRecord),
+                        msg: `✅ SOA 権威応答を確認しました (${soaName})。${soaCacheNote}`
+                    };
+                } else {
+                    soaFailureStatus = 'LAME_DELEGATION_NO_AUTHORITY_SOA';
+                    soaFailureDetail = `対象ゾーン ${soaName} の SOA が AA=1 で返りませんでした (AA: ${soaIsAuthoritative}, SOA: ${soaRecord ? 'あり' : 'なし'})。${soaCacheNote}`;
+                    logEntry.soaMatch = { success: false, zone: soaName, record: null, msg: `⚠️ ${soaFailureDetail}` };
+                }
+            }
+        }
+
+        const pushLogEntry = () => {
+            if (soaFailureStatus && ['SUCCESS', 'DELEGATED', 'LAME_DELEGATION_NO_AUTHORITY_NS'].includes(logEntry.status)) {
+                logEntry.status = soaFailureStatus;
+                logEntry.detail = `${logEntry.detail} ${soaFailureDetail}`;
+            }
+            results.push(logEntry);
+            return results;
+        };
+
         const AUTHORITATIVE_ANSWER = dnsPacket.AUTHORITATIVE_ANSWER || 1024;
         const isAuthoritative = (res.flags & AUTHORITATIVE_ANSWER) !== 0;
         const answers = res.answers || [];
@@ -695,14 +914,18 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         const cacheNote = res.isCached ? ' (キャッシュ再利用)' : '';
 
         if (isAuthoritative && answers.length === 0) {
+            if (currentDepth === 2) logEntry.childNsRrset = [];
             logEntry.status = 'LAME_DELEGATION_NO_ZONE';
             logEntry.detail = `AUTHORITYとして指定されていますが、ゾーンを保持していません (NS レコードが存在しません)。${cacheNote}`;
-            results.push(logEntry);
-            return results;
+            return pushLogEntry();
         }
 
         if (isAuthoritative && answers.length > 0) {
             logEntry.status = 'SUCCESS';
+            const childNsRrset = [...new Set(answers
+                .filter(record => record.type === 'NS' && normalizeDnsName(record.name) === normalizeDnsName(domain))
+                .map(record => normalizeDnsName(record.data)))].sort();
+            if (currentDepth === 2) logEntry.childNsRrset = childNsRrset;
 
             const childNSList = answers
                 .filter(r => r.type === 'NS' && hasParentChildRelationship(domain, r.name))
@@ -776,14 +999,13 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             } else {
                 logEntry.detail = `正しく委任できています。${cacheNote}`;
             }
-            results.push(logEntry);
-            return results;
+            return pushLogEntry();
         }
 
         if (nsRecords.length > 0) {
             logEntry.status = 'DELEGATED';
             logEntry.detail = `AUTHORITY SECTION に ${nsRecords.length} 個の NS レコード。IP アドレスを以下に列挙。${cacheNote}`;
-            results.push(logEntry);
+            pushLogEntry();
 
             const delegatedZone = normalizeDnsName(nsRecords[0].name);
             const referral = getReferralNameserverCandidates(nsRecords, additionals, delegatedZone, {
@@ -865,10 +1087,11 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         } else {
             logEntry.status = 'LAME_DELEGATION_NO_AUTHORITY_NS';
             logEntry.detail = `権威サーバーが AUTHORITY セクションに NS レコードを持っていません。委任情報が欠落している可能性があります。${cacheNote}`;
-            results.push(logEntry);
+            pushLogEntry();
         }
         return results;
     }));
+    summarizeSoaResponses(queriedServerLogs);
     return serverResults.flat();
 }
 
@@ -951,11 +1174,15 @@ async function handleTrace(req, res, dnsDependencies) {
                 glueMatch: null
             });
         }
+        const childNsComparison = summarizeChildNsRrsets(traceLog);
+        for (const log of traceLog) delete log.childNsRrset;
 
         res.json({
             success: true,
             parentDelegationUnavailable: zoneApexInfo.parentDelegationUnavailable === true,
             parentGlueInfos: zoneApexInfo.parentGlueInfos || [],
+            parentNsComparison: zoneApexInfo.parentNsComparison || null,
+            childNsComparison,
             zoneApexLog: [...explorationLog],
             traceLog: [...traceLog]
         });
