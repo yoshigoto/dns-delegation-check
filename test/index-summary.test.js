@@ -980,3 +980,41 @@ test('NS アドレス項目は不一致の Glue と、サーバー間で食い�
     assert.equal(noGlue.tone, 'success');
     assert.equal(noGlue.text, '1 件: 解決できました 1');
 });
+
+test('ゾーン頂点探索ログの先頭に、名前ごとにまとめた探索の流れを表示し、サーバー別の応答は畳む', () => {
+    const { buildDualLogView } = loadPageWithSearch();
+    const target = createElement();
+    const zoneApexLog = [
+        { server: 'a.root', parent: null, status: 'FOLLOW_DELEGATION', qname: 'jp' },
+        { server: 'ns1', parent: 'a.root', status: 'AUTHORITATIVE_NO_DELEGATION', qname: 'co.jp' },
+        { server: 'ns1', parent: 'a.root', status: 'AUTHORITATIVE_NO_DELEGATION', qname: 'co.jp' },
+        { server: 'ns2', parent: 'a.root', status: 'NETWORK_ERROR', qname: 'co.jp' },
+        { server: 'ns1', parent: 'a.root', status: 'AUTHORITATIVE_NO_DELEGATION', qname: 'example.co.jp' },
+        { server: 'ns1', parent: 'a.root', status: 'NO_DELEGATION_FOR_QNAME', qname: 'example.co.jp' },
+        { server: 'ns1', parent: 'a.root', status: 'ZONE_APEX_FOUND', qname: 'jp', detail: 'ゾーン頂点を確定: jp。親ゾーンの委任情報を使用して検査します。' }
+    ];
+    buildDualLogView(zoneApexLog, [], target);
+
+    const elements = collectElements(target);
+    const steps = elements.filter(element => element.className.startsWith('path-step'));
+    assert.deepEqual(steps.map(step => step.textContent), [
+        '.', 'jp 委任 (ゾーン頂点)', 'co.jp 委任なし ⚠️', 'example.co.jp 委任なし ⚠️'
+    ]);
+    assert.ok(steps[1].className.includes('apex'));
+    assert.ok(steps[2].className.includes('problem'));
+
+    const nested = elements.find(element => element.className === 'log-collapsible nested');
+    assert.equal(nested.children[0].textContent, 'サーバー別の応答（7 件）');
+    assert.equal(nested.open, true);
+});
+
+test('探索の流れは qname がないログでは表示せず、問題がなければサーバー別の応答を閉じる', () => {
+    const { buildDualLogView } = loadPageWithSearch();
+    const target = createElement();
+    buildDualLogView([
+        { server: 'ns1', parent: null, status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' }
+    ], [], target);
+    const elements = collectElements(target);
+    assert.equal(elements.filter(element => element.className === 'zone-apex-path').length, 0);
+    assert.ok(!elements.find(element => element.className === 'log-collapsible nested').open);
+});

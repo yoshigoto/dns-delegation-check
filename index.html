@@ -393,6 +393,44 @@
         .log-panel-body:has(> .log-collapsible:not([open])) {
             min-height: 0;
         }
+        .zone-apex-path {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 4px;
+            margin: 6px 0 10px;
+            font-size: 12px;
+        }
+        .zone-apex-path .path-step {
+            padding: 2px 8px;
+            border-radius: 4px;
+            background: #f1f3f5;
+            color: #555;
+            border: 1px solid #dee2e6;
+            font-family: monospace;
+        }
+        .zone-apex-path .path-step.delegated {
+            background: #e8f5e9;
+            color: #1b5e20;
+            border-color: #c8e6c9;
+        }
+        .zone-apex-path .path-step.apex {
+            font-weight: bold;
+            border-color: #9800ff;
+            background: #f4e2ff;
+            color: #4b0082;
+        }
+        .zone-apex-path .path-step.problem {
+            border-color: #d39e00;
+            background: #fff3cd;
+            color: #664d03;
+        }
+        .zone-apex-path .path-arrow {
+            color: #999;
+        }
+        .log-collapsible.nested {
+            margin-top: 6px;
+        }
         .log-collapsible > summary {
             cursor: pointer;
             font-size: 13px;
@@ -1931,6 +1969,62 @@ function renderGlueServerInfo(info, target, { servers = [info], showNsRrset = tr
     target.appendChild(table);
 }
 
+// ゾーン頂点探索で調べた名前を順に並べ、各名前が委任されていたかを 1 行で示す。
+// 名前ごとにサーバー別の行が複数あるため、qname でまとめる。
+function renderZoneApexPath(zoneApexLog, apexName, target) {
+    const steps = [];
+    const stepsByName = new Map();
+    const problemStatuses = new Set([
+        'ERROR', 'NETWORK_ERROR', 'UNEXPECTED_RESPONSE', 'QUERY_LIMIT_EXCEEDED', 'ZONE_APEX_LOOKUP_TIMEOUT',
+        'NO_DELEGATION_FOR_QNAME'
+    ]);
+    const specialLabels = {
+        CNAME_FOUND: 'CNAME',
+        DNAME_FOUND: 'DNAME',
+        ADDRESS_RECORD_FOUND: 'A/AAAA'
+    };
+    zoneApexLog.forEach(item => {
+        if (!item.qname || item.status === 'ZONE_APEX_FOUND') return;
+        if (!stepsByName.has(item.qname)) {
+            const step = { name: item.qname, delegated: false, colocated: false, problem: false, special: '' };
+            stepsByName.set(item.qname, step);
+            steps.push(step);
+        }
+        const step = stepsByName.get(item.qname);
+        if (item.status === 'FOLLOW_DELEGATION') step.delegated = true;
+        else if (item.status === 'COLOCATED_DELEGATION') step.colocated = true;
+        else if (specialLabels[item.status]) step.special = specialLabels[item.status];
+        else if (problemStatuses.has(item.status) || (item.status || '').startsWith('LAME_DELEGATION')) step.problem = true;
+    });
+    if (steps.length === 0) return;
+
+    const path = document.createElement('div');
+    path.className = 'zone-apex-path';
+    const root = document.createElement('span');
+    root.className = 'path-step';
+    root.textContent = '.';
+    path.appendChild(root);
+
+    steps.forEach(step => {
+        const arrow = document.createElement('span');
+        arrow.className = 'path-arrow';
+        arrow.textContent = ' → ';
+        path.appendChild(arrow);
+
+        const state = step.special ||
+            (step.delegated ? (isEnglish ? 'delegated' : '委任')
+                : step.colocated ? (isEnglish ? 'co-located' : '同居ゾーン')
+                    : (isEnglish ? 'not delegated' : '委任なし'));
+        const isApex = step.name === apexName;
+        const element = document.createElement('span');
+        const kind = step.delegated || step.colocated ? 'delegated' : 'plain';
+        element.className = `path-step ${kind}${isApex ? ' apex' : ''}${step.problem ? ' problem' : ''}`;
+        element.textContent = `${step.name} ${state}${step.problem ? ' ⚠️' : ''}${isApex ? (isEnglish ? ' (zone apex)' : ' (ゾーン頂点)') : ''}`;
+        path.appendChild(element);
+    });
+    target.appendChild(path);
+}
+
 function buildDualLogView(
     zoneApexLog, traceLog, container, parentDelegationUnavailable = false,
     parentGlueInfos, parentNsComparison, childNsComparison
@@ -1977,7 +2071,16 @@ function buildDualLogView(
             : '';
         zoneSummary.textContent = `${isEnglish ? 'Zone apex' : 'ゾーン頂点'}: ${apexName || (isEnglish ? 'Undetermined' : '未判定')} (${stepText}${problemText})`;
         zoneDetails.appendChild(zoneSummary);
-        renderLogTree(zoneApexLog, zoneDetails, true);
+        renderZoneApexPath(zoneApexLog, apexName, zoneDetails);
+        // 名前ごとにサーバー別の応答が並ぶため、探索の流れの下に畳んで置く。問題があるときは開く。
+        const serverDetails = document.createElement('details');
+        serverDetails.className = 'log-collapsible nested';
+        const serverSummary = document.createElement('summary');
+        serverSummary.textContent = isEnglish ? `Responses by server (${zoneApexLog.length})` : `サーバー別の応答（${zoneApexLog.length} 件）`;
+        serverDetails.appendChild(serverSummary);
+        renderLogTree(zoneApexLog, serverDetails, true);
+        if (problemCount > 0 || !apexName) serverDetails.open = true;
+        zoneDetails.appendChild(serverDetails);
         if (problemCount > 0 || !apexName) zoneDetails.open = true;
         zoneBody.appendChild(zoneDetails);
     } else {

@@ -434,6 +434,8 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
     let lastDelegatedOrder = -1;
     let lastColocatedDelegation = null;
     let colocatedParentLogId = null;
+    // 探索中の名前。各ログに qname として付け、画面で探索の流れを示すのに使う。
+    let currentQname = null;
 
     const pushExplorationLog = (status, detail, server = currentNs, parent = parentNs || null, extra = {}) => {
         const logEntry = {
@@ -442,6 +444,7 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
             parent,
             status,
             detail,
+            qname: currentQname,
             nsMatch: null,
             glueMatch: null,
             ...extra
@@ -470,6 +473,7 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
     // ラベルを右から一つずつ増やし、親ゾーンから各ゾーンカットを取得する。
     while (qnameIndex < minimizedQnames.length && currentServerIPs?.length) {
         const qname = minimizedQnames[qnameIndex];
+        currentQname = qname;
         // 親子同居では currentNs と parentNs が同じになるため、自己参照のツリーを作らない。
         const currentParent = parentNs && parentNs !== currentNs ? parentNs : null;
         const currentParentLogId = parentNs === currentNs ? colocatedParentLogId : null;
@@ -726,10 +730,10 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
     if (!hasCnameOrDname && !hasZoneApexLookupFailure && lastColocatedDelegation && lastColocatedDelegation.order > lastDelegatedOrder) {
         zoneApex = lastColocatedDelegation.zoneApex;
         parentDelegationUnavailable = true;
-        pushExplorationLog('ZONE_APEX_FOUND', `ゾーン頂点を確定: ${zoneApex}。親ゾーンと同じ権威サーバーで提供されているため、親側の委任情報は使用できません。`, currentNs, parentNs || null, { parentLogId: colocatedParentLogId });
+        pushExplorationLog('ZONE_APEX_FOUND', `ゾーン頂点を確定: ${zoneApex}。親ゾーンと同じ権威サーバーで提供されているため、親側の委任情報は使用できません。`, currentNs, parentNs || null, { parentLogId: colocatedParentLogId, qname: zoneApex });
     } else if (!hasCnameOrDname && !hasZoneApexLookupFailure && lastDelegatedZone) {
         zoneApex = lastDelegatedZone;
-        pushExplorationLog('ZONE_APEX_FOUND', `ゾーン頂点を確定: ${zoneApex}。親ゾーンの委任情報を使用して検査します。`, currentNs, parentNs || null);
+        pushExplorationLog('ZONE_APEX_FOUND', `ゾーン頂点を確定: ${zoneApex}。親ゾーンの委任情報を使用して検査します。`, currentNs, parentNs || null, { qname: zoneApex });
     }
 
     return {
