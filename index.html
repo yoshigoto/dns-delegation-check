@@ -1349,6 +1349,7 @@ function createCheckChip(label, success, body, { suffix = '', open = success ===
 
 function renderLogTree(logData, target, isZoneApexLog = false) {
     let childNsMatchShown = false;
+    const shownSoaKeys = new Set();
     const nodes = logData.map((item, index) => ({
         ...item,
         id: item.id || `${item.server}_${index}`,
@@ -1467,12 +1468,20 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
 
             if (node.soaMatch) {
                 const serial = node.soaMatch.record?.serial;
-                chips.push(createCheckChip(
-                    isEnglish ? 'SOA / AA' : 'SOA・AA',
-                    node.soaMatch.success,
-                    buildSoaMatchText(node.soaMatch),
-                    { suffix: node.soaMatch.success && serial != null ? `serial ${serial}` : '' }
-                ));
+                const soaLabel = isEnglish ? 'SOA / AA' : 'SOA・AA';
+                const soaSerial = node.soaMatch.success && serial != null ? `serial ${serial}` : '';
+                // 全サーバーで SOA が同一なら、同じ内容を繰り返さず最初の 1 件だけ展開する
+                const soaKey = `${node.soaMatch.zone}|${JSON.stringify(node.soaMatch.record)}`;
+                if (node.soaMatch.success && node.soaMatch.comparisonStatus === 'MATCH' && shownSoaKeys.has(soaKey)) {
+                    chips.push(createCheckChip(soaLabel, true, null, {
+                        suffix: `${soaSerial} ${isEnglish ? '(same as above)' : '(上と同一)'}`.trim()
+                    }));
+                } else {
+                    if (node.soaMatch.comparisonStatus === 'MATCH') shownSoaKeys.add(soaKey);
+                    chips.push(createCheckChip(
+                        soaLabel, node.soaMatch.success, buildSoaMatchText(node.soaMatch), { suffix: soaSerial }
+                    ));
+                }
             }
 
             const hasAddressNotes = (node.fallbackAddressNotes && node.fallbackAddressNotes.length > 0) ||

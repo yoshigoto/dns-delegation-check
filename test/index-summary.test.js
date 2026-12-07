@@ -1018,3 +1018,26 @@ test('探索の流れは qname がないログでは表示せず、問題がな�
     assert.equal(elements.filter(element => element.className === 'zone-apex-path').length, 0);
     assert.ok(!elements.find(element => element.className === 'log-collapsible nested').open);
 });
+
+test('SOA が全サーバーで一致するときは最初の 1 件だけ展開し、不一致のときは全サーバーで展開する', () => {
+    const { renderLogTree } = loadPageWithSearch();
+    const record = { mname: 'ns1.example.com', rname: 'hostmaster.example.com', serial: 42, refresh: 1, retry: 1, expire: 1, minimum: 1, ttl: 60 };
+    const soaChips = (comparisonStatus, success) => {
+        const target = createElement();
+        renderLogTree(['192.0.2.1', '192.0.2.2', '192.0.2.3'].map(server => ({
+            server, parent: null, status: 'SUCCESS',
+            soaMatch: { success, zone: 'example.com', record, comparisonStatus, comparedCount: 3, totalCount: 3 }
+        })), target);
+        return collectElements(target).filter(element => element.className.startsWith('check-chip'));
+    };
+
+    const matching = soaChips('MATCH', true);
+    assert.deepEqual(matching.map(chip => chip.children.length > 0), [true, false, false]);
+    assert.deepEqual(matching.map(chip => getElementText(chip.children[0] || chip).trim()), [
+        '✅ SOA・AA serial 42', '✅ SOA・AA serial 42 (上と同一)', '✅ SOA・AA serial 42 (上と同一)'
+    ]);
+
+    const mismatching = soaChips('MISMATCH', false);
+    assert.equal(mismatching.length, 3);
+    assert.ok(mismatching.every(chip => chip.open === true && chip.children.length === 2));
+});
