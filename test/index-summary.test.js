@@ -188,6 +188,29 @@ test('子権威サーバー間の NS RRset 不一致と比較不足を要点に�
     assert.match(getElementText(summaryPanel), /比較不完全（1\/2 台応答）/);
 });
 
+test('SOA 比較の不一致と比較不足を要点に反映する', () => {
+    const logs = [
+        { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
+        {
+            status: 'LAME_DELEGATION_SOA_MISMATCH',
+            soaMatch: { comparisonStatus: 'MISMATCH' }
+        }
+    ];
+    assert.match(
+        renderVerdict(logs),
+        /権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません/
+    );
+
+    logs[1] = {
+        status: 'SOA_COMPARISON_INCOMPLETE',
+        soaMatch: { comparisonStatus: 'INCOMPLETE' }
+    };
+    assert.match(
+        renderVerdict(logs),
+        /権威サーバー間で SOA 内容、シリアル番号、TTL を比較できませんでした/
+    );
+});
+
 test('英語表示は切替 URL にドメインを引き継ぎ、概要と詳細を英語で表示する', () => {
     const { context: japaneseContext } = loadPage('ja');
     assert.equal(
@@ -207,6 +230,10 @@ test('英語表示は切替 URL にドメインを引き継ぎ、概要と詳細
     assert.equal(
         context.translateDetail('ゾーン頂点探索中のエラー (192.0.2.1, qname: example.com, qtype: NS): TIMEOUT', 'NETWORK_ERROR'),
         'Zone apex discovery error (192.0.2.1, qname: example.com, qtype: NS): TIMEOUT'
+    );
+    assert.match(
+        context.translateMatchMessage('✅ SOA 権威応答を確認しました (example.com)。\nSOA 内容: MNAME=ns1.example.com, RNAME=hostmaster.example.com, SERIAL=42, REFRESH=3600, RETRY=600, EXPIRE=1209600, MINIMUM=300, TTL=1800\n✅ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しました (2 台)。'),
+        /SERIAL=42.*TTL=1800\n✅ SOA data, serial numbers, and TTLs match across 2 authoritative servers/s
     );
     assert.equal(
         context.translateDetail('host.example.com への委任 NS は見つかりませんでした。上位ゾーンを特定できた場合は、その委任状態を確認します。', 'NO_DELEGATION_FOR_QNAME'),

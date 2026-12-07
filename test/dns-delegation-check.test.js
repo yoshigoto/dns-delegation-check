@@ -867,6 +867,15 @@ test('委任追跡の基本ステータスを判定する', async () => {
 test('委任先は対象ゾーン名の SOA を AA=1 で返す必要がある', async () => {
     const zone = 'child.example.com';
     const server = '192.0.2.20';
+    const soaData = {
+        mname: 'ns1.child.example.com',
+        rname: 'hostmaster.child.example.com',
+        serial: 2026120701,
+        refresh: 3600,
+        retry: 600,
+        expire: 1209600,
+        minimum: 300
+    };
     const nsResponse = {
         flags: 1024,
         answers: [{ type: 'NS', name: zone, data: 'ns1.child.example.com' }],
@@ -893,10 +902,12 @@ test('委任先は対象ゾーン名の SOA を AA=1 で返す必要がある', 
 
     const authoritativeSoa = await runTrace({
         flags: 1024,
-        answers: [{ type: 'SOA', name: 'CHILD.EXAMPLE.COM.', data: {} }]
+        answers: [{ type: 'SOA', name: 'CHILD.EXAMPLE.COM.', ttl: 3600, data: soaData }]
     });
     assert.equal(authoritativeSoa[0].status, 'SUCCESS');
     assert.equal(authoritativeSoa[0].soaMatch.success, true);
+    assert.match(authoritativeSoa[0].soaMatch.msg, /SERIAL=2026120701/);
+    assert.match(authoritativeSoa[0].soaMatch.msg, /TTL=3600/);
 
     for (const soaResponse of [
         { flags: 0, answers: [{ type: 'SOA', name: zone, data: {} }] },
@@ -924,6 +935,76 @@ test('委任先は対象ゾーン名の SOA を AA=1 で返す必要がある', 
     );
     assert.equal(nonAuthoritativeNs[0].status, 'LAME_DELEGATION_NO_AUTHORITY_SOA');
     assert.equal(nonAuthoritativeNs[0].soaMatch.success, false);
+});
+
+test('委任先間で SOA 内容、シリアル番号、TTL を比較する', async () => {
+    const zone = 'child.example.com';
+    const servers = ['192.0.2.20', '192.0.2.21'];
+    const soaData = {
+        mname: 'ns1.child.example.com',
+        rname: 'hostmaster.child.example.com',
+        serial: 2026120701,
+        refresh: 3600,
+        retry: 600,
+        expire: 1209600,
+        minimum: 300
+    };
+    const runTrace = async soaRecords => traceDomain(
+        zone,
+        servers,
+        new Map(),
+        '192.0.2.10',
+        2,
+        [],
+        {},
+        {
+            queryDirectlyUDP: async (name, serverIp, cache, qType) => qType === 'SOA'
+                ? {
+                    flags: 1024,
+                    answers: [{ type: 'SOA', name, ttl: soaRecords[serverIp].ttl, data: soaRecords[serverIp].data }]
+                }
+                : {
+                    flags: 1024,
+                    answers: [{ type: 'NS', name: zone, data: 'ns1.child.example.com' }],
+                    authorities: []
+                }
+        },
+        {},
+        zone
+    );
+
+    const matching = await runTrace(Object.fromEntries(servers.map(server => [
+        server, { data: { ...soaData }, ttl: 3600 }
+    ])));
+    assert.deepEqual(matching.map(log => log.status), ['SUCCESS', 'SUCCESS']);
+    assert.ok(matching.every(log => log.soaMatch.success));
+    assert.ok(matching.every(log => log.soaMatch.msg.includes('2 台')));
+
+    for (const differingRecord of [
+        { data: { ...soaData, serial: soaData.serial + 1 }, ttl: 3600 },
+        { data: { ...soaData, refresh: soaData.refresh + 1 }, ttl: 3600 },
+        { data: { ...soaData }, ttl: 1800 }
+    ]) {
+        const mismatching = await runTrace({
+            [servers[0]]: { data: { ...soaData }, ttl: 3600 },
+            [servers[1]]: differingRecord
+        });
+        assert.deepEqual(mismatching.map(log => log.status), [
+            'LAME_DELEGATION_SOA_MISMATCH', 'LAME_DELEGATION_SOA_MISMATCH'
+        ]);
+        assert.ok(mismatching.every(log => !log.soaMatch.success));
+        assert.ok(mismatching.every(log => log.soaMatch.msg.includes('一致しません')));
+    }
+
+    const incomplete = await runTrace({
+        [servers[0]]: { data: { ...soaData, minimum: undefined }, ttl: 3600 },
+        [servers[1]]: { data: { ...soaData }, ttl: 3600 }
+    });
+    assert.deepEqual(incomplete.map(log => log.status), [
+        'SOA_COMPARISON_INCOMPLETE', 'SUCCESS'
+    ]);
+    assert.ok(incomplete.every(log => !log.soaMatch.success));
+    assert.ok(incomplete.every(log => log.soaMatch.comparisonStatus === 'INCOMPLETE'));
 });
 
 test('委任追跡は DNS クエリに AbortSignal を渡す', async () => {

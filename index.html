@@ -662,6 +662,8 @@ function translateDetail(detail, status = '') {
         LAME_DELEGATION_NO_IP_ADDRESS: 'Could not resolve the name server IP address.',
         LAME_DELEGATION_NON_PUBLIC_ADDRESS: 'The name server address is not globally routable, so no query was sent.',
         LAME_DELEGATION_NOT_MATCH: 'The delegation information reported by the parent and child does not match.',
+        LAME_DELEGATION_SOA_MISMATCH: 'Authoritative servers returned different SOA data, serial numbers, or TTLs.',
+        SOA_COMPARISON_INCOMPLETE: 'SOA data was incomplete and could not be compared across authoritative servers.',
         COLOCATED_DELEGATION: 'The parent and child zones are hosted by the same authoritative servers, so their delegation data cannot be compared.',
         NETWORK_ERROR: 'A network or DNS response processing error occurred.',
         CNAME_FOUND: 'The input name is a CNAME and is not eligible for delegation checks.',
@@ -696,10 +698,22 @@ function translateRfc9471(detail) {
 
 function translateMatchMessage(message) {
     if (!isEnglish || !message) return message;
-    const soaSuccess = message.match(/^✅ SOA 権威応答を確認しました \((.+)\)。(.*)$/);
+    const soaSuccess = message.match(/^✅ SOA 権威応答を確認しました \(([^)]+)\)。([\s\S]*)$/);
     if (soaSuccess) {
         return `✅ Authoritative SOA response confirmed (${soaSuccess[1]}).` +
-            (soaSuccess[2].includes('(キャッシュ再利用)') ? ' (cached)' : '');
+            soaSuccess[2].split('\n').map(line => line
+                .replace(' (キャッシュ再利用)', ' (cached)')
+                .replace('SOA 内容:', 'SOA data:')
+                .replace('未取得', 'unavailable')
+                .replace(/^✅ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しました \((\d+) 台\)。$/,
+                    '✅ SOA data, serial numbers, and TTLs match across $1 authoritative servers.')
+                .replace(/^⚠️ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません \((\d+) 台\)。$/,
+                    '⚠️ SOA data, serial numbers, and TTLs differ across $1 authoritative servers.')
+                .replace('ℹ️ SOA 内容、シリアル番号、TTL の比較対象は1台です。',
+                    'ℹ️ Only one server is available for SOA data, serial number, and TTL comparison.')
+                .replace('⚠️ SOA 内容、シリアル番号、TTL を権威サーバー間で比較できません (応答または SOA データが不足しています)。',
+                    '⚠️ SOA data, serial numbers, and TTLs could not be compared across authoritative servers (responses or SOA data are incomplete).')
+            ).join('\n');
     }
     const soaMismatch = message.match(/^⚠️ 対象ゾーン (.+) の SOA が AA=1 で返りませんでした \(AA: (true|false), SOA: (あり|なし)\)。(.*)$/);
     if (soaMismatch) {
@@ -721,6 +735,7 @@ function translateMatchMessage(message) {
         .replace('SOA 問い合わせに応答がありません。', 'No response to the SOA query.')
         .replace('SOA 問い合わせエラー:', 'SOA query error:')
         .replace('SOA 問い合わせが予期しない応答を返しました', 'Unexpected SOA query response')
+        .replace('SOA 内容、シリアル番号、TTL を権威サーバー間で比較できません (応答または SOA データが不足しています)。', 'SOA data, serial numbers, and TTLs could not be compared across authoritative servers (responses or SOA data are incomplete).')
         .replace('【', '[').replace('】', ']')
         .replace(' (キャッシュ再利用)', ' (cached)');
 }
@@ -807,6 +822,21 @@ function buildSummary(logData, parentDelegationUnavailable = false, parentNsComp
                         : childNsComparison.status === 'SINGLE_SERVER'
                             ? (isEnglish ? `One server (${childResponseCount} responded)` : `1 台のみ応答（${childResponseCount}）`)
                             : (isEnglish ? `No NS RRset (${childResponseCount} responded)` : `NS RRset なし（${childResponseCount} 台応答）`);
+    const soaComparisonStatuses = new Set(logData
+        .map(item => item.soaMatch?.comparisonStatus)
+        .filter(Boolean));
+    const soaMismatch = soaComparisonStatuses.has('MISMATCH');
+    const soaComparisonIncomplete = logData.some(item => item.status === 'SOA_COMPARISON_INCOMPLETE') ||
+        soaComparisonStatuses.has('INCOMPLETE');
+    const soaComparisonText = soaMismatch
+        ? (isEnglish ? 'Mismatch' : '不一致')
+        : soaComparisonIncomplete
+            ? (isEnglish ? 'Incomplete' : '比較不完全')
+            : soaComparisonStatuses.has('MATCH')
+                ? (isEnglish ? 'Match' : '一致')
+                : soaComparisonStatuses.has('SINGLE_SERVER')
+                    ? (isEnglish ? 'One server' : '1 台のみ')
+                    : (isEnglish ? 'Not checked' : '未確認');
 
     const summaryItems = [
         {
@@ -830,6 +860,12 @@ function buildSummary(logData, parentDelegationUnavailable = false, parentNsComp
             value: childNsComparisonText,
             tone: childNsMismatch || childNsComparisonNeedsReview
                 ? 'warning' : childNsComparison?.status === 'MATCH' ? 'success' : 'info'
+        },
+        {
+            label: isEnglish ? 'Authoritative SOA data / serial / TTL' : '権威 SOA 内容・シリアル・TTL',
+            value: soaComparisonText,
+            tone: soaMismatch || soaComparisonIncomplete
+                ? 'warning' : soaComparisonStatuses.has('MATCH') ? 'success' : 'info'
         },
         /*{
             label: '親子 NS 比較',
@@ -901,6 +937,10 @@ function buildSummary(logData, parentDelegationUnavailable = false, parentNsComp
                             ? childNsComparison.status === 'MISMATCH_INCOMPLETE'
                                 ? '⚠️ Issues found: Child authoritative servers returned different NS RRsets and some did not respond.'
                                 : '⚠️ Issues found: Child authoritative servers returned different NS RRsets.'
+                        : soaMismatch
+                            ? '⚠️ Issues found: Authoritative servers returned different SOA data, serial numbers, or TTLs.'
+                        : soaComparisonIncomplete
+                            ? '⚠️ Review needed: SOA data could not be compared completely across authoritative servers.'
                         : parentNsMismatch
                             ? parentNsComparison.status === 'MISMATCH_INCOMPLETE'
                                 ? '⚠️ Issues found: Parent servers returned different NS RRsets and some did not respond.'
@@ -942,6 +982,10 @@ function buildSummary(logData, parentDelegationUnavailable = false, parentNsComp
                 ? childNsComparison.status === 'MISMATCH_INCOMPLETE'
                     ? '⚠️  異常検出: 子の権威サーバー間で NS RRset が異なり、一部サーバーから応答がありません'
                     : '⚠️  異常検出: 子の権威サーバー間で NS RRset が一致しません'
+            : soaMismatch
+                ? '⚠️  異常検出: 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません'
+            : soaComparisonIncomplete
+                ? '⚠️  要確認: 権威サーバー間で SOA 内容、シリアル番号、TTL を比較できませんでした'
             : parentNsMismatch
                 ? parentNsComparison.status === 'MISMATCH_INCOMPLETE'
                     ? '⚠️  異常検出: 親の権威サーバー間で委任 NS RRset が異なり、一部サーバーから応答がありません'
@@ -964,6 +1008,8 @@ function buildSummary(logData, parentDelegationUnavailable = false, parentNsComp
         colocatedDelegation ||
         childNsMismatch ||
         childNsComparisonNeedsReview ||
+        soaMismatch ||
+        soaComparisonIncomplete ||
         parentNsMismatch ||
         parentNsComparisonNeedsReview ||
         nameServerAddressFailures.length > 0 ||
@@ -1043,6 +1089,7 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
             if (node.status === 'SUCCESS') typeKey = 'SUCCESS';
             if (node.status === 'COLOCATED_DELEGATION') typeKey = 'COLOCATED';
             if (node.status && node.status.startsWith('LAME_DELEGATION')) typeKey = 'LAME';
+            if (node.status === 'SOA_COMPARISON_INCOMPLETE') typeKey = 'WARNING';
             if (node.status === 'ERROR' || node.status === 'NETWORK_ERROR' || node.status === 'ADDRESS_RECORD_FOUND' || node.status === 'NO_DELEGATION_FOR_QNAME' || node.status === 'ZONE_APEX_LOOKUP_TIMEOUT' || node.status === 'QUERY_LIMIT_EXCEEDED' || node.status === 'UNEXPECTED_RESPONSE') typeKey = 'ERROR';
             if (isZoneApexLog && (node.status === 'NETWORK_ERROR' || node.status === 'UNEXPECTED_RESPONSE' || node.status === 'NO_DELEGATION_FOR_QNAME')) typeKey = 'WARNING';
 

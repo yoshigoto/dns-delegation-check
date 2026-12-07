@@ -48,7 +48,20 @@ function createDnsFixture({
         return [
             [`${server.ip}|example.com|NS`, nsResponse],
             [`${server.ip}|example.com|SOA`, authoritative([
-                { type: 'SOA', name: 'example.com', data: { mname: server.name } }
+                {
+                    type: 'SOA',
+                    name: 'example.com',
+                    ttl: 3600,
+                    data: {
+                        mname: 'ns1.example.com',
+                        rname: 'hostmaster.example.com',
+                        serial: 2026120701,
+                        refresh: 3600,
+                        retry: 600,
+                        expire: 1209600,
+                        minimum: 300
+                    }
+                }
             ])],
             [`${server.ip}|${server.name}|A`, authoritative([
                 { type: 'A', name: server.name, data: server.ip }
@@ -142,6 +155,9 @@ test('POST /api/trace は正常な委任を HTTP 200 と所定の JSON で返す
         assert.equal(child.nsMatch.success, true);
         assert.equal(child.glueMatch.success, true);
         assert.equal(child.soaMatch.success, true);
+        assert.match(child.soaMatch.msg, /SERIAL=2026120701/);
+        assert.match(child.soaMatch.msg, /TTL=3600/);
+        assert.match(child.soaMatch.msg, /比較対象は1台です/);
         assert.deepEqual(body.parentGlueInfos, [{
             server: parentIP,
             serverName: 'ns.com',

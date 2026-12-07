@@ -269,6 +269,72 @@ function summarizeChildNsRrsets(traceLog) {
     return comparison;
 }
 
+function getSoaRecordData(record) {
+    const data = record.data || {};
+    return {
+        mname: normalizeDnsName(data.mname),
+        rname: normalizeDnsName(data.rname),
+        serial: data.serial ?? null,
+        refresh: data.refresh ?? null,
+        retry: data.retry ?? null,
+        expire: data.expire ?? null,
+        minimum: data.minimum ?? null,
+        ttl: record.ttl ?? null
+    };
+}
+
+function formatSoaRecordData(record) {
+    return `SOA 内容: MNAME=${record.mname || '未取得'}, RNAME=${record.rname || '未取得'}, SERIAL=${record.serial ?? '未取得'}, REFRESH=${record.refresh ?? '未取得'}, RETRY=${record.retry ?? '未取得'}, EXPIRE=${record.expire ?? '未取得'}, MINIMUM=${record.minimum ?? '未取得'}, TTL=${record.ttl ?? '未取得'}`;
+}
+
+function summarizeSoaResponses(logs) {
+    const soaLogs = logs.filter(log => log.soaMatch?.zone);
+    if (soaLogs.length === 0) return;
+
+    const respondingLogs = soaLogs.filter(log => log.soaMatch.record);
+    const completeLogs = respondingLogs.filter(({ soaMatch }) =>
+        ['mname', 'rname', 'serial', 'refresh', 'retry', 'expire', 'minimum', 'ttl']
+            .every(field => soaMatch.record[field] !== null && soaMatch.record[field] !== '')
+    );
+    const completeRecordsMatch = completeLogs.length > 1 &&
+        completeLogs.every(({ soaMatch }) =>
+            JSON.stringify(soaMatch.record) === JSON.stringify(completeLogs[0].soaMatch.record)
+        );
+    const comparisonStatus = soaLogs.length < 2
+        ? 'SINGLE_SERVER'
+        : respondingLogs.length < soaLogs.length || completeLogs.length !== soaLogs.length
+            ? 'INCOMPLETE'
+            : completeRecordsMatch ? 'MATCH' : 'MISMATCH';
+
+    for (const log of soaLogs) {
+        const { soaMatch } = log;
+        soaMatch.comparisonStatus = comparisonStatus;
+        if (soaMatch.record) {
+            soaMatch.msg += `\n${formatSoaRecordData(soaMatch.record)}`;
+        }
+
+        if (comparisonStatus === 'MATCH') {
+            soaMatch.msg += `\n✅ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しました (${soaLogs.length} 台)。`;
+        } else if (comparisonStatus === 'MISMATCH') {
+            soaMatch.msg += `\n⚠️ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません (${soaLogs.length} 台)。`;
+            soaMatch.success = false;
+            if (log.status === 'SUCCESS') {
+                log.status = 'LAME_DELEGATION_SOA_MISMATCH';
+                log.detail = '権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません。';
+            }
+        } else if (comparisonStatus === 'SINGLE_SERVER') {
+            soaMatch.msg += '\nℹ️ SOA 内容、シリアル番号、TTL の比較対象は1台です。';
+        } else {
+            soaMatch.msg += '\n⚠️ SOA 内容、シリアル番号、TTL を権威サーバー間で比較できません (応答または SOA データが不足しています)。';
+            soaMatch.success = false;
+            if (soaMatch.record && !completeLogs.includes(log) && log.status === 'SUCCESS') {
+                log.status = 'SOA_COMPARISON_INCOMPLETE';
+                log.detail = 'SOA データが不完全なため、権威サーバー間で比較できません。';
+            }
+        }
+    }
+}
+
 function buildAddressSelectionNotes(blockedServerIPs, truncatedServerIPs, serverNameMap) {
     const formatIPs = ips => ips.map(ip => serverNameMap[ip] ? `${serverNameMap[ip]}: ${ip}` : ip).join(', ');
     const notes = [];
@@ -709,6 +775,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         return results;
     }
 
+    const queriedServerLogs = [];
     const serverResults = await Promise.all(servers.map(async (serverIp) => {
         let results = [];
         let logEntry = {
@@ -722,6 +789,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             soaMatch: null,
             ...(currentDepth === 2 ? { childNsRrset: null } : {})
         };
+        queriedServerLogs.push(logEntry);
         const visitedOnPath = new Set([...visitedServerIPs, serverIp]);
 
         const res = await queryUDP(domain, serverIp, dnsResponseCache, 'NS');
@@ -784,11 +852,11 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
                     soaFailureStatus = 'NETWORK_ERROR';
                     soaFailureDetail = `SOA 問い合わせエラー: ${soaRes.error}${soaRes.detail ? ` - ${soaRes.detail}` : ''}`;
                 }
-                logEntry.soaMatch = { success: false, msg: `⚠️ ${soaFailureDetail}` };
+                logEntry.soaMatch = { success: false, zone: soaName, record: null, msg: `⚠️ ${soaFailureDetail}` };
             } else if (soaRes.rcode !== undefined && soaRes.rcode !== 'NOERROR') {
                 soaFailureStatus = 'UNEXPECTED_RESPONSE';
                 soaFailureDetail = `SOA 問い合わせが予期しない応答を返しました (${serverIp}, qname: ${soaName}, qtype: SOA, rcode: ${soaRes.rcode}, AA: ${(soaRes.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0})。`;
-                logEntry.soaMatch = { success: false, msg: `⚠️ ${soaFailureDetail}` };
+                logEntry.soaMatch = { success: false, zone: soaName, record: null, msg: `⚠️ ${soaFailureDetail}` };
             } else {
                 const soaIsAuthoritative = (soaRes.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0;
                 const soaRecord = (soaRes.answers || []).find(record =>
@@ -797,12 +865,14 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
                 if (soaIsAuthoritative && soaRecord) {
                     logEntry.soaMatch = {
                         success: true,
+                        zone: soaName,
+                        record: getSoaRecordData(soaRecord),
                         msg: `✅ SOA 権威応答を確認しました (${soaName})。${soaCacheNote}`
                     };
                 } else {
                     soaFailureStatus = 'LAME_DELEGATION_NO_AUTHORITY_SOA';
                     soaFailureDetail = `対象ゾーン ${soaName} の SOA が AA=1 で返りませんでした (AA: ${soaIsAuthoritative}, SOA: ${soaRecord ? 'あり' : 'なし'})。${soaCacheNote}`;
-                    logEntry.soaMatch = { success: false, msg: `⚠️ ${soaFailureDetail}` };
+                    logEntry.soaMatch = { success: false, zone: soaName, record: null, msg: `⚠️ ${soaFailureDetail}` };
                 }
             }
         }
@@ -1008,6 +1078,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         }
         return results;
     }));
+    summarizeSoaResponses(queriedServerLogs);
     return serverResults.flat();
 }
 
