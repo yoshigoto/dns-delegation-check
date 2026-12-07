@@ -134,7 +134,7 @@ async function requestTrace(baseUrl, domain = 'example.com') {
         assert.equal(typeof log.detail, 'string');
         for (const key of ['nsMatch', 'glueMatch', 'soaMatch']) {
             assert.ok(log[key] === undefined || log[key] === null || (
-                typeof log[key]?.success === 'boolean' && typeof log[key]?.msg === 'string'
+                typeof log[key]?.success === 'boolean' && log[key]?.msg === undefined
             ), key);
         }
     }
@@ -158,9 +158,16 @@ test('POST /api/trace は正常な委任を HTTP 200 と所定の JSON で返す
         assert.equal(child.nsMatch.success, true);
         assert.equal(child.glueMatch.success, true);
         assert.equal(child.soaMatch.success, true);
-        assert.match(child.soaMatch.msg, /SERIAL=2026120701/);
-        assert.match(child.soaMatch.msg, /TTL=3600/);
-        assert.match(child.soaMatch.msg, /比較対象は1台です/);
+        assert.equal(child.soaMatch.record.ttl, 3600);
+        assert.deepEqual(child.nsMatch.parentNs, ['ns.example.com']);
+        assert.deepEqual(child.nsMatch.childNs, ['ns.example.com']);
+        assert.equal(child.glueMatch.nsName, 'ns.example.com');
+        assert.deepEqual(child.glueMatch.childIps, child.glueMatch.parentIps);
+        assert.equal(child.soaMatch.zone, 'example.com');
+        assert.equal(child.soaMatch.record.serial, 2026120701);
+        assert.equal(child.soaMatch.comparisonStatus, 'SINGLE_SERVER');
+        assert.equal(child.soaMatch.totalCount, 1);
+        assert.equal(child.soaMatch.failure, undefined);
         assert.deepEqual(body.parentGlueInfos, [{
             server: parentIP,
             serverName: 'ns.com',

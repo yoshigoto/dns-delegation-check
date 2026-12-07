@@ -782,52 +782,92 @@ function translateRfc9471(detail) {
         .replace('in-domain glue:', 'In-domain glue:');
 }
 
-function translateMatchMessage(message) {
-    if (!isEnglish || !message) return message;
-    const soaSuccess = message.match(/^✅ SOA 権威応答を確認しました \(([^)]+)\)。([\s\S]*)$/);
-    if (soaSuccess) {
-        return `✅ Authoritative SOA response confirmed (${soaSuccess[1]}).` +
-            soaSuccess[2].split('\n').map(line => line
-                .replace(' (キャッシュ再利用)', ' (cached)')
-                .replace('SOA 内容:', 'SOA data:')
-                .replace('未取得', 'unavailable')
-                .replace(/^✅ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しました \((\d+) 台\)。$/,
-                    '✅ SOA data, serial numbers, and TTLs match across $1 authoritative servers.')
-                .replace(/^⚠️ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません \((\d+)\/(\d+) 台から比較可能な応答\)。$/,
-                    '⚠️ SOA data, serial numbers, and TTLs differ among $1 of $2 comparable authoritative responses.')
-                .replace(/^⚠️ 一部の委任先から SOA を取得できないか SOA データが不足しています \((\d+)\/(\d+) 台\)。$/,
-                    '⚠️ SOA responses or data are missing or incomplete for some delegated servers ($1 of $2 complete).')
-                .replace('ℹ️ SOA 内容、シリアル番号、TTL の比較対象は1台です。',
-                    'ℹ️ Only one server is available for SOA data, serial number, and TTL comparison.')
-                .replace(/^⚠️ SOA 内容、シリアル番号、TTL を権威サーバー間で比較できません \(比較可能な応答 (\d+)\/(\d+) 台\)。$/,
-                    '⚠️ SOA data, serial numbers, and TTLs could not be compared across authoritative servers (only $1 of $2 complete).')
-            ).join('\n');
-    }
-    const soaMismatch = message.match(/^⚠️ 対象ゾーン (.+) の SOA が AA=1 で返りませんでした \(AA: (true|false), SOA: (あり|なし)\)。(.*)$/);
-    if (soaMismatch) {
-        return `⚠️ Zone ${soaMismatch[1]} did not return its SOA authoritatively (AA: ${soaMismatch[2]}, SOA: ${soaMismatch[3] === 'あり' ? 'present' : 'missing'}).` +
-            (soaMismatch[4].includes('(キャッシュ再利用)') ? ' (cached)' : '');
-    }
-    return message
-        .replace('✅ NS 情報一致！', '✅ NS records match.')
-        .replace('⚠️ NS 情報不一致！', '⚠️ NS records do not match.')
-        .replace('委任情報:', 'Delegation records:')
-        .replace('親が保持する委任情報:', 'Delegation records at the parent:')
-        .replace('子が保持する NS 情報:', 'NS records at the child:')
-        .replace(' (NS レコードが存在しません)', ' (no NS records found)')
-        .replace('✅ IP アドレス一致！', '✅ IP addresses match.')
-        .replace('⚠️ IP アドレス不一致！', '⚠️ IP addresses do not match.')
-        .replace('子の IP アドレス:', 'IP addresses at the child:')
-        .replace('親が保持する子情報:', 'Child address data at the parent:')
-        .replace('IP アドレスを得られませんでした。', 'Could not obtain the IP address.')
+// SOA / NS / Glue の照合結果は構造化フィールドから表示文を組み立てる。
+function formatSoaRecordText(record) {
+    const missing = isEnglish ? 'unavailable' : '未取得';
+    const value = field => record[field] ?? missing;
+    return `${isEnglish ? 'SOA data' : 'SOA 内容'}: MNAME=${record.mname || missing}, RNAME=${record.rname || missing}, SERIAL=${value('serial')}, REFRESH=${value('refresh')}, RETRY=${value('retry')}, EXPIRE=${value('expire')}, MINIMUM=${value('minimum')}, TTL=${value('ttl')}`;
+}
+
+function translateSoaFailureDetail(detail) {
+    if (!isEnglish || !detail) return detail;
+    return detail
         .replace('SOA 問い合わせに応答がありません。', 'No response to the SOA query.')
         .replace('SOA 問い合わせエラー:', 'SOA query error:')
         .replace('SOA 問い合わせが予期しない応答を返しました', 'Unexpected SOA query response')
-        .replace(/権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません \((\d+)\/(\d+) 台から比較可能な応答\)。/, 'Authoritative servers returned different SOA data, serial numbers, or TTLs ($1 of $2 comparable responses).')
-        .replace(/SOA 内容、シリアル番号、TTL を権威サーバー間で比較できません \(比較可能な応答 (\d+)\/(\d+) 台\)。/, 'SOA data, serial numbers, and TTLs could not be compared across authoritative servers (only $1 of $2 complete).')
-        .replace(/一部の委任先から SOA を取得できないか SOA データが不足しています \((\d+)\/(\d+) 台\)。/, 'SOA responses or data are missing or incomplete for some delegated servers ($1 of $2 complete).')
-        .replace('【', '[').replace('】', ']')
-        .replace(' (キャッシュ再利用)', ' (cached)');
+        .replace(' (キャッシュ再利用)', ' (cached)')
+        .replace(/\((\d+) 回送信\)/, '($1 attempts)');
+}
+
+function buildSoaMatchText(soaMatch) {
+    const cachedNote = soaMatch.cached ? (isEnglish ? ' (cached)' : ' (キャッシュ再利用)') : '';
+    if (soaMatch.failure) {
+        if (soaMatch.failure.status === 'LAME_DELEGATION_NO_AUTHORITY_SOA') {
+            return isEnglish
+                ? `⚠️ Zone ${soaMatch.zone} did not return its SOA authoritatively (AA: ${soaMatch.authoritative}, SOA: ${soaMatch.soaPresent ? 'present' : 'missing'}).${cachedNote}`
+                : `⚠️ 対象ゾーン ${soaMatch.zone} の SOA が AA=1 で返りませんでした (AA: ${soaMatch.authoritative}, SOA: ${soaMatch.soaPresent ? 'あり' : 'なし'})。${cachedNote}`;
+        }
+        return `⚠️ ${translateSoaFailureDetail(soaMatch.failure.detail)}`;
+    }
+
+    const lines = [isEnglish
+        ? `✅ Authoritative SOA response confirmed (${soaMatch.zone}).${cachedNote}`
+        : `✅ SOA 権威応答を確認しました (${soaMatch.zone})。${cachedNote}`];
+    if (soaMatch.record) lines.push(formatSoaRecordText(soaMatch.record));
+    const { comparedCount: compared, totalCount: total } = soaMatch;
+    const status = soaMatch.comparisonStatus;
+    if (status === 'MATCH') {
+        lines.push(isEnglish
+            ? `✅ SOA data, serial numbers, and TTLs match across ${total} authoritative servers.`
+            : `✅ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しました (${total} 台)。`);
+    } else if (status === 'MISMATCH' || status === 'MISMATCH_INCOMPLETE') {
+        lines.push(isEnglish
+            ? `⚠️ SOA data, serial numbers, and TTLs differ among ${compared} of ${total} comparable authoritative responses.`
+            : `⚠️ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません (${compared}/${total} 台から比較可能な応答)。`);
+        if (status === 'MISMATCH_INCOMPLETE') {
+            lines.push(isEnglish
+                ? `⚠️ SOA responses or data are missing or incomplete for some delegated servers (${compared} of ${total} complete).`
+                : `⚠️ 一部の委任先から SOA を取得できないか SOA データが不足しています (${compared}/${total} 台)。`);
+        }
+    } else if (status === 'SINGLE_SERVER') {
+        lines.push(isEnglish
+            ? 'ℹ️ Only one server is available for SOA data, serial number, and TTL comparison.'
+            : 'ℹ️ SOA 内容、シリアル番号、TTL の比較対象は1台です。');
+    } else if (status === 'INCOMPLETE') {
+        lines.push(isEnglish
+            ? `⚠️ SOA data, serial numbers, and TTLs could not be compared across authoritative servers (only ${compared} of ${total} complete).`
+            : `⚠️ SOA 内容、シリアル番号、TTL を権威サーバー間で比較できません (比較可能な応答 ${compared}/${total} 台)。`);
+    }
+    return lines.join('\n');
+}
+
+function buildNsMatchText(nsMatch) {
+    const parentNs = nsMatch.parentNs || [];
+    const childNs = nsMatch.childNs || [];
+    const parentOnly = parentNs.filter(name => !childNs.includes(name));
+    const childOnly = childNs.filter(name => !parentNs.includes(name));
+    const list = names => names.length > 0 ? `[${names.join(', ')}]` : (isEnglish ? '(none)' : '(なし)');
+    const lines = isEnglish
+        ? ['⚠️ NS records do not match.', `Delegation records at the parent: ${list(parentNs)}`,
+            `NS records at the child: ${list(childNs)}`]
+        : ['⚠️ NS 情報不一致！', `親が保持する委任情報: ${list(parentNs)}`, `子が保持する NS 情報: ${list(childNs)}`];
+    if (parentOnly.length > 0) lines.push(`${isEnglish ? 'Only at the parent' : '親のみ'}: ${list(parentOnly)}`);
+    if (childOnly.length > 0) lines.push(`${isEnglish ? 'Only at the child' : '子のみ'}: ${list(childOnly)}`);
+    if (nsMatch.cached) lines.push(isEnglish ? '(cached)' : '(キャッシュ再利用)');
+    return lines.join('\r');
+}
+
+function buildGlueMatchText(glueMatch) {
+    const list = ips => `[${(ips || []).join(', ')}]`;
+    const name = glueMatch.nsName;
+    if (glueMatch.childIps === null) {
+        return isEnglish
+            ? `⚠️ IP addresses do not match. [${name}]\rCould not obtain the IP address.`
+            : `⚠️ IP アドレス不一致！【${name}】IP アドレスを得られませんでした。`;
+    }
+    return isEnglish
+        ? `⚠️ IP addresses do not match. [${name}]\rChild address data at the parent: ${list(glueMatch.parentIps)}\rIP addresses at the child: ${list(glueMatch.childIps)}`
+        : `⚠️ IP アドレス不一致！【${name}】\r親が保持する子情報: ${list(glueMatch.parentIps)}\r子の IP アドレス: ${list(glueMatch.childIps)}`;
 }
 
 function translateAddressSelectionNote(note) {
@@ -999,7 +1039,7 @@ function buildSummary(logData, parentDelegationUnavailable = false, parentNsComp
             label: isEnglish ? 'Glue / IP addresses' : 'Glue・IP アドレスの一致',
             value: glueCheck.text,
             tone: glueCheck.tone,
-            target: 'panel-trace'
+            target: 'panel-parent-response'
         },
         {
             label: isEnglish ? 'Authoritative SOA data / serial / TTL' : '権威 SOA 内容・シリアル・TTL',
@@ -1330,10 +1370,11 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
             const chips = [];
 
             if (node.nsMatch) {
+                // 一致した場合の委任 NS は「親の権威サーバー応答」に表示するため、不一致のときだけ根拠を出す
                 chips.push(createCheckChip(
                     isEnglish ? 'Parent vs child NS' : '親子 NS',
                     node.nsMatch.success,
-                    translateMatchMessage(node.nsMatch.msg)
+                    node.nsMatch.success ? null : buildNsMatchText(node.nsMatch)
                 ));
             }
 
@@ -1370,10 +1411,12 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
             }
 
             if (node.glueMatch) {
+                // 一致した Glue は「親の権威サーバー応答」の照合表に表示するため、不一致のときだけ根拠を出す
                 chips.push(createCheckChip(
                     isEnglish ? 'Glue / IP' : 'Glue・IP',
                     node.glueMatch.success,
-                    translateMatchMessage(node.glueMatch.msg)
+                    node.glueMatch.success ? null : buildGlueMatchText(node.glueMatch),
+                    { suffix: node.glueMatch.nsName || '' }
                 ));
             }
 
@@ -1382,7 +1425,7 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
                 chips.push(createCheckChip(
                     isEnglish ? 'SOA / AA' : 'SOA・AA',
                     node.soaMatch.success,
-                    translateMatchMessage(node.soaMatch.msg),
+                    buildSoaMatchText(node.soaMatch),
                     { suffix: node.soaMatch.success && serial != null ? `serial ${serial}` : '' }
                 ));
             }
@@ -1557,6 +1600,8 @@ function renderGlueInfo(
     const glueTitle = document.createElement('h3');
     glueTitle.className = 'response-subsection-title';
     glueTitle.textContent = isEnglish ? 'ADDITIONAL SECTION (Glue)' : 'ADDITIONAL SECTION（Glue）';
+
+    if (infos.length > 0) renderParentChildComparison(infos, traceLog, parentNsComparison, target);
     target.appendChild(glueTitle);
 
     const note = document.createElement('p');
@@ -1564,9 +1609,9 @@ function renderGlueInfo(
     note.textContent = isEnglish
         ? 'The following table shows each server response (OPT is excluded). RFC 9499 classification applies to A/AAAA records corresponding to delegated NS names. These addresses are not necessarily used when tracing the delegation.'
         : '各サーバー応答の内容を表示します（表から OPT を除外）。RFC 9499 の分類は委任先 NS に対応する A/AAAA レコードに適用します。表示された IP アドレスが委任追跡に必ず採用されるわけではありません。';
-    target.appendChild(note);
 
     if (infos.length === 0) {
+        target.appendChild(note);
         const message = document.createElement('div');
         message.className = 'empty-log';
         message.textContent = parentDelegationUnavailable
@@ -1579,6 +1624,16 @@ function renderGlueInfo(
         target.appendChild(message);
         return;
     }
+
+    // 生の応答はサーバー別に確認するための補助情報なので折りたたむ（応答を得られないサーバーがあれば開く）
+    const rawDetails = document.createElement('details');
+    rawDetails.className = 'log-collapsible';
+    const rawSummary = document.createElement('summary');
+    rawSummary.textContent = isEnglish ? 'Raw responses by server' : 'サーバー別の応答（生データ）';
+    rawDetails.appendChild(rawSummary);
+    rawDetails.appendChild(note);
+    if (infos.some(info => info.error)) rawDetails.open = true;
+    target.appendChild(rawDetails);
 
     // ADDITIONAL SECTION の内容が同一のサーバーは 1 つの表にまとめる
     const groupedInfos = [];
@@ -1599,8 +1654,139 @@ function renderGlueInfo(
         const section = document.createElement('div');
         section.className = 'glue-server';
         renderGlueServerInfo(info, section, { servers, showNsRrset: !parentNsComparison });
-        target.appendChild(section);
+        rawDetails.appendChild(section);
     });
+}
+
+// 委任 NS 名ごとに、親の NS RRset・親の Glue・解決した IP・照合結果を 1 つの表にまとめる。
+function renderParentChildComparison(infos, traceLog, parentNsComparison, target) {
+    const normalize = name => String(name || '').replace(/\.$/, '').toLowerCase();
+
+    const parentNsCounts = new Map();
+    let parentResponseCount = 0;
+    if (parentNsComparison && Array.isArray(parentNsComparison.groups)) {
+        parentResponseCount = parentNsComparison.respondingServerCount;
+        parentNsComparison.groups.forEach(group => group.nsNames.forEach(name => {
+            parentNsCounts.set(normalize(name), (parentNsCounts.get(normalize(name)) || 0) + group.servers.length);
+        }));
+    } else {
+        infos.filter(info => Array.isArray(info.nsRrset)).forEach(info => {
+            parentResponseCount += 1;
+            new Set(info.nsRrset.map(normalize)).forEach(name => parentNsCounts.set(name, (parentNsCounts.get(name) || 0) + 1));
+        });
+    }
+    if (parentNsCounts.size === 0) return;
+
+    const glueByName = new Map();
+    const infosWithRecords = infos.filter(info => !info.error && Array.isArray(info.records));
+    infosWithRecords.forEach(info => {
+        const seen = new Set();
+        info.records.filter(record => ['A', 'AAAA'].includes(record.type)).forEach(record => {
+            const name = normalize(record.name);
+            const address = String(record.data);
+            if (seen.has(`${name}|${address}`)) return;
+            seen.add(`${name}|${address}`);
+            if (!glueByName.has(name)) glueByName.set(name, new Map());
+            const addresses = glueByName.get(name);
+            if (!addresses.has(address)) addresses.set(address, { classification: record.classification, count: 0 });
+            addresses.get(address).count += 1;
+        });
+    });
+
+    const childByName = new Map();
+    traceLog.filter(item => item.glueMatch && item.glueMatch.nsName).forEach(({ glueMatch }) => {
+        const name = normalize(glueMatch.nsName);
+        if (!childByName.has(name)) childByName.set(name, { ips: new Set(), failed: false, unresolved: false });
+        const child = childByName.get(name);
+        if (glueMatch.childIps === null) child.unresolved = true;
+        else (glueMatch.childIps || []).forEach(ip => child.ips.add(ip));
+        if (!glueMatch.success) child.failed = true;
+    });
+    // glue を採用せず名前解決した NS 名は、解決結果を親の Glue（あれば）と比べる
+    traceLog.forEach(item => (item.nsAddressResolutions || []).forEach(({ nsName, resolvedIps }) => {
+        const name = normalize(nsName);
+        if (childByName.has(name)) return;
+        const ips = new Set(resolvedIps || []);
+        const glueAddresses = glueByName.get(name);
+        childByName.set(name, {
+            ips,
+            unresolved: ips.size === 0,
+            failed: ips.size > 0 && !!glueAddresses &&
+                (glueAddresses.size !== ips.size || [...ips].some(ip => !glueAddresses.has(ip))),
+            resolvedByName: true
+        });
+    }));
+
+    const title = document.createElement('h3');
+    title.className = 'response-subsection-title';
+    title.textContent = isEnglish ? 'Parent vs child NS and glue comparison' : '親子の NS・Glue 照合';
+    target.appendChild(title);
+
+    const table = document.createElement('table');
+    table.className = 'glue-table';
+    const head = document.createElement('thead');
+    const headerRow = document.createElement('tr');
+    (isEnglish
+        ? ['NS name', 'In parent NS RRset', 'Glue at the parent (RFC 9499 classification)', 'Resolved IP addresses', 'Result']
+        : ['NS 名', '親の NS RRset', '親の Glue（RFC 9499 分類）', '解決した IP', '判定']).forEach(label => {
+        const cell = document.createElement('th');
+        cell.textContent = label;
+        headerRow.appendChild(cell);
+    });
+    head.appendChild(headerRow);
+    table.appendChild(head);
+
+    const body = document.createElement('tbody');
+    const appendLines = (cell, lines) => lines.forEach(line => {
+        const div = document.createElement('div');
+        div.textContent = line;
+        cell.appendChild(div);
+    });
+    [...parentNsCounts.keys()].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).forEach(name => {
+        const row = document.createElement('tr');
+        const count = parentNsCounts.get(name);
+        const addresses = glueByName.get(name);
+        const child = childByName.get(name);
+
+        const nameCell = document.createElement('td');
+        nameCell.textContent = name;
+        const parentCell = document.createElement('td');
+        parentCell.textContent = `${count < parentResponseCount ? '⚠️ ' : ''}${isEnglish ? `${count}/${parentResponseCount} servers` : `${count}/${parentResponseCount} 台`}`;
+        const glueCell = document.createElement('td');
+        if (addresses) {
+            appendLines(glueCell, [...addresses.entries()]
+                .sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))
+                .map(([address, { classification, count: addressCount }]) =>
+                    `${address} (${classification || (isEnglish ? 'Not classified' : '分類対象外')})${addressCount < infosWithRecords.length ? ` ⚠️ ${addressCount}/${infosWithRecords.length}${isEnglish ? ' servers' : ' 台'}` : ''}`));
+        } else {
+            glueCell.textContent = isEnglish ? 'None (resolved by name)' : 'なし（名前解決で追跡）';
+        }
+        const childCell = document.createElement('td');
+        if (child && child.ips.size > 0) appendLines(childCell, [...child.ips].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })));
+        else childCell.textContent = child?.unresolved ? (isEnglish ? 'Could not resolve' : '取得できません') : '-';
+        const resultCell = document.createElement('td');
+        resultCell.textContent = !child
+            ? (addresses ? (isEnglish ? 'Not compared' : '未照合') : '-')
+            : child.unresolved
+                ? `⚠️ ${isEnglish ? 'Could not resolve' : '解決できません'}`
+                : child.failed
+                    ? `⚠️ ${isEnglish ? 'Mismatch' : '不一致'}`
+                    : child.resolvedByName && !addresses
+                        ? `✅ ${isEnglish ? 'Resolved' : '解決できました'}`
+                        : `✅ ${isEnglish ? 'Match' : '一致'}`;
+
+        [nameCell, parentCell, glueCell, childCell, resultCell].forEach(cell => row.appendChild(cell));
+        body.appendChild(row);
+    });
+    table.appendChild(body);
+    target.appendChild(table);
+
+    const tableNote = document.createElement('p');
+    tableNote.className = 'glue-note';
+    tableNote.textContent = isEnglish
+        ? 'Resolved IP addresses: for NS names whose parent glue was used, the addresses returned by the delegated server itself; for the others, the result of resolving the NS name. Result compares them with the parent glue, if any.'
+        : '解決した IP: 親の Glue を採用した NS は委任先サーバー自身が返したアドレス、それ以外は NS 名を名前解決した結果です。判定は、親の Glue があればそれと比較します。';
+    target.appendChild(tableNote);
 }
 
 function renderGlueServerInfo(info, target, { servers = [info], showNsRrset = true } = {}) {

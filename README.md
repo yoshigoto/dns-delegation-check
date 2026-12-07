@@ -28,7 +28,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 - 委任の不一致、CNAME / DNAME、タイムアウト、通信エラーなどを診断結果として表示
 - ゾーン頂点探索と委任追跡の結果をツリー形式で表示。委任追跡ログでは、サーバーごとの検査結果（親子 NS・子の NS RRset・Glue/IP・SOA/AA）を 1 行のチップにまとめ、不一致のときだけ根拠を開いて表示
 - 「DNS委任の要点」に、親子 NS・Glue/IP・SOA などの照合結果、調査の完全性（通信エラー・タイムアウトなど）、検出された所見を表示
-- 「親の権威サーバー応答」パネルに NS RRset 比較と、各サーバーの ADDITIONAL SECTION（Glue）を表示。内容が同一のサーバーは 1 つの表にまとめる
+- 「親の権威サーバー応答」パネルに NS RRset 比較と、委任 NS 名ごとの親子照合表（親の NS RRset・親の Glue と RFC 9499 分類・解決した IP・判定）を表示。各サーバーの ADDITIONAL SECTION（Glue）は折りたたんだ生データとして表示し、内容が同一のサーバーは 1 つの表にまとめる
 - TLD 名を入力した場合は、ルートゾーンからの委任状態を確認
 - IPv4 / IPv6 に対応し、DNS 応答を短時間キャッシュ
 
@@ -190,6 +190,16 @@ Content-Type: application/json
   "traceLog": []
 }
 ```
+
+ログの各項目に含まれる照合結果 `nsMatch`、`glueMatch`、`soaMatch` は、`success` と、画面表示に使う構造化フィールドで構成されます。画面は日本語・英語とも、これらのフィールドから表示文を組み立てます。
+
+| フィールド | 主なキー |
+| --- | --- |
+| `nsMatch` | `parentNs`、`childNs`（正規化・ソート済みの NS 名）、`cached` |
+| `glueMatch` | `nsName`、`parentIps`、`childIps`（解決できなかった場合は `null`） |
+| `soaMatch` | `zone`、`record`、`cached`、`comparisonStatus`、`comparedCount`、`totalCount`。SOA を確認できなかった場合は `failure`（`status`、`detail`）と、AA=1 の SOA が返らなかった場合の `authoritative`、`soaPresent` |
+
+親の委任応答（`DELEGATED`）のログには、親の Glue を採用せず名前解決した NS 名について `nsAddressResolutions`（`nsName` と `resolvedIps`）が含まれます。`resolvedIps` は解決した IP アドレスの配列で、解決できなかった場合は空配列、送信数の上限で解決を試みなかった場合は `null` です。
 
 | HTTP ステータス | 発生条件 |
 | --- | --- |
