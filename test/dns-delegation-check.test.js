@@ -889,6 +889,8 @@ test('委任追跡の基本ステータスを判定する', async () => {
     );
     assert.equal(mismatch[0].status, 'LAME_DELEGATION_NOT_MATCH');
     assert.equal(mismatch[0].nsMatch.success, false);
+    assert.deepEqual(mismatch[0].nsMatch.parentNs, ['ns1.child.example.com']);
+    assert.deepEqual(mismatch[0].nsMatch.childNs, ['ns2.child.example.com']);
 });
 
 test('委任先は対象ゾーン名の SOA を AA=1 で返す必要がある', async () => {
@@ -933,8 +935,9 @@ test('委任先は対象ゾーン名の SOA を AA=1 で返す必要がある', 
     });
     assert.equal(authoritativeSoa[0].status, 'SUCCESS');
     assert.equal(authoritativeSoa[0].soaMatch.success, true);
-    assert.match(authoritativeSoa[0].soaMatch.msg, /SERIAL=2026120701/);
-    assert.match(authoritativeSoa[0].soaMatch.msg, /TTL=3600/);
+    assert.equal(authoritativeSoa[0].soaMatch.record.serial, 2026120701);
+    assert.equal(authoritativeSoa[0].soaMatch.record.ttl, 3600);
+    assert.equal(authoritativeSoa[0].soaMatch.msg, undefined);
 
     for (const soaResponse of [
         { flags: 0, answers: [{ type: 'SOA', name: zone, data: {} }] },
@@ -944,6 +947,9 @@ test('委任先は対象ゾーン名の SOA を AA=1 で返す必要がある', 
         const result = await runTrace(soaResponse);
         assert.equal(result[0].status, 'LAME_DELEGATION_NO_AUTHORITY_SOA');
         assert.equal(result[0].soaMatch.success, false);
+        assert.equal(result[0].soaMatch.failure.status, 'LAME_DELEGATION_NO_AUTHORITY_SOA');
+        assert.equal(typeof result[0].soaMatch.authoritative, 'boolean');
+        assert.equal(typeof result[0].soaMatch.soaPresent, 'boolean');
     }
 
     const nonAuthoritativeNs = await traceDomain(
@@ -1007,7 +1013,7 @@ test('委任先間で SOA 内容、シリアル番号、TTL を比較する', as
     ])));
     assert.deepEqual(matching.map(log => log.status), ['SUCCESS', 'SUCCESS']);
     assert.ok(matching.every(log => log.soaMatch.success));
-    assert.ok(matching.every(log => log.soaMatch.msg.includes('2 台')));
+    assert.ok(matching.every(log => log.soaMatch.comparisonStatus === 'MATCH' && log.soaMatch.totalCount === 2));
 
     for (const differingRecord of [
         { data: { ...soaData, serial: soaData.serial + 1 }, ttl: 3600 },
@@ -1022,7 +1028,7 @@ test('委任先間で SOA 内容、シリアル番号、TTL を比較する', as
             'LAME_DELEGATION_SOA_MISMATCH', 'LAME_DELEGATION_SOA_MISMATCH'
         ]);
         assert.ok(mismatching.every(log => !log.soaMatch.success));
-        assert.ok(mismatching.every(log => log.soaMatch.msg.includes('一致しません')));
+        assert.ok(mismatching.every(log => log.soaMatch.comparisonStatus === 'MISMATCH' && log.soaMatch.comparedCount === 2));
     }
 
     const incomplete = await runTrace({
@@ -1056,7 +1062,7 @@ test('委任先間で SOA 内容、シリアル番号、TTL を比較する', as
     }, targetsWithTimeout, [timeoutServer]);
     assert.ok(mismatchWithTimeout.slice(0, 2).every(log =>
         log.soaMatch.comparisonStatus === 'MISMATCH_INCOMPLETE' &&
-        log.soaMatch.msg.includes('SOA データが不足しています')
+        log.soaMatch.comparedCount === 2 && log.soaMatch.totalCount === 3
     ));
 });
 
@@ -1403,6 +1409,7 @@ test('委任追跡は sibling glue を採用せず次サーバへ進まない', 
 
     assert.deepEqual(result.map(log => log.status), ['DELEGATED', 'LAME_DELEGATION_NO_NS_IP_ADDRESS']);
     assert.match(result[0].rfc9471, /\[l\.gtld-servers\.net: 192\.0\.2\.2\] は sibling glue ですが、本ツールの動作モードが strict glue のため採用せず、名前解決を行います。/);
+    assert.deepEqual(result[0].nsAddressResolutions, [{ nsName: 'l.gtld-servers.net', resolvedIps: [] }]);
     assert.deepEqual(result[0].fallbackAddressNotes, []);
     assert.doesNotMatch(result[0].detail, /ADDITIONAL SECTION/);
 });
@@ -1478,6 +1485,7 @@ test('委任追跡はゾーン外 ADDITIONAL アドレスより NS 名の名前�
     assert.deepEqual(result.map(log => log.status), ['DELEGATED', 'SUCCESS']);
     assert.equal(result[1].server, '192.0.2.3');
     assert.equal(result[1].serverName, 'ns1.example.net');
+    assert.deepEqual(result[0].nsAddressResolutions, [{ nsName: 'ns1.example.net', resolvedIps: ['192.0.2.3'] }]);
     assert.deepEqual(result[0].fallbackAddressNotes, []);
 });
 
@@ -1695,6 +1703,9 @@ test('委任先の IP アドレス不在と Glue の IP アドレス不一致を
     );
     assert.equal(glueMismatch[1].status, 'LAME_DELEGATION_NOT_MATCH');
     assert.equal(glueMismatch[1].glueMatch.success, false);
+    assert.equal(glueMismatch[1].glueMatch.nsName, 'ns1.child.example.com');
+    assert.ok(glueMismatch[1].glueMatch.parentIps.length > 0);
+    assert.notDeepEqual(glueMismatch[1].glueMatch.childIps, glueMismatch[1].glueMatch.parentIps);
 });
 test('タイムアウトの診断に再送を含む送信回数を示す', async () => {
     const trace = response => traceDomain('child.example.com', ['192.0.2.20'], new Map(), null, 1, [], {}, {
