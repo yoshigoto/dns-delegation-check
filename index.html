@@ -226,6 +226,13 @@
         .parent-ns-comparison p {
             margin: 4px 0;
         }
+        .ns-difference {
+            padding: 0 2px;
+            border-radius: 2px;
+            color: #842029;
+            background: #f8d7da;
+            font-weight: 700;
+        }
         .parent-ns-rrset {
             font-size: 0.85rem;
             overflow-wrap: anywhere;
@@ -586,7 +593,7 @@ async function startTrace() {
 
         buildDualLogView(
             zoneApexLog, traceLog, container, parentDelegationUnavailable,
-            data.parentGlueInfos, data.parentNsComparison
+            data.parentGlueInfos, data.parentNsComparison, data.childNsComparison
         );
 
     } catch (e) {
@@ -744,7 +751,7 @@ function hasPartialNsResolutionWarning(item) {
     return !!(item && item.nsResolutionWarning && Array.isArray(item.nsResolutionWarning.names) && item.nsResolutionWarning.names.length > 0);
 }
 
-function buildSummary(logData, parentDelegationUnavailable = false, parentNsComparison = null) {
+function buildSummary(logData, parentDelegationUnavailable = false, parentNsComparison = null, childNsComparison = null) {
     const summaryPanel = document.getElementById('summary-panel');
     summaryPanel.innerHTML = '';
     summaryPanel.classList.remove('visible');
@@ -780,6 +787,26 @@ function buildSummary(logData, parentDelegationUnavailable = false, parentNsComp
             : parentNsComparison?.status === 'MATCH'
                 ? (isEnglish ? 'Match' : '一致')
                 : (isEnglish ? 'Not checked' : '未確認');
+    const childNsMismatch = ['MISMATCH', 'MISMATCH_INCOMPLETE'].includes(childNsComparison?.status);
+    const childNsComparisonNeedsReview = ['INCOMPLETE', 'SINGLE_SERVER', 'NO_RRSET'].includes(childNsComparison?.status);
+    const childResponseCount = childNsComparison
+        ? `${childNsComparison.respondingServerCount}/${childNsComparison.queriedServerCount}`
+        : '';
+    const childNsComparisonText = !childNsComparison
+        ? (isEnglish ? 'Not checked' : '未確認')
+        : childNsComparison.status === 'MATCH'
+            ? (isEnglish ? `Match (${childResponseCount} responded)` : `一致（${childResponseCount} 台応答）`)
+            : childNsComparison.status === 'MISMATCH'
+                ? (isEnglish
+                    ? `Mismatch (${childNsComparison.groups.length} sets, ${childResponseCount} responded)`
+                    : `不一致（${childNsComparison.groups.length} 種類、${childResponseCount} 台応答）`)
+                : childNsComparison.status === 'MISMATCH_INCOMPLETE'
+                    ? (isEnglish ? `Mismatch; no response from some servers (${childResponseCount})` : `不一致・一部応答なし（${childResponseCount} 台応答）`)
+                    : childNsComparison.status === 'INCOMPLETE'
+                        ? (isEnglish ? `Incomplete (${childResponseCount} responded)` : `比較不完全（${childResponseCount} 台応答）`)
+                        : childNsComparison.status === 'SINGLE_SERVER'
+                            ? (isEnglish ? `One server (${childResponseCount} responded)` : `1 台のみ応答（${childResponseCount}）`)
+                            : (isEnglish ? `No NS RRset (${childResponseCount} responded)` : `NS RRset なし（${childResponseCount} 台応答）`);
 
     const summaryItems = [
         {
@@ -797,6 +824,12 @@ function buildSummary(logData, parentDelegationUnavailable = false, parentNsComp
             value: parentNsComparisonText,
             tone: parentNsMismatch || parentNsComparisonNeedsReview
                 ? 'warning' : parentNsComparison?.status === 'MATCH' ? 'success' : 'info'
+        },
+        {
+            label: isEnglish ? 'Child authoritative NS RRset' : '子の権威 NS RRset',
+            value: childNsComparisonText,
+            tone: childNsMismatch || childNsComparisonNeedsReview
+                ? 'warning' : childNsComparison?.status === 'MATCH' ? 'success' : 'info'
         },
         /*{
             label: '親子 NS 比較',
@@ -864,12 +897,18 @@ function buildSummary(logData, parentDelegationUnavailable = false, parentNsComp
                     ? '⚠️ Not checked: The parent and child zones use the same authoritative servers; NS records were not compared.'
                     : nameServerAddressFailures.length > 0
                         ? '⚠️ Review needed: Could not resolve an authoritative server address.'
+                        : childNsMismatch
+                            ? childNsComparison.status === 'MISMATCH_INCOMPLETE'
+                                ? '⚠️ Issues found: Child authoritative servers returned different NS RRsets and some did not respond.'
+                                : '⚠️ Issues found: Child authoritative servers returned different NS RRsets.'
                         : parentNsMismatch
                             ? parentNsComparison.status === 'MISMATCH_INCOMPLETE'
                                 ? '⚠️ Issues found: Parent servers returned different NS RRsets and some did not respond.'
                                 : '⚠️ Issues found: Parent authoritative servers returned different NS RRsets.'
-                        : failureEntries.length > 0 || maxDepthCount > 0 || missingAuthorityNsCount > 0 || partialNsResolutionWarnings.length > 0
-                            ? '⚠️ Issues found: Delegation data does not match.'
+                        : childNsComparisonNeedsReview
+                                ? '⚠️ Review needed: Could not confirm that all child authoritative servers return the same NS RRset.'
+                            : failureEntries.length > 0 || maxDepthCount > 0 || missingAuthorityNsCount > 0 || partialNsResolutionWarnings.length > 0
+                                ? '⚠️ Issues found: Delegation data does not match.'
                             : parentNsComparisonNeedsReview
                                 ? '⚠️ Review needed: Could not confirm that all parent authoritative servers return the same NS RRset.'
                             : networkErrors.length > 0
@@ -899,10 +938,16 @@ function buildSummary(logData, parentDelegationUnavailable = false, parentNsComp
             ? '⚠️  検査対象外: 親子ゾーンが同じ権威サーバーのため、親子 NS 情報を比較しません'
             : nameServerAddressFailures.length > 0
                 ? '⚠️  要確認: 権威サーバーについて名前解決できないため、委任状態を確認できません'
+            : childNsMismatch
+                ? childNsComparison.status === 'MISMATCH_INCOMPLETE'
+                    ? '⚠️  異常検出: 子の権威サーバー間で NS RRset が異なり、一部サーバーから応答がありません'
+                    : '⚠️  異常検出: 子の権威サーバー間で NS RRset が一致しません'
             : parentNsMismatch
                 ? parentNsComparison.status === 'MISMATCH_INCOMPLETE'
                     ? '⚠️  異常検出: 親の権威サーバー間で委任 NS RRset が異なり、一部サーバーから応答がありません'
                     : '⚠️  異常検出: 親の権威サーバー間で委任 NS RRset が一致しません'
+            : childNsComparisonNeedsReview
+                ? '⚠️  要確認: 子の権威サーバー全台で NS RRset が一致するか確認できませんでした'
             : failureEntries.length > 0 || maxDepthCount > 0 || missingAuthorityNsCount > 0 || partialNsResolutionWarnings.length > 0
                 ? '⚠️  異常検出: 委任に不整合があります'
             : parentNsComparisonNeedsReview
@@ -917,6 +962,8 @@ function buildSummary(logData, parentDelegationUnavailable = false, parentNsComp
         queryLimitExceeded ||
         !isApexDetermined ||
         colocatedDelegation ||
+        childNsMismatch ||
+        childNsComparisonNeedsReview ||
         parentNsMismatch ||
         parentNsComparisonNeedsReview ||
         nameServerAddressFailures.length > 0 ||
@@ -1068,6 +1115,33 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
                 matchDiv.className = `ns-match-box ${node.nsMatch.success ? 'match-success' : 'match-fail'}`;
                 matchDiv.innerText = translateMatchMessage(node.nsMatch.msg);
                 itemBlock.appendChild(matchDiv);
+            }
+
+            if (node.childNsInfo && Array.isArray(node.childNsInfo.nsRrset)) {
+                const childNsDiv = document.createElement('div');
+                const differingNsNames = new Set(node.childNsInfo.differingNsNames || []);
+                childNsDiv.className = `ns-match-box ${node.childNsInfo.comparisonStatus === 'MATCH' ? 'match-success' : 'match-fail'}`;
+                const label = document.createElement('strong');
+                label.textContent = isEnglish ? 'Child authoritative NS RRset: ' : '子の権威 NS RRset: ';
+                childNsDiv.appendChild(label);
+                if (node.childNsInfo.nsRrset.length === 0) {
+                    const empty = document.createElement('span');
+                    empty.textContent = isEnglish ? '(none)' : '(なし)';
+                    childNsDiv.appendChild(empty);
+                } else {
+                    node.childNsInfo.nsRrset.forEach((nsName, index) => {
+                        if (index > 0) {
+                            const separator = document.createElement('span');
+                            separator.textContent = ', ';
+                            childNsDiv.appendChild(separator);
+                        }
+                        const name = document.createElement('span');
+                        name.className = differingNsNames.has(nsName) ? 'ns-difference' : '';
+                        name.textContent = nsName;
+                        childNsDiv.appendChild(name);
+                    });
+                }
+                itemBlock.appendChild(childNsDiv);
             }
 
             if (node.nsResolutionWarning && Array.isArray(node.nsResolutionWarning.names) && node.nsResolutionWarning.names.length > 0) {
@@ -1299,10 +1373,10 @@ function renderGlueServerInfo(info, target) {
 
 function buildDualLogView(
     zoneApexLog, traceLog, container, parentDelegationUnavailable = false,
-    parentGlueInfos, parentNsComparison
+    parentGlueInfos, parentNsComparison, childNsComparison
 ) {
     container.innerHTML = '';
-    buildSummary([...zoneApexLog, ...traceLog], parentDelegationUnavailable, parentNsComparison);
+    buildSummary([...zoneApexLog, ...traceLog], parentDelegationUnavailable, parentNsComparison, childNsComparison);
 
     const wrapper = document.createElement('div');
     wrapper.className = 'dual-log-layout';

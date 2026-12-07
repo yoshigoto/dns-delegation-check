@@ -110,9 +110,9 @@ test('入力検証は TLD 名を受け付けるが localhost を拒否する', (
     assert.equal(normalizeUserDomain('localhost'), '');
 });
 
-function renderVerdict(logData, parentDelegationUnavailable = false, parentNsComparison = null) {
+function renderVerdict(logData, parentDelegationUnavailable = false, parentNsComparison = null, childNsComparison = null) {
     const { buildSummary, summaryPanel } = loadBuildSummary();
-    buildSummary(logData, parentDelegationUnavailable, parentNsComparison);
+    buildSummary(logData, parentDelegationUnavailable, parentNsComparison, childNsComparison);
     return summaryPanel.children[0].textContent;
 }
 
@@ -159,6 +159,33 @@ test('親権威サーバー間の NS RRset 不一致と比較不足を要点に�
     ];
     assert.match(renderVerdict(logs, false, { status: 'MISMATCH' }), /親の権威サーバー間で委任 NS RRset が一致しません/);
     assert.match(renderVerdict(logs, false, { status: 'INCOMPLETE' }), /親の権威サーバー全台で委任 NS RRset が一致するか確認できませんでした/);
+});
+
+test('子権威サーバー間の NS RRset 不一致と比較不足を要点に反映する', () => {
+    const logs = [
+        { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
+        { status: 'SUCCESS', detail: '正しく委任できています。' }
+    ];
+    const mismatch = {
+        status: 'MISMATCH',
+        queriedServerCount: 2,
+        respondingServerCount: 2,
+        groups: [{ nsNames: [] }, { nsNames: [] }]
+    };
+    const incomplete = {
+        status: 'INCOMPLETE',
+        queriedServerCount: 2,
+        respondingServerCount: 1,
+        groups: [{ nsNames: [] }]
+    };
+
+    assert.match(renderVerdict(logs, false, null, mismatch), /子の権威サーバー間で NS RRset が一致しません/);
+    assert.match(renderVerdict(logs, false, null, incomplete), /子の権威サーバー全台で NS RRset が一致するか確認できませんでした/);
+
+    const { buildSummary, summaryPanel } = loadBuildSummary();
+    buildSummary(logs, false, null, incomplete);
+    assert.match(getElementText(summaryPanel), /子の権威 NS RRset/);
+    assert.match(getElementText(summaryPanel), /比較不完全（1\/2 台応答）/);
 });
 
 test('英語表示は切替 URL にドメインを引き継ぎ、概要と詳細を英語で表示する', () => {
@@ -478,6 +505,33 @@ test('ADDITIONAL の IP アドレス採用を委任ログの専用ボックス�
     assert.equal(elements.filter(element => element.className === 'rfc9471-box match-fail').length, 1);
     assert.match(elements.find(element => element.className === 'rfc9471-box match-fail').innerText, /RFC 9471 \/ RFC 9499 確認結果/);
     assert.ok(elements.filter(element => element.className === 'server-detail').every(element => !element.textContent.includes('ADDITIONAL SECTION')));
+});
+
+test('委任追跡ログで他の子権威サーバーと異なる NS 名を強調する', () => {
+    const { renderLogTree } = loadPageWithSearch();
+    const target = createElement();
+    renderLogTree([{
+        server: '192.0.2.10',
+        serverName: 'ns1.example.com',
+        parent: '192.0.2.1',
+        status: 'SUCCESS',
+        childNsInfo: {
+            nsRrset: ['ns1.example.com', 'ns2.example.com'],
+            differingNsNames: ['ns2.example.com'],
+            comparisonStatus: 'MISMATCH'
+        }
+    }], target);
+
+    const elements = [];
+    function visit(element) {
+        elements.push(element);
+        element.children.forEach(visit);
+    }
+    visit(target);
+
+    const highlighted = elements.filter(element => element.className === 'ns-difference');
+    assert.equal(highlighted.length, 1);
+    assert.equal(highlighted[0].textContent, 'ns2.example.com');
 });
 
 test('ログツリーは親子関係を保ち、入力ログを変更しない', () => {

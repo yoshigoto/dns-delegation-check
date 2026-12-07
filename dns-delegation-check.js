@@ -199,7 +199,7 @@ function getDelegationNsRrset(nsRecords, delegatedZone) {
         .map(record => normalizeDnsName(record.data)))].sort();
 }
 
-function summarizeParentNsRrsets(infos) {
+function summarizeNsRrsets(infos) {
     const groupsByRrset = new Map();
     const missingServers = [];
     const unavailableServers = [];
@@ -235,6 +235,38 @@ function summarizeParentNsRrsets(infos) {
         missingServers,
         unavailableServers
     };
+}
+
+function summarizeChildNsRrsets(traceLog) {
+    const childServerLogs = traceLog.filter(log => Object.hasOwn(log, 'childNsRrset'));
+    if (childServerLogs.length === 0) return null;
+    const uniqueChildServerLogs = [...new Map(childServerLogs.map(log => [log.server, log])).values()];
+
+    const comparison = summarizeNsRrsets(uniqueChildServerLogs.map(log => ({
+        server: log.server,
+        serverName: log.serverName,
+        nsRrset: log.childNsRrset,
+        error: log.childNsRrset === null ? log.status : '',
+        detail: log.childNsRrset === null ? log.detail : ''
+    })));
+    const groups = comparison.groups.map(group => new Set(group.nsNames));
+    const differingNsNames = [...new Set(comparison.groups.flatMap(group => group.nsNames))]
+        .filter(nsName => comparison.missingServers.length > 0 ||
+            (groups.length > 1 && groups.some(group => group.has(nsName)) &&
+                groups.some(group => !group.has(nsName))));
+
+    comparison.differingNsNames = differingNsNames;
+    for (const log of childServerLogs) {
+        if (Array.isArray(log.childNsRrset)) {
+            log.childNsInfo = {
+                nsRrset: log.childNsRrset,
+                differingNsNames,
+                comparisonStatus: comparison.status
+            };
+        }
+    }
+
+    return comparison;
 }
 
 function buildAddressSelectionNotes(blockedServerIPs, truncatedServerIPs, serverNameMap) {
@@ -556,7 +588,7 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
                 nsRrset: getDelegationNsRrset(nsRecords, qname)
             };
         });
-        parentNsComparison = summarizeParentNsRrsets(parentGlueInfos);
+        parentNsComparison = summarizeNsRrsets(parentGlueInfos);
 
         const delegationLog = pushExplorationLog('FOLLOW_DELEGATION', `${qname} に対して ${nextNsNames.join(', ')} を示しました。 (${delegation.serverIp})`, currentNs, currentParent, {
             parentLogId: currentParentLogId,
@@ -687,7 +719,8 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             detail: '',
             nsMatch: null,
             glueMatch: null,
-            soaMatch: null
+            soaMatch: null,
+            ...(currentDepth === 2 ? { childNsRrset: null } : {})
         };
         const visitedOnPath = new Set([...visitedServerIPs, serverIp]);
 
@@ -798,6 +831,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         const cacheNote = res.isCached ? ' (キャッシュ再利用)' : '';
 
         if (isAuthoritative && answers.length === 0) {
+            if (currentDepth === 2) logEntry.childNsRrset = [];
             logEntry.status = 'LAME_DELEGATION_NO_ZONE';
             logEntry.detail = `AUTHORITYとして指定されていますが、ゾーンを保持していません (NS レコードが存在しません)。${cacheNote}`;
             return pushLogEntry();
@@ -805,6 +839,10 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
 
         if (isAuthoritative && answers.length > 0) {
             logEntry.status = 'SUCCESS';
+            const childNsRrset = [...new Set(answers
+                .filter(record => record.type === 'NS' && normalizeDnsName(record.name) === normalizeDnsName(domain))
+                .map(record => normalizeDnsName(record.data)))].sort();
+            if (currentDepth === 2) logEntry.childNsRrset = childNsRrset;
 
             const childNSList = answers
                 .filter(r => r.type === 'NS' && hasParentChildRelationship(domain, r.name))
@@ -1052,12 +1090,15 @@ async function handleTrace(req, res, dnsDependencies) {
                 glueMatch: null
             });
         }
+        const childNsComparison = summarizeChildNsRrsets(traceLog);
+        for (const log of traceLog) delete log.childNsRrset;
 
         res.json({
             success: true,
             parentDelegationUnavailable: zoneApexInfo.parentDelegationUnavailable === true,
             parentGlueInfos: zoneApexInfo.parentGlueInfos || [],
             parentNsComparison: zoneApexInfo.parentNsComparison || null,
+            childNsComparison,
             zoneApexLog: [...explorationLog],
             traceLog: [...traceLog]
         });
