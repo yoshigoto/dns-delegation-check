@@ -872,6 +872,24 @@ test('概要は調査の完全性を 1 行にまとめ、所見と親子 NS・Gl
     assert.match(findings, /LAME_DELEGATION_NOT_MATCH[\s\S]*192\.0\.2\.2: 不一致です。/);
 });
 
+test('NS と SOA の委任先タイムアウトを調査の完全性に反映する', () => {
+    for (const [lang, label, expected] of [
+        ['ja', '調査の完全性', '委任先への問い合わせタイムアウト 2 件'],
+        ['en', 'Check completeness', 'Delegation query timeouts: 2']
+    ]) {
+        const { context, elements } = loadPage(lang);
+        context.buildSummary([
+            { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
+            { status: 'LAME_DELEGATION_TIMEOUT' },
+            { status: 'SUCCESS', soaMatch: { failure: { status: 'LAME_DELEGATION_TIMEOUT' } } }
+        ]);
+        const items = elements.get('summary-panel').children[2].children;
+        const item = items.find(element => element.children[0].textContent === label);
+        assert.equal(item.children[1].textContent, expected);
+        assert.equal(item.className, 'summary-item warning');
+    }
+});
+
 test('ゾーン頂点探索ログは問題がなければ折りたたみ、問題があれば開く', () => {
     const { buildDualLogView } = loadPageWithSearch();
     const render = zoneApexLog => {
@@ -916,10 +934,41 @@ test('親子照合表は glue を採用せず名前解決した NS 名の解決�
     const rows = table.children[1].children.map(row => row.children.map(cell => getElementText(cell).trim().replace(/\s*\n\s*/g, ' ')));
     const byName = Object.fromEntries(rows.map(row => [row[0], row]));
     assert.deepEqual(byName['a.example.net'].slice(3), ['192.0.2.10 2001:db8::10', '✅ 解決できました']);
-    assert.deepEqual(byName['b.example.net'].slice(3), ['取得できません', '⚠️ 解決できません']);
+    assert.deepEqual(byName['b.example.net'].slice(3), ['-', '未実施']);
     assert.deepEqual(byName['ns.sibling.org'].slice(3), ['192.0.2.99', '⚠️ 不一致']);
     assert.deepEqual(byName['ns.same.org'].slice(3), ['192.0.2.2', '✅ 一致']);
     assert.deepEqual(byName['ns.dead.org'].slice(3), ['取得できません', '⚠️ 解決できません']);
+});
+
+test('名前解決の未実施を失敗と区別し、後から得た結果を優先する', () => {
+    for (const [lang, label, summary] of [
+        ['ja', '未実施', '2 件: 未実施 2'],
+        ['en', 'Not attempted', '2 NS: Not attempted 2']
+    ]) {
+        const { context } = loadPage(lang);
+        const infos = [{
+            nsRrset: ['a.example.net', 'b.example.net'],
+            records: [{ name: 'b.example.net', type: 'A', data: '192.0.2.1' }]
+        }];
+        const skipped = { status: 'DELEGATED', nsAddressResolutions: [
+            { nsName: 'a.example.net', resolvedIps: null },
+            { nsName: 'b.example.net', resolvedIps: null }
+        ] };
+        const rows = context.buildNsAddressRows(infos, [skipped], null);
+        assert.deepEqual(Array.from(rows, row => row.status), ['SKIPPED', 'SKIPPED']);
+        assert.equal(context.nsAddressStatusLabel(rows[0].status), label);
+        assert.equal(context.summarizeNsAddressRows(rows).text, summary);
+        assert.equal(context.summarizeNsAddressRows(rows).tone, 'info');
+
+        const attempted = { status: 'DELEGATED', nsAddressResolutions: [
+            { nsName: 'a.example.net', resolvedIps: [] },
+            { nsName: 'b.example.net', resolvedIps: ['192.0.2.1'] }
+        ] };
+        for (const logs of [[skipped, attempted], [attempted, skipped]]) {
+            const results = context.buildNsAddressRows(infos, logs, null);
+            assert.deepEqual(Array.from(results, row => row.status), ['UNRESOLVED', 'MATCH']);
+        }
+    }
 });
 
 test('概要の NS アドレス項目は親子照合表の判定と同じ結果から集計する', () => {
@@ -1017,6 +1066,23 @@ test('探索の流れは qname がないログでは表示せず、問題がな�
     const elements = collectElements(target);
     assert.equal(elements.filter(element => element.className === 'zone-apex-path').length, 0);
     assert.ok(!elements.find(element => element.className === 'log-collapsible nested').open);
+});
+
+test('探索の流れは応答がない名前を未判定とし、明示的な委任なしを区別する', () => {
+    for (const [lang, expected] of [
+        ['ja', ['timeout.jp 未判定 ⚠️', 'limit.jp 未判定 ⚠️', 'absent.jp 委任なし ⚠️']],
+        ['en', ['timeout.jp undetermined ⚠️', 'limit.jp undetermined ⚠️', 'absent.jp not delegated ⚠️']]
+    ]) {
+        const { context } = loadPage(lang);
+        const target = createElement();
+        context.renderZoneApexPath([
+            { qname: 'timeout.jp', status: 'NETWORK_ERROR' },
+            { qname: 'limit.jp', status: 'QUERY_LIMIT_EXCEEDED' },
+            { qname: 'absent.jp', status: 'NO_DELEGATION_FOR_QNAME' }
+        ], '', target);
+        const steps = collectElements(target).filter(element => element.className.startsWith('path-step'));
+        assert.deepEqual(steps.slice(1).map(step => step.textContent), expected);
+    }
 });
 
 test('SOA が全サーバーで一致するときは最初の 1 件だけ展開し、不一致のときは全サーバーで展開する', () => {
