@@ -1032,7 +1032,7 @@ function buildSummary(
     }
     if (nameServerAddressFailures.length > 0) {
         completenessIssues.push(isEnglish
-            ? `Name server IP unavailable: ${nameServerAddressFailures.length}`
+            ? `Name server IP address unavailable: ${nameServerAddressFailures.length}`
             : `NS の IP アドレス未取得 ${nameServerAddressFailures.length} 件`);
     }
     if (partialNsResolutionWarnings.length > 0) {
@@ -1473,7 +1473,7 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
             if (node.glueMatch) {
                 // 一致した Glue は「親の権威サーバー応答」の照合表に表示するため、不一致のときだけ根拠を出す
                 chips.push(createCheckChip(
-                    isEnglish ? 'Glue / IP' : 'Glue・IP',
+                    isEnglish ? 'Glue / IP address' : 'Glue・IP アドレス',
                     node.glueMatch.success,
                     node.glueMatch.success ? null : buildGlueMatchText(node.glueMatch),
                     { suffix: node.glueMatch.nsName || '' }
@@ -1502,7 +1502,7 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
                 (Array.isArray(node.addressSelectionNotes) && node.addressSelectionNotes.length > 0);
             const rfc9471NotAdopted = !!node.rfc9471 && node.rfc9471.includes('採用しません');
             if (node.rfc9471 || hasAddressNotes) {
-                // 参考情報は 1 つの注記にまとめ、採用されなかった IP や代替採用があるときだけ開く
+                // 参考情報は 1 つの注記にまとめ、採用されなかった IP アドレスや代替採用があるときだけ開く
                 chips.push(createCheckChip(
                     isEnglish ? 'IP address notes (RFC 9471 / RFC 9499)' : 'IP アドレス採用の注記 (RFC 9471 / RFC 9499)',
                     null,
@@ -1886,7 +1886,7 @@ function summarizeGlueConsistency(rows) {
     };
 }
 
-// 委任 NS 名ごとに、親の NS RRset・親の Glue・解決した IP・照合結果を 1 つの表にまとめる。
+// 委任 NS 名ごとに、親の NS RRset・親の Glue・解決した IP アドレス・照合結果を 1 つの表にまとめる。
 function renderParentChildComparison(rows, target) {
     const title = document.createElement('h3');
     title.className = 'response-subsection-title';
@@ -1898,7 +1898,7 @@ function renderParentChildComparison(rows, target) {
     comparisonNote.className = 'glue-note';
     comparisonNote.textContent = isEnglish
         ? 'Glue across parent servers compares A/AAAA addresses for the same NS name among servers that delegated that name and whose ADDITIONAL data was obtained, even if empty. Counts next to addresses show how many of those servers returned each address. The Result column instead compares parent glue with the resolved addresses.'
-        : '親サーバー間の Glue は、同じ NS 名を委任として返し、ADDITIONAL SECTION を取得できたサーバー間で、その NS の A/AAAA アドレスを比較します。アドレス横の台数は、そのアドレスを返したサーバー数です。「判定」列はこれとは別に、親から得たアドレスと解決した IP を照合します。';
+        : '親サーバー間の Glue は、同じ NS 名を委任として返し、ADDITIONAL SECTION を取得できたサーバー間で、その NS の A/AAAA アドレスを比較します。アドレス横の台数は、そのアドレスを返したサーバー数です。「判定」列はこれとは別に、親から得たアドレスと解決した IP アドレスを照合します。';
     target.appendChild(comparisonNote);
 
     if (rows.length === 0) {
@@ -1915,7 +1915,7 @@ function renderParentChildComparison(rows, target) {
     const headerRow = document.createElement('tr');
     (isEnglish
         ? ['NS name', 'In parent NS RRset', 'Glue at the parent (RFC 9499 classification)', 'Resolved IP addresses', 'Result']
-        : ['NS 名', '親の NS RRset', '親の Glue（RFC 9499 分類）', '解決した IP', '判定']).forEach(label => {
+        : ['NS 名', '親の NS RRset', '親の Glue（RFC 9499 分類）', '解決した IP アドレス', '判定']).forEach(label => {
         const cell = document.createElement('th');
         cell.textContent = label;
         headerRow.appendChild(cell);
@@ -1964,7 +1964,7 @@ function renderParentChildComparison(rows, target) {
     tableNote.className = 'glue-note';
     tableNote.textContent = isEnglish
         ? 'Resolved IP addresses: for NS names whose parent glue was used, the addresses returned by the delegated server itself; for the others, the result of resolving the NS name. Result compares them with the parent glue, if any.'
-        : '解決した IP: 親の Glue を採用した NS は委任先サーバー自身が返したアドレス、それ以外は NS 名を名前解決した結果です。判定は、親の Glue があればそれと比較します。';
+        : '解決した IP アドレス: 親の Glue を採用した NS は委任先サーバー自身が返したアドレス、それ以外は NS 名を名前解決した結果です。判定は、親の Glue があればそれと比較します。';
     target.appendChild(tableNote);
 }
 

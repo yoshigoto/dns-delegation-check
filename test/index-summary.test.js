@@ -811,7 +811,7 @@ test('サーバーごとの検査結果はチップで表示し、成功は根�
     const chips = collectElements(target).filter(element => element.className.startsWith('check-chip'));
     const byText = text => chips.find(chip => getElementText(chip.children[0] || chip).startsWith(text));
     assert.equal(byText('✅ 親子 NS').className, 'check-chip static match-success');
-    const glueChip = byText('⚠️ Glue・IP ns1.example.com');
+    const glueChip = byText('⚠️ Glue・IP アドレス ns1.example.com');
     assert.equal(glueChip.open, true);
     assert.match(glueChip.children[1].innerText, /親が保持する子情報: \[192\.0\.2\.1\][\s\S]*子の IP アドレス: \[192\.0\.2\.9\]/);
     assert.ok(byText('✅ SOA・AA serial 42'));
@@ -842,7 +842,10 @@ test('親の権威サーバー応答に NS 名ごとの親子照合表を表示�
     renderGlueInfo(traceLog, target, false, [], infos, comparison);
 
     const table = collectElements(target).find(element => element.className === 'glue-table' &&
-        getElementText(element).includes('解決した IP'));
+        getElementText(element).includes('解決した IP アドレス'));
+    assert.equal(table.children[0].children[0].children[3].textContent, '解決した IP アドレス');
+    assert.match(getElementText(target), /親から得たアドレスと解決した IP アドレスを照合します/);
+    assert.match(getElementText(target), /解決した IP アドレス: 親の Glue/);
     const rows = table.children[1].children.map(row => row.children.map(cell => getElementText(cell).trim().replace(/\s*\n\s*/g, ' ')));
     assert.deepEqual(rows, [
         ['ns1.example.com', '2/2 台', '192.0.2.1 (in-domain)', '192.0.2.1', '✅ 一致'],
@@ -851,6 +854,19 @@ test('親の権威サーバー応答に NS 名ごとの親子照合表を表示�
     const raw = collectElements(target).find(element => element.className === 'log-collapsible');
     assert.ok(!raw.open);
     assert.ok(getElementText(raw).includes('サーバー別の応答（生データ）'));
+});
+
+test('英語の Glue チップと未取得の概要は IP address と表示する', () => {
+    const { context, elements } = loadPage('en');
+    const target = createElement();
+    context.renderLogTree([{
+        server: '192.0.2.1', parent: null, status: 'SUCCESS',
+        glueMatch: { success: true, nsName: 'ns.example.com' }
+    }], target);
+    assert.match(getElementText(target), /Glue \/ IP address ns\.example\.com/);
+
+    context.buildSummary([{ status: 'LAME_DELEGATION_NO_NS_IP_ADDRESS' }]);
+    assert.match(getElementText(elements.get('summary-panel')), /Name server IP address unavailable: 1/);
 });
 
 test('概要は調査の完全性を 1 行にまとめ、所見と親子 NS・Glue の照合結果を表示する', () => {
@@ -931,7 +947,7 @@ test('親子照合表は glue を採用せず名前解決した NS 名の解決�
     }], target, false, [], [info]);
 
     const table = collectElements(target).find(element => element.className === 'glue-table' &&
-        getElementText(element).includes('解決した IP'));
+        getElementText(element).includes('解決した IP アドレス'));
     const rows = table.children[1].children.map(row => row.children.map(cell => getElementText(cell).trim().replace(/\s*\n\s*/g, ' ')));
     const byName = Object.fromEntries(rows.map(row => [row[0], row]));
     assert.deepEqual(byName['a.example.net'].slice(3), ['192.0.2.10 2001:db8::10', '✅ 解決できました']);
@@ -1023,7 +1039,7 @@ test('概要の NS アドレス項目は親子照合表の判定と同じ結果�
     assert.equal(item.children[1].textContent, '4 件: 一致 2、解決できました 1、解決できません 1');
     assert.equal(item.className, 'summary-item warning');
 
-    const table = collectElements(target).find(element => element.className === 'glue-table' && getElementText(element).includes('解決した IP'));
+    const table = collectElements(target).find(element => element.className === 'glue-table' && getElementText(element).includes('解決した IP アドレス'));
     const results = table.children[1].children.map(row => getElementText(row.children[4]).trim());
     assert.equal(results.filter(text => text.includes('一致')).length, 2);
     assert.equal(results.filter(text => text.includes('解決できました')).length, 1);
