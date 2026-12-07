@@ -309,7 +309,7 @@ test('親権威サーバーの応答パネルを区分見出し付きで表示�
     const text = getElementText(body);
     for (const expected of ['ns.example.com (192.0.2.1)', 'child.example.com', '3600', 'IN', 'AAAA',
         '192.0.2.10', '2001:db8::1', 'in-domain', 'sibling domain', 'unrelated', '分類対象外',
-        '{"value":"test"}', '委任 NS RRset の比較', 'ADDITIONAL SECTION（Glue）', '委任 NS RRset: ns.child.example.com']) {
+        '{"value":"test"}', '委任 NS RRset の比較', 'ADDITIONAL SECTION（Glue）', 'RRset 1: [ns.child.example.com]']) {
         assert.ok(text.includes(expected), expected);
     }
     assert.ok(text.includes('SECOND_SERVER'));
@@ -396,9 +396,11 @@ test('親権威サーバー別の委任 NS RRset と不一致グループを表�
     assert.match(text, /ns2\.parent\.example \(192\.0\.2\.2\)/);
     assert.match(text, /ns2\.child\.example/);
     assert.match(text, /ns3\.child\.example/);
+    // 内容が同一の親サーバーは 1 つの表にまとめ、RRset は比較結果にだけ表示する
     const sections = target.children.filter(element => element.className === 'glue-server');
-    assert.equal(sections.length, 2);
-    assert.ok(sections.every(section => getElementText(section).includes('委任 NS RRset:')));
+    assert.equal(sections.length, 1);
+    assert.match(getElementText(sections[0]), /ns1\.parent\.example \(192\.0\.2\.1\), ns2\.parent\.example \(192\.0\.2\.2\)/);
+    assert.ok(!getElementText(sections[0]).includes('委任 NS RRset:'));
 });
 
 test('委任 NS RRset がない親サーバーごとに対象ゾーンと欠落内容を表示する', () => {
@@ -747,9 +749,9 @@ test('ゾーン頂点探索中の通信エラーは追跡に成功しても要�
 
     assert.equal(summaryPanel.children[0].className, 'summary-verdict warning');
     assert.equal(summaryPanel.children[0].textContent, '⚠️  要確認: 通信エラーが発生したため、委任状態を確実に確認できませんでした');
-    const networkItem = summaryPanel.children[2].children.find(item => item.children[0].textContent === '通信エラー');
-    assert.equal(networkItem.className, 'summary-item warning');
-    assert.equal(networkItem.children[1].textContent, '1 件');
+    const completenessItem = summaryPanel.children[2].children.find(item => item.children[0].textContent === '調査の完全性');
+    assert.equal(completenessItem.className, 'summary-item warning');
+    assert.equal(completenessItem.children[1].textContent, '通信エラー 1 件');
 });
 
 test('ゾーン頂点を特定できない通信エラーを日英の概要に表示する', () => {
@@ -761,4 +763,71 @@ test('ゾーン頂点を特定できない通信エラーを日英の概要に�
     const verdict = elements.get('summary-panel').children[0];
     assert.equal(verdict.className, 'summary-verdict warning');
     assert.equal(verdict.textContent, '⚠️ Review needed: A network error prevented reliable delegation checks.');
+});
+function collectElements(element, result = []) {
+    result.push(element);
+    element.children.forEach(child => collectElements(child, result));
+    return result;
+}
+
+test('サーバーごとの検査結果はチップで表示し、成功は閉じ、失敗は開き、同一の子 NS RRset は 1 回だけ展開する', () => {
+    const { renderLogTree } = loadPageWithSearch();
+    const target = createElement();
+    const childNsInfo = { nsRrset: ['ns1.example.com'], differingNsNames: [], comparisonStatus: 'MATCH' };
+    renderLogTree([
+        {
+            server: '192.0.2.1', parent: null, status: 'SUCCESS',
+            nsMatch: { success: true, msg: '✅ NS 情報一致！' },
+            glueMatch: { success: false, msg: '⚠️ IP アドレス不一致！' },
+            soaMatch: { success: true, record: { serial: 42 }, msg: '✅ SOA 権威応答を確認しました (example.com)。' },
+            childNsInfo
+        },
+        { server: '192.0.2.2', parent: null, status: 'SUCCESS', childNsInfo }
+    ], target);
+
+    const chips = collectElements(target).filter(element => element.className.startsWith('check-chip'));
+    const byText = text => chips.find(chip => getElementText(chip.children[0] || chip).startsWith(text));
+    assert.ok(!byText('✅ 親子 NS').open);
+    assert.equal(byText('⚠️ Glue・IP').open, true);
+    assert.ok(byText('✅ SOA・AA serial 42'));
+    assert.equal(chips.filter(chip => chip.className === 'check-chip static match-success').length, 1);
+    assert.match(getElementText(chips.find(chip => chip.className === 'check-chip static match-success')), /上と同一/);
+    assert.equal(chips.filter(chip => getElementText(chip).includes('子の権威 NS RRset')).length, 2);
+});
+
+test('概要は調査の完全性を 1 行にまとめ、所見と親子 NS・Glue の照合結果を表示する', () => {
+    const { buildSummary, summaryPanel } = loadBuildSummary();
+    buildSummary([
+        { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
+        { server: '192.0.2.1', status: 'NETWORK_ERROR', detail: 'エラー: TIMEOUT' },
+        { server: '192.0.2.2', status: 'LAME_DELEGATION_NOT_MATCH', detail: '不一致です。', nsMatch: { success: false }, glueMatch: { success: true } },
+        { server: '192.0.2.3', status: 'SUCCESS', nsMatch: { success: true }, glueMatch: { success: true } }
+    ]);
+
+    const items = summaryPanel.children[2].children;
+    const valueOf = label => items.find(item => item.children[0].textContent === label).children[1].textContent;
+    assert.equal(valueOf('親子 NS の一致'), '不一致（1/2 台）');
+    assert.equal(valueOf('Glue・IP アドレスの一致'), '一致（2 台）');
+    assert.equal(valueOf('調査の完全性'), '通信エラー 1 件');
+    assert.ok(!items.some(item => item.children[0].textContent === '予期しない DNS 応答'));
+    const findings = getElementText(summaryPanel.children[4]);
+    assert.match(findings, /NETWORK_ERROR[\s\S]*192\.0\.2\.1: エラー: TIMEOUT/);
+    assert.match(findings, /LAME_DELEGATION_NOT_MATCH[\s\S]*192\.0\.2\.2: 不一致です。/);
+});
+
+test('ゾーン頂点探索ログは問題がなければ折りたたみ、問題があれば開く', () => {
+    const { buildDualLogView } = loadPageWithSearch();
+    const render = zoneApexLog => {
+        const target = createElement();
+        buildDualLogView(zoneApexLog, [], target);
+        return collectElements(target.children[0].children[0]).find(element => element.className === 'log-collapsible');
+    };
+    const healthy = render([{ server: 'ns1', parent: null, status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' }]);
+    assert.ok(!healthy.open);
+    assert.equal(healthy.children[0].textContent, 'ゾーン頂点: example.com (1 ステップ)');
+    const problem = render([
+        { server: 'ns1', parent: null, status: 'NETWORK_ERROR' },
+        { server: 'ns2', parent: null, status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' }
+    ]);
+    assert.equal(problem.open, true);
 });

@@ -348,6 +348,85 @@
             border-radius: 4px;
             display: inline-block;
         }
+        /* サーバーごとの検査結果は 1 行のチップにまとめ、開いたときだけ根拠を表示する */
+        .check-strip {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin: 4px 0 0 35px;
+            align-items: flex-start;
+        }
+        .check-chip {
+            font-size: 12px;
+            border-radius: 4px;
+            max-width: 100%;
+        }
+        .check-chip[open] {
+            flex-basis: 100%;
+        }
+        .check-chip > summary {
+            cursor: pointer;
+            padding: 3px 10px;
+            list-style-position: inside;
+        }
+        .check-chip.static {
+            padding: 3px 10px;
+        }
+        .check-chip > .check-body {
+            padding: 4px 12px 8px;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+        .check-chip > .check-body > .rfc9471-box,
+        .check-chip > .check-body > .fallback-address-box {
+            display: block;
+            margin-left: 0;
+        }
+        .check-chip.note-info {
+            background-color: #e7f3f8;
+            color: #22546a;
+            border: 1px solid #b6d9e7;
+        }
+        .check-chip.match-fail {
+            animation: none;
+        }
+        .log-panel-body:has(> .log-collapsible:not([open])) {
+            min-height: 0;
+        }
+        .log-collapsible > summary {
+            cursor: pointer;
+            font-size: 13px;
+            color: #244e7b;
+            padding: 4px 0;
+        }
+        .summary-item {
+            display: block;
+            text-decoration: none;
+        }
+        a.summary-item:hover {
+            border-color: #3498db;
+        }
+        .summary-findings-title {
+            margin-top: 12px;
+        }
+        .summary-findings {
+            margin: 12px 0 0;
+            padding: 8px 12px 8px 28px;
+            font-size: 12px;
+            color: #5f370e;
+            background: #fff8e6;
+            border: 1px solid #ffe3a3;
+            border-radius: 6px;
+            overflow-wrap: anywhere;
+        }
+        .summary-findings li {
+            margin: 2px 0;
+        }
+        .summary-findings .finding-status {
+            font-family: monospace;
+            font-weight: bold;
+            margin-right: 6px;
+        }
         .fallback-address-box {
             background-color: #e7f3f8;
             color: #22546a;
@@ -777,6 +856,13 @@ function hasPartialNsResolutionWarning(item) {
     return !!(item && item.nsResolutionWarning && Array.isArray(item.nsResolutionWarning.names) && item.nsResolutionWarning.names.length > 0);
 }
 
+function findZoneApexName(logData) {
+    const rootInfo = logData.find(item => item.status === 'INFO') || logData.find(item => item.detail && item.detail.includes('ゾーン頂点を確定')) || logData[0];
+    const apexMatch = rootInfo?.detail?.match(/ゾーン頂点を確定:\s*([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)/i) ||
+        rootInfo?.detail?.match(/ゾーン頂点は\s*([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)/i);
+    return apexMatch ? apexMatch[1] : '';
+}
+
 function buildSummary(logData, parentDelegationUnavailable = false, parentNsComparison = null, childNsComparison = null) {
     const summaryPanel = document.getElementById('summary-panel');
     summaryPanel.innerHTML = '';
@@ -784,16 +870,12 @@ function buildSummary(logData, parentDelegationUnavailable = false, parentNsComp
 
     if (!logData || logData.length === 0) return;
 
-    const rootInfo = logData.find(item => item.status === 'INFO') || logData.find(item => item.detail && item.detail.includes('ゾーン頂点を確定')) || logData[0];
-    const apexMatch = rootInfo?.detail?.match(/ゾーン頂点を確定:\s*([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)/i) ||
-        rootInfo?.detail?.match(/ゾーン頂点は\s*([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)/i);
-    const apexName = apexMatch ? apexMatch[1] : (isEnglish ? 'Undetermined' : '未判定');
+    const apexName = findZoneApexName(logData) || (isEnglish ? 'Undetermined' : '未判定');
     const failureEntries = logData.filter(item => item.status && item.status.startsWith('LAME_DELEGATION'));
     const networkErrors = logData.filter(item => item.status === 'NETWORK_ERROR');
     const nameServerAddressFailures = logData.filter(isNameServerAddressResolutionFailure);
     const partialNsResolutionWarnings = logData.filter(hasPartialNsResolutionWarning);
     const unexpectedResponses = logData.filter(item => item.status === 'UNEXPECTED_RESPONSE');
-    const successCount = logData.filter(item => item.status === 'SUCCESS').length;
     const missingAuthorityNsCount = logData.filter(item => item.status === 'LAME_DELEGATION_NO_AUTHORITY_NS').length;
     const maxDepthCount = logData.filter(item => item.status === 'LAME_DELEGATION_MAX_DEPTH').length;
     const cnameFound = logData.some(item => item.status === 'CNAME_FOUND');
@@ -853,76 +935,110 @@ function buildSummary(logData, parentDelegationUnavailable = false, parentNsComp
                     ? (isEnglish ? 'One server' : '1 台のみ')
                     : (isEnglish ? 'Not checked' : '未確認');
 
+    const nsCheck = summarizeMatchChecks(logData, 'nsMatch');
+    const glueCheck = summarizeMatchChecks(logData, 'glueMatch');
+
+    // 検査自体を最後まで完遂できなかった要因を 1 行にまとめる（0 件の要因は出さない）
+    const completenessIssues = [];
+    if (queryLimitExceeded) {
+        completenessIssues.push(isEnglish ? 'DNS transmission limit reached' : '送信数の上限到達');
+    }
+    if (zoneApexLookupTimedOut) {
+        completenessIssues.push(isEnglish ? 'Zone apex discovery timed out' : 'ゾーン頂点探索のタイムアウト');
+    }
+    if (nameServerAddressFailures.length > 0) {
+        completenessIssues.push(isEnglish
+            ? `Name server IP unavailable: ${nameServerAddressFailures.length}`
+            : `NS の IP アドレス未取得 ${nameServerAddressFailures.length} 件`);
+    }
+    if (partialNsResolutionWarnings.length > 0) {
+        const names = partialNsResolutionWarnings.flatMap(item => item.nsResolutionWarning.names).join(', ');
+        completenessIssues.push(isEnglish
+            ? `Some name servers failed to resolve: ${names}`
+            : `一部 NS 名前解決失敗: ${names}`);
+    }
+    if (networkErrors.length > 0) {
+        completenessIssues.push(isEnglish
+            ? `Network errors: ${networkErrors.length}`
+            : `通信エラー ${networkErrors.length} 件`);
+    }
+    if (unexpectedResponses.length > 0) {
+        completenessIssues.push(isEnglish
+            ? `Unexpected DNS responses: ${unexpectedResponses.length}`
+            : `予期しない DNS 応答 ${unexpectedResponses.length} 件`);
+    }
+
     const summaryItems = [
         {
             label: isEnglish ? 'Zone apex' : 'ゾーン頂点',
             value: apexName,
-            tone: 'info'
-        },
-        {
-            label: isEnglish ? 'Successful delegations' : '正常な委任',
-            value: isEnglish ? String(successCount) : `${successCount} 件`,
-            tone: successCount > 0 ? 'success' : 'info'
+            tone: 'info',
+            target: 'panel-zone-apex'
         },
         {
             label: isEnglish ? 'Parent NS RRset' : '親 NS RRset',
             value: parentNsComparisonText,
             tone: parentNsMismatch || parentNsComparisonNeedsReview
-                ? 'warning' : parentNsComparison?.status === 'MATCH' ? 'success' : 'info'
+                ? 'warning' : parentNsComparison?.status === 'MATCH' ? 'success' : 'info',
+            target: 'panel-parent-response'
         },
         {
             label: isEnglish ? 'Child authoritative NS RRset' : '子の権威 NS RRset',
             value: childNsComparisonText,
             tone: childNsMismatch || childNsComparisonNeedsReview
-                ? 'warning' : childNsComparison?.status === 'MATCH' ? 'success' : 'info'
+                ? 'warning' : childNsComparison?.status === 'MATCH' ? 'success' : 'info',
+            target: 'panel-trace'
+        },
+        {
+            label: isEnglish ? 'Parent vs child NS' : '親子 NS の一致',
+            value: nsCheck.text,
+            tone: nsCheck.tone,
+            target: 'panel-trace'
+        },
+        {
+            label: isEnglish ? 'Glue / IP addresses' : 'Glue・IP アドレスの一致',
+            value: glueCheck.text,
+            tone: glueCheck.tone,
+            target: 'panel-trace'
         },
         {
             label: isEnglish ? 'Authoritative SOA data / serial / TTL' : '権威 SOA 内容・シリアル・TTL',
             value: soaComparisonText,
             tone: soaMismatch || soaComparisonIncomplete
-                ? 'warning' : soaComparisonStatuses.has('MATCH') ? 'success' : 'info'
+                ? 'warning' : soaComparisonStatuses.has('MATCH') ? 'success' : 'info',
+            target: 'panel-trace'
         },
-        /*{
-            label: '親子 NS 比較',
-            value: colocatedDelegation ? '確認不能（同居ゾーン）' : '実施可能',
-            tone: colocatedDelegation ? 'warning' : 'success'
-        },*/
         {
             label: isEnglish ? 'Delegation issues' : '異常検出',
             value: failureEntries.length > 0
                 ? (isEnglish ? `${failureEntries.length} issue(s)` : `${failureEntries.length} 件の委任異常`)
                 : (isEnglish ? 'None' : 'なし'),
-            tone: failureEntries.length > 0 || maxDepthCount > 0 || missingAuthorityNsCount > 0 ? 'warning' : 'success'
+            tone: failureEntries.length > 0 || maxDepthCount > 0 || missingAuthorityNsCount > 0 ? 'warning' : 'success',
+            target: 'panel-trace'
         },
         {
-            label: isEnglish ? 'Name server IP unavailable' : 'NS の IP アドレス未取得',
-            value: nameServerAddressFailures.length > 0
-                ? (isEnglish ? String(nameServerAddressFailures.length) : `${nameServerAddressFailures.length} 件`)
-                : (isEnglish ? 'None' : 'なし'),
-            tone: nameServerAddressFailures.length > 0 ? 'warning' : 'success'
-        },
-        {
-            label: isEnglish ? 'Some name servers failed to resolve' : '一部 NS 名前解決失敗',
-            value: partialNsResolutionWarnings.length > 0
-                ? partialNsResolutionWarnings.flatMap(item => item.nsResolutionWarning.names).join(', ')
-                : (isEnglish ? 'None' : 'なし'),
-            tone: partialNsResolutionWarnings.length > 0 ? 'warning' : 'success'
-        },
-        {
-            label: isEnglish ? 'Network errors' : '通信エラー',
-            value: networkErrors.length > 0
-                ? (isEnglish ? String(networkErrors.length) : `${networkErrors.length} 件`)
-                : (isEnglish ? 'None' : 'なし'),
-            tone: networkErrors.length > 0 ? 'warning' : 'success'
-        },
-        {
-            label: isEnglish ? 'Unexpected DNS responses' : '予期しない DNS 応答',
-            value: unexpectedResponses.length > 0
-                ? (isEnglish ? String(unexpectedResponses.length) : `${unexpectedResponses.length} 件`)
-                : (isEnglish ? 'None' : 'なし'),
-            tone: unexpectedResponses.length > 0 ? 'warning' : 'success'
+            label: isEnglish ? 'Check completeness' : '調査の完全性',
+            value: completenessIssues.length > 0
+                ? completenessIssues.join(isEnglish ? '; ' : '、')
+                : (isEnglish ? 'No problems' : '問題なし'),
+            tone: completenessIssues.length > 0 ? 'warning' : 'success'
         }
     ];
+
+    const findingStatuses = new Set([
+        'NETWORK_ERROR', 'UNEXPECTED_RESPONSE', 'QUERY_LIMIT_EXCEEDED',
+        'ZONE_APEX_LOOKUP_TIMEOUT', 'SOA_COMPARISON_INCOMPLETE'
+    ]);
+    const seenFindings = new Set();
+    const findings = logData.filter(item => {
+        if (!item.status || !(item.status.startsWith('LAME_DELEGATION') || findingStatuses.has(item.status))) {
+            return false;
+        }
+        const key = `${item.status}|${item.server || ''}`;
+        if (seenFindings.has(key)) return false;
+        seenFindings.add(key);
+        return true;
+    });
 
     const verdict = document.createElement('div');
     const verdictText = isEnglish
@@ -1052,8 +1168,9 @@ function buildSummary(logData, parentDelegationUnavailable = false, parentNsComp
     grid.className = 'summary-grid';
 
     summaryItems.forEach(item => {
-        const node = document.createElement('div');
+        const node = document.createElement(item.target ? 'a' : 'div');
         node.className = `summary-item ${item.tone || 'info'}`;
+        if (item.target) node.href = `#${item.target}`;
 
         const label = document.createElement('strong');
         label.textContent = item.label;
@@ -1069,10 +1186,84 @@ function buildSummary(logData, parentDelegationUnavailable = false, parentNsComp
     summaryPanel.appendChild(verdict);
     summaryPanel.appendChild(title);
     summaryPanel.appendChild(grid);
+
+    if (findings.length > 0) {
+        const maxFindings = 10;
+        const findingsTitle = document.createElement('div');
+        findingsTitle.className = 'summary-title summary-findings-title';
+        findingsTitle.textContent = isEnglish ? 'Findings' : '検出された所見';
+        const list = document.createElement('ul');
+        list.className = 'summary-findings';
+        findings.slice(0, maxFindings).forEach(item => {
+            const row = document.createElement('li');
+            const status = document.createElement('span');
+            status.className = 'finding-status';
+            status.textContent = item.status;
+            const text = document.createElement('span');
+            const serverLabel = item.serverName ? `${item.server} (${item.serverName})` : item.server;
+            text.textContent = `${serverLabel ? `${serverLabel}: ` : ''}${translateDetail(item.detail, item.status) || ''}`;
+            row.appendChild(status);
+            row.appendChild(text);
+            list.appendChild(row);
+        });
+        if (findings.length > maxFindings) {
+            const more = document.createElement('li');
+            more.textContent = isEnglish
+                ? `and ${findings.length - maxFindings} more (see the logs below)`
+                : `ほか ${findings.length - maxFindings} 件（下のログを参照）`;
+            list.appendChild(more);
+        }
+        summaryPanel.appendChild(findingsTitle);
+        summaryPanel.appendChild(list);
+    }
     summaryPanel.classList.add('visible');
 }
 
+// ログ中の照合結果（nsMatch / glueMatch）を、概要表示用の 1 行にまとめる。
+function summarizeMatchChecks(logData, key) {
+    const checks = logData.filter(item => item[key]);
+    if (checks.length === 0) return { text: isEnglish ? 'Not checked' : '未確認', tone: 'info' };
+    const failed = checks.filter(item => !item[key].success).length;
+    if (failed === 0) {
+        return {
+            text: isEnglish ? `Match (${checks.length} servers)` : `一致（${checks.length} 台）`,
+            tone: 'success'
+        };
+    }
+    return {
+        text: isEnglish ? `Mismatch (${failed}/${checks.length} servers)` : `不一致（${failed}/${checks.length} 台）`,
+        tone: 'warning'
+    };
+}
+
+// 検査結果を 1 行のチップとして作る。body があれば開閉可能にし、失敗時は初期状態で開く。
+// success が null の場合は参考情報（注記）として扱う。body は文字列、または内容を組み立てる関数。
+function createCheckChip(label, success, body, { suffix = '', open = success === false } = {}) {
+    const icon = success === null ? 'ℹ️' : success ? '✅' : '⚠️';
+    const tone = success === null ? 'note-info' : success ? 'match-success' : 'match-fail';
+    const text = `${icon} ${label}${suffix ? ` ${suffix}` : ''}`;
+    if (!body) {
+        const chip = document.createElement('div');
+        chip.className = `check-chip static ${tone}`;
+        chip.textContent = text;
+        return chip;
+    }
+    const chip = document.createElement('details');
+    chip.className = `check-chip ${tone}`;
+    const summary = document.createElement('summary');
+    summary.textContent = text;
+    chip.appendChild(summary);
+    const content = document.createElement('div');
+    content.className = 'check-body';
+    if (typeof body === 'function') body(content);
+    else content.innerText = body;
+    chip.appendChild(content);
+    if (open) chip.open = true;
+    return chip;
+}
+
 function renderLogTree(logData, target, isZoneApexLog = false) {
+    let childNsMatchShown = false;
     const nodes = logData.map((item, index) => ({
         ...item,
         id: item.id || `${item.server}_${index}`,
@@ -1136,87 +1327,117 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
 
             itemBlock.appendChild(rowDiv);
 
-            if (node.glueMatch) {
-                const glueMatchDiv = document.createElement('div');
-                glueMatchDiv.className = `glue-match-box ${node.glueMatch.success ? 'match-success' : 'match-fail'}`;
-                glueMatchDiv.innerText = translateMatchMessage(node.glueMatch.msg);
-                itemBlock.appendChild(glueMatchDiv);
-            }
-
-            if (node.soaMatch) {
-                const soaMatchDiv = document.createElement('div');
-                soaMatchDiv.className = `ns-match-box ${node.soaMatch.success ? 'match-success' : 'match-fail'}`;
-                soaMatchDiv.innerText = translateMatchMessage(node.soaMatch.msg);
-                itemBlock.appendChild(soaMatchDiv);
-            }
-
-            if (node.rfc9471) {
-                const rfc9471Div = document.createElement('div');
-                const classification = node.rfc9471.includes('採用しません') ? 'match-fail' : 'match-success';
-                rfc9471Div.className = `rfc9471-box ${classification}`;
-                rfc9471Div.innerText = `${isEnglish ? 'RFC 9471 / RFC 9499 referral analysis:' : 'RFC 9471 / RFC 9499 確認結果:'}\r${translateRfc9471(node.rfc9471)}`;
-                itemBlock.appendChild(rfc9471Div);
-            }
-
-            if (node.fallbackAddressNotes && node.fallbackAddressNotes.length > 0) {
-                const fallbackDiv = document.createElement('div');
-                fallbackDiv.className = 'fallback-address-box';
-                fallbackDiv.innerText = isEnglish
-                    ? `IP address source:\rUsed from the parent's ADDITIONAL SECTION because the NS name could not be resolved.\r${node.fallbackAddressNotes.join('\r')}`
-                    : `IP アドレスの採用元:\rNS 名の名前解決に失敗したため、親の ADDITIONAL SECTION から採用しました。\r${node.fallbackAddressNotes.join('\r')}`;
-                itemBlock.appendChild(fallbackDiv);
-            }
-
-            if (Array.isArray(node.addressSelectionNotes) && node.addressSelectionNotes.length > 0) {
-                const addressSelectionDiv = document.createElement('div');
-                addressSelectionDiv.className = 'fallback-address-box';
-                addressSelectionDiv.innerText = isEnglish
-                    ? `IP addresses excluded from queries:\r${node.addressSelectionNotes.map(translateAddressSelectionNote).join('\r')}`
-                    : `問い合わせ対象外の IP アドレス:\r${node.addressSelectionNotes.join('\r')}`;
-                itemBlock.appendChild(addressSelectionDiv);
-            }
+            const chips = [];
 
             if (node.nsMatch) {
-                const matchDiv = document.createElement('div');
-                matchDiv.className = `ns-match-box ${node.nsMatch.success ? 'match-success' : 'match-fail'}`;
-                matchDiv.innerText = translateMatchMessage(node.nsMatch.msg);
-                itemBlock.appendChild(matchDiv);
+                chips.push(createCheckChip(
+                    isEnglish ? 'Parent vs child NS' : '親子 NS',
+                    node.nsMatch.success,
+                    translateMatchMessage(node.nsMatch.msg)
+                ));
             }
 
             if (node.childNsInfo && Array.isArray(node.childNsInfo.nsRrset)) {
-                const childNsDiv = document.createElement('div');
-                const differingNsNames = new Set(node.childNsInfo.differingNsNames || []);
-                childNsDiv.className = `ns-match-box ${node.childNsInfo.comparisonStatus === 'MATCH' ? 'match-success' : 'match-fail'}`;
-                const label = document.createElement('strong');
-                label.textContent = isEnglish ? 'Child authoritative NS RRset: ' : '子の権威 NS RRset: ';
-                childNsDiv.appendChild(label);
-                if (node.childNsInfo.nsRrset.length === 0) {
-                    const empty = document.createElement('span');
-                    empty.textContent = isEnglish ? '(none)' : '(なし)';
-                    childNsDiv.appendChild(empty);
+                const childNsLabel = isEnglish ? 'Child authoritative NS RRset' : '子の権威 NS RRset';
+                const childNsMatches = node.childNsInfo.comparisonStatus === 'MATCH';
+                if (childNsMatches && childNsMatchShown) {
+                    chips.push(createCheckChip(childNsLabel, true, null, {
+                        suffix: isEnglish ? '(same as above)' : '(上と同一)'
+                    }));
                 } else {
-                    node.childNsInfo.nsRrset.forEach((nsName, index) => {
-                        if (index > 0) {
-                            const separator = document.createElement('span');
-                            separator.textContent = ', ';
-                            childNsDiv.appendChild(separator);
+                    childNsMatchShown = childNsMatchShown || childNsMatches;
+                    const differingNsNames = new Set(node.childNsInfo.differingNsNames || []);
+                    chips.push(createCheckChip(childNsLabel, childNsMatches, content => {
+                        if (node.childNsInfo.nsRrset.length === 0) {
+                            const empty = document.createElement('span');
+                            empty.textContent = isEnglish ? '(none)' : '(なし)';
+                            content.appendChild(empty);
+                            return;
                         }
-                        const name = document.createElement('span');
-                        name.className = differingNsNames.has(nsName) ? 'ns-difference' : '';
-                        name.textContent = nsName;
-                        childNsDiv.appendChild(name);
-                    });
+                        node.childNsInfo.nsRrset.forEach((nsName, index) => {
+                            if (index > 0) {
+                                const separator = document.createElement('span');
+                                separator.textContent = ', ';
+                                content.appendChild(separator);
+                            }
+                            const name = document.createElement('span');
+                            name.className = differingNsNames.has(nsName) ? 'ns-difference' : '';
+                            name.textContent = nsName;
+                            content.appendChild(name);
+                        });
+                    }));
                 }
-                itemBlock.appendChild(childNsDiv);
+            }
+
+            if (node.glueMatch) {
+                chips.push(createCheckChip(
+                    isEnglish ? 'Glue / IP' : 'Glue・IP',
+                    node.glueMatch.success,
+                    translateMatchMessage(node.glueMatch.msg)
+                ));
+            }
+
+            if (node.soaMatch) {
+                const serial = node.soaMatch.record?.serial;
+                chips.push(createCheckChip(
+                    isEnglish ? 'SOA / AA' : 'SOA・AA',
+                    node.soaMatch.success,
+                    translateMatchMessage(node.soaMatch.msg),
+                    { suffix: node.soaMatch.success && serial != null ? `serial ${serial}` : '' }
+                ));
+            }
+
+            const hasAddressNotes = (node.fallbackAddressNotes && node.fallbackAddressNotes.length > 0) ||
+                (Array.isArray(node.addressSelectionNotes) && node.addressSelectionNotes.length > 0);
+            const rfc9471NotAdopted = !!node.rfc9471 && node.rfc9471.includes('採用しません');
+            if (node.rfc9471 || hasAddressNotes) {
+                // 参考情報は 1 つの注記にまとめ、採用されなかった IP や代替採用があるときだけ開く
+                chips.push(createCheckChip(
+                    isEnglish ? 'IP address notes (RFC 9471 / RFC 9499)' : 'IP アドレス採用の注記 (RFC 9471 / RFC 9499)',
+                    null,
+                    content => {
+                        if (node.rfc9471) {
+                            const rfc9471Div = document.createElement('div');
+                            rfc9471Div.className = `rfc9471-box ${rfc9471NotAdopted ? 'match-fail' : 'match-success'}`;
+                            rfc9471Div.innerText = `${isEnglish ? 'RFC 9471 / RFC 9499 referral analysis:' : 'RFC 9471 / RFC 9499 確認結果:'}\r${translateRfc9471(node.rfc9471)}`;
+                            content.appendChild(rfc9471Div);
+                        }
+                        if (node.fallbackAddressNotes && node.fallbackAddressNotes.length > 0) {
+                            const fallbackDiv = document.createElement('div');
+                            fallbackDiv.className = 'fallback-address-box';
+                            fallbackDiv.innerText = isEnglish
+                                ? `IP address source:\rUsed from the parent's ADDITIONAL SECTION because the NS name could not be resolved.\r${node.fallbackAddressNotes.join('\r')}`
+                                : `IP アドレスの採用元:\rNS 名の名前解決に失敗したため、親の ADDITIONAL SECTION から採用しました。\r${node.fallbackAddressNotes.join('\r')}`;
+                            content.appendChild(fallbackDiv);
+                        }
+                        if (Array.isArray(node.addressSelectionNotes) && node.addressSelectionNotes.length > 0) {
+                            const addressSelectionDiv = document.createElement('div');
+                            addressSelectionDiv.className = 'fallback-address-box';
+                            addressSelectionDiv.innerText = isEnglish
+                                ? `IP addresses excluded from queries:\r${node.addressSelectionNotes.map(translateAddressSelectionNote).join('\r')}`
+                                : `問い合わせ対象外の IP アドレス:\r${node.addressSelectionNotes.join('\r')}`;
+                            content.appendChild(addressSelectionDiv);
+                        }
+                    },
+                    { open: rfc9471NotAdopted || hasAddressNotes }
+                ));
             }
 
             if (node.nsResolutionWarning && Array.isArray(node.nsResolutionWarning.names) && node.nsResolutionWarning.names.length > 0) {
-                const warningDiv = document.createElement('div');
-                warningDiv.className = 'ns-match-box match-fail';
-                warningDiv.innerText = isEnglish
-                    ? `⚠️ Failed to resolve delegated name server(s): ${node.nsResolutionWarning.names.join(', ')}. Continuing with the other name servers.`
-                    : `⚠️ 委任先 NS (${node.nsResolutionWarning.names.join(', ')}) の名前解決に失敗しました。他の NS で追跡を継続します。`;
-                itemBlock.appendChild(warningDiv);
+                chips.push(createCheckChip(
+                    isEnglish ? 'Name server resolution' : 'NS 名前解決',
+                    false,
+                    isEnglish
+                        ? `Failed to resolve delegated name server(s): ${node.nsResolutionWarning.names.join(', ')}. Continuing with the other name servers.`
+                        : `委任先 NS (${node.nsResolutionWarning.names.join(', ')}) の名前解決に失敗しました。他の NS で追跡を継続します。`
+                ));
+            }
+
+            if (chips.length > 0) {
+                const strip = document.createElement('div');
+                strip.className = 'check-strip';
+                chips.forEach(chip => strip.appendChild(chip));
+                itemBlock.appendChild(strip);
             }
 
             li.appendChild(itemBlock);
@@ -1359,23 +1580,40 @@ function renderGlueInfo(
         return;
     }
 
+    // ADDITIONAL SECTION の内容が同一のサーバーは 1 つの表にまとめる
+    const groupedInfos = [];
+    const groupIndexByKey = new Map();
     infos.forEach(info => {
+        const key = info.error || !Array.isArray(info.records) ? null : JSON.stringify({
+            parentZone: info.parentZone, delegatedZone: info.delegatedZone, records: info.records
+        });
+        if (key !== null && groupIndexByKey.has(key)) {
+            groupedInfos[groupIndexByKey.get(key)].servers.push(info);
+            return;
+        }
+        if (key !== null) groupIndexByKey.set(key, groupedInfos.length);
+        groupedInfos.push({ info, servers: [info] });
+    });
+
+    groupedInfos.forEach(({ info, servers }) => {
         const section = document.createElement('div');
         section.className = 'glue-server';
-        renderGlueServerInfo(info, section);
+        renderGlueServerInfo(info, section, { servers, showNsRrset: !parentNsComparison });
         target.appendChild(section);
     });
 }
 
-function renderGlueServerInfo(info, target) {
+function renderGlueServerInfo(info, target, { servers = [info], showNsRrset = true } = {}) {
     const source = document.createElement('p');
     source.className = 'glue-source';
+    const sourceLabel = servers.map(server => server.serverName ? `${server.serverName} (${server.server})` : server.server).join(', ');
     source.textContent = isEnglish
-        ? `Source: ${info.serverName ? `${info.serverName} (${info.server})` : info.server} / Parent zone: ${info.parentZone}${info.delegatedZone ? ` / Delegated zone: ${info.delegatedZone}` : ''}`
-        : `取得元: ${info.serverName ? `${info.serverName} (${info.server})` : info.server} / 親ゾーン: ${info.parentZone}${info.delegatedZone ? ` / 委任先: ${info.delegatedZone}` : ''}`;
+        ? `Source: ${sourceLabel} / Parent zone: ${info.parentZone}${info.delegatedZone ? ` / Delegated zone: ${info.delegatedZone}` : ''}`
+        : `取得元: ${sourceLabel} / 親ゾーン: ${info.parentZone}${info.delegatedZone ? ` / 委任先: ${info.delegatedZone}` : ''}`;
     target.appendChild(source);
 
-    if (info.nsRrset !== undefined) {
+    // 親サーバー間の比較結果にサーバーごとの RRset が含まれるため、比較がある場合は重複して表示しない
+    if (showNsRrset && info.nsRrset !== undefined) {
         const rrset = document.createElement('p');
         rrset.className = 'parent-ns-rrset';
         rrset.textContent = info.nsRrset === null
@@ -1453,6 +1691,7 @@ function buildDualLogView(
 
     const zonePanel = document.createElement('div');
     zonePanel.className = 'log-panel';
+    zonePanel.id = 'panel-zone-apex';
 
     const zoneHeader = document.createElement('div');
     zoneHeader.className = 'log-panel-header';
@@ -1462,7 +1701,26 @@ function buildDualLogView(
     const zoneBody = document.createElement('div');
     zoneBody.className = 'log-panel-body';
     if (zoneApexLog.length > 0) {
-        renderLogTree(zoneApexLog, zoneBody, true);
+        // 探索の詳細は折りたたみ、頂点名・手順数・警告数を 1 行で示す。問題があるときだけ開く。
+        const problemStatuses = new Set([
+            'ERROR', 'NETWORK_ERROR', 'ADDRESS_RECORD_FOUND', 'NO_DELEGATION_FOR_QNAME', 'ZONE_APEX_LOOKUP_TIMEOUT',
+            'QUERY_LIMIT_EXCEEDED', 'UNEXPECTED_RESPONSE', 'CNAME_FOUND', 'DNAME_FOUND'
+        ]);
+        const problemCount = zoneApexLog.filter(item =>
+            item.status && (item.status.startsWith('LAME_DELEGATION') || problemStatuses.has(item.status))).length;
+        const apexName = findZoneApexName(zoneApexLog);
+        const zoneDetails = document.createElement('details');
+        zoneDetails.className = 'log-collapsible';
+        const zoneSummary = document.createElement('summary');
+        const stepText = isEnglish ? `${zoneApexLog.length} steps` : `${zoneApexLog.length} ステップ`;
+        const problemText = problemCount > 0
+            ? (isEnglish ? `, ${problemCount} warning(s)/error(s)` : `、警告・エラー ${problemCount} 件`)
+            : '';
+        zoneSummary.textContent = `${isEnglish ? 'Zone apex' : 'ゾーン頂点'}: ${apexName || (isEnglish ? 'Undetermined' : '未判定')} (${stepText}${problemText})`;
+        zoneDetails.appendChild(zoneSummary);
+        renderLogTree(zoneApexLog, zoneDetails, true);
+        if (problemCount > 0 || !apexName) zoneDetails.open = true;
+        zoneBody.appendChild(zoneDetails);
     } else {
         zoneBody.innerHTML = `<div class="empty-log">${isEnglish ? 'No logs to display.' : '表示するログがありません'}</div>`;
     }
@@ -1470,6 +1728,7 @@ function buildDualLogView(
 
     const tracePanel = document.createElement('div');
     tracePanel.className = 'log-panel';
+    tracePanel.id = 'panel-trace';
 
     const traceHeader = document.createElement('div');
     traceHeader.className = 'log-panel-header';
@@ -1487,6 +1746,7 @@ function buildDualLogView(
 
     const gluePanel = document.createElement('div');
     gluePanel.className = 'log-panel';
+    gluePanel.id = 'panel-parent-response';
     const glueHeader = document.createElement('div');
     glueHeader.className = 'log-panel-header';
     glueHeader.textContent = isEnglish ? 'Parent authoritative server responses' : '親の権威サーバー応答';
