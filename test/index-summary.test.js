@@ -202,6 +202,15 @@ test('SOA 比較の不一致と比較不足を要点に反映する', () => {
     );
 
     logs[1] = {
+        status: 'LAME_DELEGATION_SOA_MISMATCH',
+        soaMatch: { comparisonStatus: 'MISMATCH_INCOMPLETE' }
+    };
+    assert.match(
+        renderVerdict(logs),
+        /SOA 内容、シリアル番号、TTL が一致せず、一部応答または SOA データが不足/
+    );
+
+    logs[1] = {
         status: 'SOA_COMPARISON_INCOMPLETE',
         soaMatch: { comparisonStatus: 'INCOMPLETE' }
     };
@@ -234,6 +243,10 @@ test('英語表示は切替 URL にドメインを引き継ぎ、概要と詳細
     assert.match(
         context.translateMatchMessage('✅ SOA 権威応答を確認しました (example.com)。\nSOA 内容: MNAME=ns1.example.com, RNAME=hostmaster.example.com, SERIAL=42, REFRESH=3600, RETRY=600, EXPIRE=1209600, MINIMUM=300, TTL=1800\n✅ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しました (2 台)。'),
         /SERIAL=42.*TTL=1800\n✅ SOA data, serial numbers, and TTLs match across 2 authoritative servers/s
+    );
+    assert.match(
+        context.translateMatchMessage('✅ SOA 権威応答を確認しました (example.com)。\n⚠️ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません (2/3 台から比較可能な応答)。\n⚠️ 一部の委任先から SOA を取得できないか SOA データが不足しています (2/3 台)。'),
+        /differ among 2 of 3 comparable authoritative responses.*missing or incomplete for some delegated servers \(2 of 3 complete\)/s
     );
     assert.equal(
         context.translateDetail('host.example.com への委任 NS は見つかりませんでした。上位ゾーンを特定できた場合は、その委任状態を確認します。', 'NO_DELEGATION_FOR_QNAME'),

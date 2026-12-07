@@ -291,20 +291,20 @@ function summarizeSoaResponses(logs) {
     const soaLogs = logs.filter(log => log.soaMatch?.zone);
     if (soaLogs.length === 0) return;
 
-    const respondingLogs = soaLogs.filter(log => log.soaMatch.record);
-    const completeLogs = respondingLogs.filter(({ soaMatch }) =>
+    const completeLogs = soaLogs.filter(({ soaMatch }) =>
+        soaMatch.record &&
         ['mname', 'rname', 'serial', 'refresh', 'retry', 'expire', 'minimum', 'ttl']
             .every(field => soaMatch.record[field] !== null && soaMatch.record[field] !== '')
     );
-    const completeRecordsMatch = completeLogs.length > 1 &&
-        completeLogs.every(({ soaMatch }) =>
-            JSON.stringify(soaMatch.record) === JSON.stringify(completeLogs[0].soaMatch.record)
-        );
-    const comparisonStatus = soaLogs.length < 2
+    const recordsMismatch = completeLogs.length > 1 && completeLogs.some(({ soaMatch }) =>
+        JSON.stringify(soaMatch.record) !== JSON.stringify(completeLogs[0].soaMatch.record)
+    );
+    const hasIncompleteData = completeLogs.length !== logs.length;
+    const comparisonStatus = logs.length < 2
         ? 'SINGLE_SERVER'
-        : respondingLogs.length < soaLogs.length || completeLogs.length !== soaLogs.length
-            ? 'INCOMPLETE'
-            : completeRecordsMatch ? 'MATCH' : 'MISMATCH';
+        : recordsMismatch
+            ? hasIncompleteData ? 'MISMATCH_INCOMPLETE' : 'MISMATCH'
+            : hasIncompleteData ? 'INCOMPLETE' : 'MATCH';
 
     for (const log of soaLogs) {
         const { soaMatch } = log;
@@ -314,9 +314,12 @@ function summarizeSoaResponses(logs) {
         }
 
         if (comparisonStatus === 'MATCH') {
-            soaMatch.msg += `\n✅ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しました (${soaLogs.length} 台)。`;
-        } else if (comparisonStatus === 'MISMATCH') {
-            soaMatch.msg += `\n⚠️ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません (${soaLogs.length} 台)。`;
+            soaMatch.msg += `\n✅ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しました (${logs.length} 台)。`;
+        } else if (comparisonStatus === 'MISMATCH' || comparisonStatus === 'MISMATCH_INCOMPLETE') {
+            soaMatch.msg += `\n⚠️ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません (${completeLogs.length}/${logs.length} 台から比較可能な応答)。`;
+            if (comparisonStatus === 'MISMATCH_INCOMPLETE') {
+                soaMatch.msg += `\n⚠️ 一部の委任先から SOA を取得できないか SOA データが不足しています (${completeLogs.length}/${logs.length} 台)。`;
+            }
             soaMatch.success = false;
             if (log.status === 'SUCCESS') {
                 log.status = 'LAME_DELEGATION_SOA_MISMATCH';
@@ -325,7 +328,7 @@ function summarizeSoaResponses(logs) {
         } else if (comparisonStatus === 'SINGLE_SERVER') {
             soaMatch.msg += '\nℹ️ SOA 内容、シリアル番号、TTL の比較対象は1台です。';
         } else {
-            soaMatch.msg += '\n⚠️ SOA 内容、シリアル番号、TTL を権威サーバー間で比較できません (応答または SOA データが不足しています)。';
+            soaMatch.msg += `\n⚠️ SOA 内容、シリアル番号、TTL を権威サーバー間で比較できません (比較可能な応答 ${completeLogs.length}/${logs.length} 台)。`;
             soaMatch.success = false;
             if (soaMatch.record && !completeLogs.includes(log) && log.status === 'SUCCESS') {
                 log.status = 'SOA_COMPARISON_INCOMPLETE';
@@ -645,6 +648,14 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
                     error: res.error, detail: res.detail || ''
                 };
             }
+            if (res.rcode !== undefined && res.rcode !== 'NOERROR' && res.rcode !== 'NXDOMAIN') {
+                return {
+                    server: serverIp, serverName, parentZone: currentZone || '.',
+                    delegatedZone: qname, records: null, nsRrset: null,
+                    error: res.rcode,
+                    detail: `親サーバーが予期しない DNS 応答を返しました (rcode: ${res.rcode})。`
+                };
+            }
             const nsRecords = (res.authorities || []).filter(record =>
                 record.type === 'NS' && normalizeDnsName(record.name) === qname
             );
@@ -830,6 +841,8 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             results.push(logEntry);
             return results;
         }
+
+        if (currentDepth === 2) logEntry.childNsRrset = [];
 
         let soaFailureStatus = null;
         let soaFailureDetail = '';

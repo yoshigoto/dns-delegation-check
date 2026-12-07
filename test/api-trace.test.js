@@ -23,7 +23,8 @@ function authoritative(answers) {
 }
 
 function createDnsFixture({
-    mismatch = false, colocated = false, cname = false, childRrsets = null, timeoutChildIPs = []
+    mismatch = false, colocated = false, cname = false, childRrsets = null,
+    timeoutChildIPs = [], nonAuthoritativeChildIPs = []
 } = {}) {
     const queries = [];
     const resolutions = [];
@@ -42,9 +43,11 @@ function createDnsFixture({
         const nsNames = childRrsets?.[index] || [mismatch ? 'other.example.com' : server.name];
         const nsResponse = timeoutChildIPs.includes(server.ip)
             ? { error: 'TIMEOUT', detail: 'no response' }
-            : authoritative(cname && index === 0
-                ? [{ type: 'CNAME', name: 'example.com', data: 'alias.example.net' }]
-                : nsNames.map(name => ({ type: 'NS', name: 'example.com', data: name })));
+            : nonAuthoritativeChildIPs.includes(server.ip)
+                ? { flags: 0, answers: [], authorities: [] }
+                : authoritative(cname && index === 0
+                    ? [{ type: 'CNAME', name: 'example.com', data: 'alias.example.net' }]
+                    : nsNames.map(name => ({ type: 'NS', name: 'example.com', data: name })));
         return [
             [`${server.ip}|example.com|NS`, nsResponse],
             [`${server.ip}|example.com|SOA`, authoritative([
@@ -268,6 +271,25 @@ test('POST /api/trace は応答した子権威サーバー間の一致も集計�
             ]
         }]);
         assert.deepEqual(body.childNsComparison.differingNsNames, []);
+    });
+});
+
+test('POST /api/trace は非権威 NOERROR 応答を応答済み・apex NS なしとして集計する', async t => {
+    const rrset = ['ns1.example.com'];
+    const fixture = createDnsFixture({
+        childRrsets: [rrset, rrset],
+        nonAuthoritativeChildIPs: [childIP]
+    });
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.equal(body.childNsComparison.status, 'MISMATCH');
+        assert.equal(body.childNsComparison.respondingServerCount, 2);
+        assert.deepEqual(body.childNsComparison.missingServers, [{
+            server: childIP,
+            serverName: 'ns1.example.com'
+        }]);
+        const nonAuthoritative = body.traceLog.find(log => log.server === childIP);
+        assert.deepEqual(nonAuthoritative.childNsInfo.nsRrset, []);
     });
 });
 

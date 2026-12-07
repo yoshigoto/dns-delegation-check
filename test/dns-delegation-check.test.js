@@ -367,6 +367,33 @@ test('親サーバーの委任 NS RRset 比較は順序・大文字小文字・�
     }]);
 });
 
+test('親サーバーの SERVFAIL 応答は委任 NS RRset 比較の未応答として扱う', async () => {
+    const rootResponse = referralResponse('com', 'ns.com', '192.0.2.2');
+    rootResponse.additionals.push({ type: 'A', name: 'ns.com', data: '192.0.2.3' });
+    const result = await getZoneApex('example.com', new Map(), createZoneApexTestDependencies([
+        { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: rootResponse },
+        { qname: 'example.com', serverIp: '192.0.2.2', qType: 'NS', value: referralResponse('example.com', 'ns.example.com', '192.0.2.10') },
+        {
+            qname: 'example.com', serverIp: '192.0.2.3', qType: 'NS',
+            value: {
+                flags: 1024,
+                rcode: 'SERVFAIL',
+                authorities: [{ type: 'NS', name: 'example.com', data: 'bad.example.com' }]
+            }
+        },
+        { qname: 'example.com', serverIp: '192.0.2.10', qType: 'NS', value: { flags: 1024, answers: [] } }
+    ]));
+
+    assert.equal(result.parentNsComparison.status, 'INCOMPLETE');
+    assert.equal(result.parentNsComparison.respondingServerCount, 1);
+    assert.deepEqual(result.parentNsComparison.unavailableServers, [{
+        server: '192.0.2.3',
+        serverName: 'ns.com',
+        error: 'SERVFAIL',
+        detail: '親サーバーが予期しない DNS 応答を返しました (rcode: SERVFAIL)。'
+    }]);
+});
+
 test('NS の IP アドレス未取得でも親サーバー別情報を保持し、対象外入力には祖先の情報を表示しない', async () => {
     const dependencies = createZoneApexTestDependencies([
         { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: referralResponse('com', 'ns.com', '192.0.2.2') },
@@ -949,16 +976,18 @@ test('委任先間で SOA 内容、シリアル番号、TTL を比較する', as
         expire: 1209600,
         minimum: 300
     };
-    const runTrace = async soaRecords => traceDomain(
+    const runTrace = async (soaRecords, targetServers = servers, nsTimeoutServers = []) => traceDomain(
         zone,
-        servers,
+        targetServers,
         new Map(),
         '192.0.2.10',
         2,
         [],
         {},
         {
-            queryDirectlyUDP: async (name, serverIp, cache, qType) => qType === 'SOA'
+            queryDirectlyUDP: async (name, serverIp, cache, qType) => nsTimeoutServers.includes(serverIp)
+                ? { error: 'TIMEOUT' }
+                : qType === 'SOA'
                 ? {
                     flags: 1024,
                     answers: [{ type: 'SOA', name, ttl: soaRecords[serverIp].ttl, data: soaRecords[serverIp].data }]
@@ -1005,6 +1034,30 @@ test('委任先間で SOA 内容、シリアル番号、TTL を比較する', as
     ]);
     assert.ok(incomplete.every(log => !log.soaMatch.success));
     assert.ok(incomplete.every(log => log.soaMatch.comparisonStatus === 'INCOMPLETE'));
+
+    const timeoutServer = '192.0.2.22';
+    const targetsWithTimeout = [...servers, timeoutServer];
+    const matchingWithTimeout = await runTrace({
+        [servers[0]]: { data: { ...soaData }, ttl: 3600 },
+        [servers[1]]: { data: { ...soaData }, ttl: 3600 }
+    }, targetsWithTimeout, [timeoutServer]);
+    assert.ok(matchingWithTimeout.slice(0, 2).every(log =>
+        log.soaMatch.comparisonStatus === 'INCOMPLETE'
+    ));
+
+    const oneSoaAndTimeout = await runTrace({
+        [servers[0]]: { data: { ...soaData }, ttl: 3600 }
+    }, servers, [servers[1]]);
+    assert.equal(oneSoaAndTimeout[0].soaMatch.comparisonStatus, 'INCOMPLETE');
+
+    const mismatchWithTimeout = await runTrace({
+        [servers[0]]: { data: { ...soaData }, ttl: 3600 },
+        [servers[1]]: { data: { ...soaData, serial: soaData.serial + 1 }, ttl: 3600 }
+    }, targetsWithTimeout, [timeoutServer]);
+    assert.ok(mismatchWithTimeout.slice(0, 2).every(log =>
+        log.soaMatch.comparisonStatus === 'MISMATCH_INCOMPLETE' &&
+        log.soaMatch.msg.includes('SOA データが不足しています')
+    ));
 });
 
 test('委任追跡は DNS クエリに AbortSignal を渡す', async () => {

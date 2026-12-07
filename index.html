@@ -707,12 +707,14 @@ function translateMatchMessage(message) {
                 .replace('未取得', 'unavailable')
                 .replace(/^✅ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しました \((\d+) 台\)。$/,
                     '✅ SOA data, serial numbers, and TTLs match across $1 authoritative servers.')
-                .replace(/^⚠️ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません \((\d+) 台\)。$/,
-                    '⚠️ SOA data, serial numbers, and TTLs differ across $1 authoritative servers.')
+                .replace(/^⚠️ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません \((\d+)\/(\d+) 台から比較可能な応答\)。$/,
+                    '⚠️ SOA data, serial numbers, and TTLs differ among $1 of $2 comparable authoritative responses.')
+                .replace(/^⚠️ 一部の委任先から SOA を取得できないか SOA データが不足しています \((\d+)\/(\d+) 台\)。$/,
+                    '⚠️ SOA responses or data are missing or incomplete for some delegated servers ($1 of $2 complete).')
                 .replace('ℹ️ SOA 内容、シリアル番号、TTL の比較対象は1台です。',
                     'ℹ️ Only one server is available for SOA data, serial number, and TTL comparison.')
-                .replace('⚠️ SOA 内容、シリアル番号、TTL を権威サーバー間で比較できません (応答または SOA データが不足しています)。',
-                    '⚠️ SOA data, serial numbers, and TTLs could not be compared across authoritative servers (responses or SOA data are incomplete).')
+                .replace(/^⚠️ SOA 内容、シリアル番号、TTL を権威サーバー間で比較できません \(比較可能な応答 (\d+)\/(\d+) 台\)。$/,
+                    '⚠️ SOA data, serial numbers, and TTLs could not be compared across authoritative servers (only $1 of $2 complete).')
             ).join('\n');
     }
     const soaMismatch = message.match(/^⚠️ 対象ゾーン (.+) の SOA が AA=1 で返りませんでした \(AA: (true|false), SOA: (あり|なし)\)。(.*)$/);
@@ -735,7 +737,9 @@ function translateMatchMessage(message) {
         .replace('SOA 問い合わせに応答がありません。', 'No response to the SOA query.')
         .replace('SOA 問い合わせエラー:', 'SOA query error:')
         .replace('SOA 問い合わせが予期しない応答を返しました', 'Unexpected SOA query response')
-        .replace('SOA 内容、シリアル番号、TTL を権威サーバー間で比較できません (応答または SOA データが不足しています)。', 'SOA data, serial numbers, and TTLs could not be compared across authoritative servers (responses or SOA data are incomplete).')
+        .replace(/権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません \((\d+)\/(\d+) 台から比較可能な応答\)。/, 'Authoritative servers returned different SOA data, serial numbers, or TTLs ($1 of $2 comparable responses).')
+        .replace(/SOA 内容、シリアル番号、TTL を権威サーバー間で比較できません \(比較可能な応答 (\d+)\/(\d+) 台\)。/, 'SOA data, serial numbers, and TTLs could not be compared across authoritative servers (only $1 of $2 complete).')
+        .replace(/一部の委任先から SOA を取得できないか SOA データが不足しています \((\d+)\/(\d+) 台\)。/, 'SOA responses or data are missing or incomplete for some delegated servers ($1 of $2 complete).')
         .replace('【', '[').replace('】', ']')
         .replace(' (キャッシュ再利用)', ' (cached)');
 }
@@ -825,11 +829,15 @@ function buildSummary(logData, parentDelegationUnavailable = false, parentNsComp
     const soaComparisonStatuses = new Set(logData
         .map(item => item.soaMatch?.comparisonStatus)
         .filter(Boolean));
-    const soaMismatch = soaComparisonStatuses.has('MISMATCH');
+    const soaMismatch = soaComparisonStatuses.has('MISMATCH') ||
+        soaComparisonStatuses.has('MISMATCH_INCOMPLETE');
     const soaComparisonIncomplete = logData.some(item => item.status === 'SOA_COMPARISON_INCOMPLETE') ||
-        soaComparisonStatuses.has('INCOMPLETE');
+        soaComparisonStatuses.has('INCOMPLETE') ||
+        soaComparisonStatuses.has('MISMATCH_INCOMPLETE');
     const soaComparisonText = soaMismatch
-        ? (isEnglish ? 'Mismatch' : '不一致')
+        ? soaComparisonIncomplete
+            ? (isEnglish ? 'Mismatch; incomplete' : '不一致・比較不完全')
+            : (isEnglish ? 'Mismatch' : '不一致')
         : soaComparisonIncomplete
             ? (isEnglish ? 'Incomplete' : '比較不完全')
             : soaComparisonStatuses.has('MATCH')
@@ -938,7 +946,9 @@ function buildSummary(logData, parentDelegationUnavailable = false, parentNsComp
                                 ? '⚠️ Issues found: Child authoritative servers returned different NS RRsets and some did not respond.'
                                 : '⚠️ Issues found: Child authoritative servers returned different NS RRsets.'
                         : soaMismatch
-                            ? '⚠️ Issues found: Authoritative servers returned different SOA data, serial numbers, or TTLs.'
+                            ? soaComparisonStatuses.has('MISMATCH_INCOMPLETE')
+                                ? '⚠️ Issues found: Authoritative servers returned different SOA data, serial numbers, or TTLs, and some responses are missing or incomplete.'
+                                : '⚠️ Issues found: Authoritative servers returned different SOA data, serial numbers, or TTLs.'
                         : soaComparisonIncomplete
                             ? '⚠️ Review needed: SOA data could not be compared completely across authoritative servers.'
                         : parentNsMismatch
@@ -983,7 +993,9 @@ function buildSummary(logData, parentDelegationUnavailable = false, parentNsComp
                     ? '⚠️  異常検出: 子の権威サーバー間で NS RRset が異なり、一部サーバーから応答がありません'
                     : '⚠️  異常検出: 子の権威サーバー間で NS RRset が一致しません'
             : soaMismatch
-                ? '⚠️  異常検出: 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません'
+                ? soaComparisonStatuses.has('MISMATCH_INCOMPLETE')
+                    ? '⚠️  異常検出: 権威サーバー間で SOA 内容、シリアル番号、TTL が一致せず、一部応答または SOA データが不足しています'
+                    : '⚠️  異常検出: 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません'
             : soaComparisonIncomplete
                 ? '⚠️  要確認: 権威サーバー間で SOA 内容、シリアル番号、TTL を比較できませんでした'
             : parentNsMismatch
