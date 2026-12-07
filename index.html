@@ -1065,11 +1065,11 @@ function buildSummary(
             target: 'panel-zone-apex'
         },
         {
-            label: isEnglish ? 'Parent NS RRset' : '親 NS RRset',
+            label: isEnglish ? 'Delegated NS names across parent servers' : '親サーバー間の委任先 NS 名',
             value: parentNsComparisonText,
             tone: parentNsMismatch || parentNsComparisonNeedsReview
                 ? 'warning' : parentNsComparison?.status === 'MATCH' ? 'success' : 'info',
-            target: 'panel-parent-response'
+            target: 'parent-ns-comparison'
         },
         {
             label: isEnglish ? 'Child authoritative NS RRset' : '子の権威 NS RRset',
@@ -1088,13 +1088,13 @@ function buildSummary(
             label: isEnglish ? 'NS addresses (glue / resolution)' : 'NS のアドレス（Glue・名前解決）',
             value: glueCheck.text,
             tone: glueCheck.tone,
-            target: 'panel-parent-response'
+            target: 'parent-address-comparison'
         },
         {
-            label: isEnglish ? 'Glue across parent servers' : '親サーバー間の Glue',
+            label: isEnglish ? 'Glue addresses across parent servers' : '親サーバー間の Glue アドレス',
             value: glueConsistency.text,
             tone: glueConsistency.tone,
-            target: 'panel-parent-response'
+            target: 'parent-address-comparison'
         },
         {
             label: isEnglish ? 'Authoritative SOA data / serial / TTL' : '権威 SOA 内容・シリアル・TTL',
@@ -1653,7 +1653,8 @@ function renderGlueInfo(
     const infos = resolveParentGlueInfos(traceLog, parentDelegationUnavailable, zoneApexLog, parentGlueInfos);
     const comparisonTitle = document.createElement('h3');
     comparisonTitle.className = 'response-subsection-title';
-    comparisonTitle.textContent = isEnglish ? 'Delegation NS RRset comparison' : '委任 NS RRset の比較';
+    comparisonTitle.id = 'parent-ns-comparison';
+    comparisonTitle.textContent = isEnglish ? 'Delegated NS names across parent servers' : '親サーバー間の委任先 NS 名';
     target.appendChild(comparisonTitle);
     if (parentNsComparison) renderParentNsRrsetComparison(parentNsComparison, target, infos);
     else {
@@ -1669,11 +1670,18 @@ function renderGlueInfo(
         target.appendChild(message);
     }
 
+    const comparisonNote = document.createElement('p');
+    comparisonNote.className = 'glue-note';
+    comparisonNote.textContent = isEnglish
+        ? 'Compares the sets of delegated NS names returned by parent authoritative servers, ignoring order, case and trailing dots. This does not compare the NS addresses or TTLs.'
+        : '親の権威サーバーが返した委任先 NS 名の集合を比較します。順序・大文字小文字・末尾のドットは区別せず、NS のアドレスや TTL は比較しません。';
+    target.appendChild(comparisonNote);
+
     const glueTitle = document.createElement('h3');
     glueTitle.className = 'response-subsection-title';
     glueTitle.textContent = isEnglish ? 'ADDITIONAL SECTION (Glue)' : 'ADDITIONAL SECTION（Glue）';
 
-    if (infos.length > 0) renderParentChildComparison(buildNsAddressRows(infos, traceLog, parentNsComparison), target);
+    renderParentChildComparison(infos.length > 0 ? buildNsAddressRows(infos, traceLog, parentNsComparison) : [], target);
     target.appendChild(glueTitle);
 
     const note = document.createElement('p');
@@ -1880,12 +1888,26 @@ function summarizeGlueConsistency(rows) {
 
 // 委任 NS 名ごとに、親の NS RRset・親の Glue・解決した IP・照合結果を 1 つの表にまとめる。
 function renderParentChildComparison(rows, target) {
-    if (rows.length === 0) return;
-
     const title = document.createElement('h3');
     title.className = 'response-subsection-title';
-    title.textContent = isEnglish ? 'Parent vs child NS and glue comparison' : '親子の NS・Glue 照合';
+    title.id = 'parent-address-comparison';
+    title.textContent = isEnglish ? 'Delegated NS address comparison' : '委任先 NS ごとのアドレス照合';
     target.appendChild(title);
+
+    const comparisonNote = document.createElement('p');
+    comparisonNote.className = 'glue-note';
+    comparisonNote.textContent = isEnglish
+        ? 'Glue across parent servers compares A/AAAA addresses for the same NS name among servers that delegated that name and whose ADDITIONAL data was obtained, even if empty. Counts next to addresses show how many of those servers returned each address. The Result column instead compares parent glue with the resolved addresses.'
+        : '親サーバー間の Glue は、同じ NS 名を委任として返し、ADDITIONAL SECTION を取得できたサーバー間で、その NS の A/AAAA アドレスを比較します。アドレス横の台数は、そのアドレスを返したサーバー数です。「判定」列はこれとは別に、親から得たアドレスと解決した IP を照合します。';
+    target.appendChild(comparisonNote);
+
+    if (rows.length === 0) {
+        const message = document.createElement('div');
+        message.className = 'empty-log';
+        message.textContent = isEnglish ? 'No delegated NS names available for address comparison.' : 'アドレスを照合できる委任先 NS 名がありません。';
+        target.appendChild(message);
+        return;
+    }
 
     const table = document.createElement('table');
     table.className = 'glue-table';

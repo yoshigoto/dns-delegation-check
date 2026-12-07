@@ -332,7 +332,7 @@ test('親権威サーバーの応答パネルを区分見出し付きで表示�
     const text = getElementText(body);
     for (const expected of ['ns.example.com (192.0.2.1)', 'child.example.com', '3600', 'IN', 'AAAA',
         '192.0.2.10', '2001:db8::1', 'in-domain', 'sibling domain', 'unrelated', '分類対象外',
-        '{"value":"test"}', '委任 NS RRset の比較', 'ADDITIONAL SECTION（Glue）', 'RRset 1: [ns.child.example.com]']) {
+        '{"value":"test"}', '親サーバー間の委任先 NS 名', 'ADDITIONAL SECTION（Glue）', 'RRset 1: [ns.child.example.com]']) {
         assert.ok(text.includes(expected), expected);
     }
     assert.ok(text.includes('SECOND_SERVER'));
@@ -1048,9 +1048,9 @@ test('NS アドレス項目は Glue と解決結果の不一致を警告にし�
 
 test('親サーバー間の Glue は NS アドレスの内訳とは別に表示する', () => {
     for (const [lang, addressLabel, glueLabel, addressText, glueText] of [
-        ['ja', 'NS のアドレス（Glue・名前解決）', '親サーバー間の Glue',
+        ['ja', 'NS のアドレス（Glue・名前解決）', '親サーバー間の Glue アドレス',
             '2 件: 一致 1、解決できました 1', '不一致 1 件'],
-        ['en', 'NS addresses (glue / resolution)', 'Glue across parent servers',
+        ['en', 'NS addresses (glue / resolution)', 'Glue addresses across parent servers',
             '2 NS: Match 1, Resolved 1', 'Mismatch: 1 NS']
     ]) {
         const { context, elements } = loadPage(lang);
@@ -1070,7 +1070,54 @@ test('親サーバー間の Glue は NS アドレスの内訳とは別に表示�
         assert.equal(address.className, 'summary-item success');
         assert.equal(glue.children[1].textContent, glueText);
         assert.equal(glue.className, 'summary-item warning');
-        assert.equal(glue.href, '#panel-parent-response');
+        assert.equal(glue.href, '#parent-address-comparison');
+    }
+});
+
+test('親サーバー間の NS 名と Glue アドレスを区別して表示し、それぞれの根拠へ移動する', () => {
+    for (const [lang, nsLabel, glueLabel, match, mismatch, nsNote, glueNote] of [
+        ['ja', '親サーバー間の委任先 NS 名', '親サーバー間の Glue アドレス', '一致', '不一致 1 件',
+            'NS のアドレスや TTL は比較しません', '「判定」列はこれとは別に'],
+        ['en', 'Delegated NS names across parent servers', 'Glue addresses across parent servers', 'Match', 'Mismatch: 1 NS',
+            'does not compare the NS addresses or TTLs', 'The Result column instead']
+    ]) {
+        const { context, elements } = loadPage(lang);
+        const name = 'ns.example.org';
+        const infos = [
+            { server: 'P1', nsRrset: [name], records: [{ name, type: 'A', data: '192.0.2.1' }] },
+            { server: 'P2', nsRrset: [name], records: [] }
+        ];
+        const comparison = {
+            status: 'MATCH', queriedServerCount: 2, respondingServerCount: 2,
+            groups: [{ nsNames: [name], servers: [{ server: 'P1' }, { server: 'P2' }] }],
+            missingServers: [], unavailableServers: []
+        };
+        const target = createElement();
+        context.buildDualLogView(
+            [{ status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.org。' }],
+            [{ server: 'P1', parent: null, status: 'DELEGATED', nsAddressResolutions: [{ nsName: name, resolvedIps: ['192.0.2.1'] }] }],
+            target, false, infos, comparison
+        );
+        const items = elements.get('summary-panel').children[2].children;
+        const ns = items.find(item => item.children[0].textContent === nsLabel);
+        const glue = items.find(item => item.children[0].textContent === glueLabel);
+        assert.equal(ns.children[1].textContent, match);
+        assert.equal(glue.children[1].textContent, mismatch);
+        assert.equal(ns.href, '#parent-ns-comparison');
+        assert.equal(glue.href, '#parent-address-comparison');
+        const panel = target.children[0].children[2];
+        const nodes = collectElements(panel);
+        assert.equal(nodes.find(node => node.id === 'parent-ns-comparison').textContent, nsLabel);
+        assert.ok(nodes.find(node => node.id === 'parent-address-comparison'));
+        const text = getElementText(panel);
+        assert.ok(text.includes(nsNote));
+        assert.ok(text.includes(glueNote));
+        assert.match(text, /192\.0\.2\.1.*1\/2/);
+
+        const empty = createElement();
+        context.renderGlueInfo([], empty);
+        assert.ok(collectElements(empty).find(node => node.id === 'parent-ns-comparison'));
+        assert.ok(collectElements(empty).find(node => node.id === 'parent-address-comparison'));
     }
 });
 
