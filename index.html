@@ -193,6 +193,12 @@
         .glue-note {
             font-size: 0.8rem;
         }
+        .glue-column-notes {
+            padding-left: 22px;
+        }
+        .glue-column-notes li {
+            margin: 4px 0;
+        }
         .response-subsection-title {
             margin: 14px 0 6px;
             font-size: 0.95rem;
@@ -1894,13 +1900,6 @@ function renderParentChildComparison(rows, target) {
     title.textContent = isEnglish ? 'Delegated NS address comparison' : '委任先 NS ごとのアドレス照合';
     target.appendChild(title);
 
-    const comparisonNote = document.createElement('p');
-    comparisonNote.className = 'glue-note';
-    comparisonNote.textContent = isEnglish
-        ? 'Glue across parent servers compares A/AAAA addresses for the same NS name among servers that delegated that name and whose ADDITIONAL data was obtained, even if empty. Counts next to addresses show how many of those servers returned each address. The Result column instead compares parent glue with the resolved addresses.'
-        : '親サーバー間の Glue は、同じ NS 名を委任として返し、ADDITIONAL SECTION を取得できたサーバー間で、その NS の A/AAAA アドレスを比較します。アドレス横の台数は、そのアドレスを返したサーバー数です。「判定」列はこれとは別に、親から得たアドレスと解決した IP アドレスを照合します。';
-    target.appendChild(comparisonNote);
-
     if (rows.length === 0) {
         const message = document.createElement('div');
         message.className = 'empty-log';
@@ -1909,13 +1908,40 @@ function renderParentChildComparison(rows, target) {
         return;
     }
 
+    const columns = isEnglish
+        ? [
+            ['NS name', 'A name server listed in a parent delegation.'],
+            ['In parent NS RRset', 'The number of responding parent servers that returned this NS name / the number of responding parent servers.'],
+            ['Glue at the parent (RFC 9499 classification)', 'A/AAAA addresses in parent responses and their classifications. For an address not returned by every comparable server, the count shows servers that returned it / servers that delegated this NS name and whose ADDITIONAL data was obtained.'],
+            ['Resolved IP addresses', 'For NS names whose parent glue was used, addresses returned by the delegated server itself; otherwise, the result of resolving the NS name.'],
+            ['Result', 'Shows the glue and resolved address comparison, the name resolution result, or whether the check was not performed. This differs from the glue comparison across parent servers.']
+        ]
+        : [
+            ['NS 名', '親の委任に含まれるネームサーバー名です。'],
+            ['親の NS RRset', 'この NS 名を返した親サーバー数 / 応答した親サーバー数です。'],
+            ['親の Glue（RFC 9499 分類）', '親の応答にある A/AAAA アドレスとその分類です。一部のサーバーだけが返したアドレスには、返した台数 / この NS 名を委任として返し、ADDITIONAL SECTION を取得できた台数を表示します。'],
+            ['解決した IP アドレス', '親の Glue を採用した NS は委任先サーバー自身が返したアドレス、それ以外は NS 名を名前解決した結果です。'],
+            ['判定', '親の Glue と解決した IP アドレスの照合結果、名前解決の結果、または検査の未実施を示します。親サーバー間の Glue 比較とは別の判定です。']
+        ];
+    const notes = document.createElement('ul');
+    notes.className = 'glue-note glue-column-notes';
+    columns.forEach(([label, description]) => {
+        const item = document.createElement('li');
+        const name = document.createElement('strong');
+        name.textContent = `${label}: `;
+        const text = document.createElement('span');
+        text.textContent = description;
+        item.appendChild(name);
+        item.appendChild(text);
+        notes.appendChild(item);
+    });
+    target.appendChild(notes);
+
     const table = document.createElement('table');
     table.className = 'glue-table';
     const head = document.createElement('thead');
     const headerRow = document.createElement('tr');
-    (isEnglish
-        ? ['NS name', 'In parent NS RRset', 'Glue at the parent (RFC 9499 classification)', 'Resolved IP addresses', 'Result']
-        : ['NS 名', '親の NS RRset', '親の Glue（RFC 9499 分類）', '解決した IP アドレス', '判定']).forEach(label => {
+    columns.forEach(([label]) => {
         const cell = document.createElement('th');
         cell.textContent = label;
         headerRow.appendChild(cell);
@@ -1959,13 +1985,6 @@ function renderParentChildComparison(rows, target) {
     });
     table.appendChild(body);
     target.appendChild(table);
-
-    const tableNote = document.createElement('p');
-    tableNote.className = 'glue-note';
-    tableNote.textContent = isEnglish
-        ? 'Resolved IP addresses: for NS names whose parent glue was used, the addresses returned by the delegated server itself; for the others, the result of resolving the NS name. Result compares them with the parent glue, if any.'
-        : '解決した IP アドレス: 親の Glue を採用した NS は委任先サーバー自身が返したアドレス、それ以外は NS 名を名前解決した結果です。判定は、親の Glue があればそれと比較します。';
-    target.appendChild(tableNote);
 }
 
 function renderGlueServerInfo(info, target, { servers = [info], showNsRrset = true } = {}) {

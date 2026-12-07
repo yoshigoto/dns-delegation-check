@@ -844,8 +844,7 @@ test('親の権威サーバー応答に NS 名ごとの親子照合表を表示�
     const table = collectElements(target).find(element => element.className === 'glue-table' &&
         getElementText(element).includes('解決した IP アドレス'));
     assert.equal(table.children[0].children[0].children[3].textContent, '解決した IP アドレス');
-    assert.match(getElementText(target), /親から得たアドレスと解決した IP アドレスを照合します/);
-    assert.match(getElementText(target), /解決した IP アドレス: 親の Glue/);
+    assert.match(getElementText(target), /親の Glue と解決した IP アドレスの照合結果/);
     const rows = table.children[1].children.map(row => row.children.map(cell => getElementText(cell).trim().replace(/\s*\n\s*/g, ' ')));
     assert.deepEqual(rows, [
         ['ns1.example.com', '2/2 台', '192.0.2.1 (in-domain)', '192.0.2.1', '✅ 一致'],
@@ -1093,9 +1092,9 @@ test('親サーバー間の Glue は NS アドレスの内訳とは別に表示�
 test('親サーバー間の NS 名と Glue アドレスを区別して表示し、それぞれの根拠へ移動する', () => {
     for (const [lang, nsLabel, glueLabel, match, mismatch, nsNote, glueNote] of [
         ['ja', '親サーバー間の委任先 NS 名', '親サーバー間の Glue アドレス', '一致', '不一致 1 件',
-            'NS のアドレスや TTL は比較しません', '「判定」列はこれとは別に'],
+            'NS のアドレスや TTL は比較しません', '親サーバー間の Glue 比較とは別の判定です'],
         ['en', 'Delegated NS names across parent servers', 'Glue addresses across parent servers', 'Match', 'Mismatch: 1 NS',
-            'does not compare the NS addresses or TTLs', 'The Result column instead']
+            'does not compare the NS addresses or TTLs', 'This differs from the glue comparison across parent servers']
     ]) {
         const { context, elements } = loadPage(lang);
         const name = 'ns.example.org';
@@ -1129,11 +1128,20 @@ test('親サーバー間の NS 名と Glue アドレスを区別して表示し�
         assert.ok(text.includes(nsNote));
         assert.ok(text.includes(glueNote));
         assert.match(text, /192\.0\.2\.1.*1\/2/);
+        const notes = nodes.find(node => node.className === 'glue-note glue-column-notes');
+        const table = nodes.find(node => node.className === 'glue-table' &&
+            node.children[0].children[0].children.length === 5);
+        const labels = table.children[0].children[0].children.map(cell => cell.textContent);
+        assert.deepEqual(notes.children.map(item => item.children[0].textContent), labels.map(label => `${label}: `));
+        assert.match(getElementText(notes.children[1]), lang === 'ja' ? /応答した親サーバー数/ : /responding parent servers/);
+        assert.match(getElementText(notes.children[2]), lang === 'ja' ? /ADDITIONAL SECTION を取得できた台数/ : /ADDITIONAL data was obtained/);
+        assert.match(getElementText(notes.children[3]), lang === 'ja' ? /委任先サーバー自身/ : /delegated server itself/);
 
         const empty = createElement();
         context.renderGlueInfo([], empty);
         assert.ok(collectElements(empty).find(node => node.id === 'parent-ns-comparison'));
         assert.ok(collectElements(empty).find(node => node.id === 'parent-address-comparison'));
+        assert.ok(!collectElements(empty).find(node => node.className === 'glue-note glue-column-notes'));
     }
 });
 
