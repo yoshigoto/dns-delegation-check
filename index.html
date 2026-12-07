@@ -1020,6 +1020,7 @@ function buildSummary(
 
     const nsCheck = summarizeMatchChecks(logData, 'nsMatch');
     const glueCheck = summarizeNsAddressRows(nsAddressRows);
+    const glueConsistency = summarizeGlueConsistency(nsAddressRows);
 
     // 検査自体を最後まで完遂できなかった要因を 1 行にまとめる（0 件の要因は出さない）
     const completenessIssues = [];
@@ -1087,6 +1088,12 @@ function buildSummary(
             label: isEnglish ? 'NS addresses (glue / resolution)' : 'NS のアドレス（Glue・名前解決）',
             value: glueCheck.text,
             tone: glueCheck.tone,
+            target: 'panel-parent-response'
+        },
+        {
+            label: isEnglish ? 'Glue across parent servers' : '親サーバー間の Glue',
+            value: glueConsistency.text,
+            tone: glueConsistency.tone,
             target: 'panel-parent-response'
         },
         {
@@ -1832,7 +1839,7 @@ function nsAddressStatusLabel(status) {
     return icon ? `${icon} ${text}` : text;
 }
 
-// 概要用に、NS 名ごとの照合結果を件数の内訳にまとめる。サーバー間で食い違う Glue も警告にする。
+// 概要用に、NS 名ごとの照合結果を件数の内訳にまとめる。
 function summarizeNsAddressRows(rows) {
     const counts = {};
     rows.forEach(row => { counts[row.status] = (counts[row.status] || 0) + 1; });
@@ -1841,15 +1848,30 @@ function summarizeNsAddressRows(rows) {
     const parts = ['MATCH', 'RESOLVED', 'MISMATCH', 'UNRESOLVED', 'SKIPPED', 'NOT_COMPARED']
         .filter(status => counts[status] > 0)
         .map(status => `${nsAddressStatusLabel(status).replace(/^[✅⚠️]+\s*/u, '')} ${counts[status]}`);
-    const inconsistent = rows.filter(row => row.glueInconsistent).length;
-    if (inconsistent > 0) {
-        parts.push(isEnglish ? `glue differs between servers ${inconsistent}` : `Glue がサーバー間で不一致 ${inconsistent}`);
-    }
-    const hasWarning = counts.MISMATCH > 0 || counts.UNRESOLVED > 0 || inconsistent > 0;
+    const hasWarning = counts.MISMATCH > 0 || counts.UNRESOLVED > 0;
     const hasConfirmed = counts.MATCH > 0 || counts.RESOLVED > 0;
     return {
         text: `${isEnglish ? `${checked.length} NS: ` : `${checked.length} 件: `}${parts.join(isEnglish ? ', ' : '、')}`,
         tone: hasWarning ? 'warning' : counts.SKIPPED > 0 ? 'info' : hasConfirmed ? 'success' : 'info'
+    };
+}
+
+function summarizeGlueConsistency(rows) {
+    const inconsistent = rows.filter(row => row.glueInconsistent).length;
+    if (inconsistent > 0) {
+        return { text: isEnglish ? `Mismatch: ${inconsistent} NS` : `不一致 ${inconsistent} 件`, tone: 'warning' };
+    }
+    const serverCount = rows[0]?.glueServerCount || 0;
+    if (serverCount === 0) return { text: isEnglish ? 'Not checked' : '未確認', tone: 'info' };
+    if (!rows.some(row => row.glue.length > 0)) {
+        return { text: isEnglish ? 'No glue to compare' : '比較対象の Glue なし', tone: 'info' };
+    }
+    if (serverCount === 1) {
+        return { text: isEnglish ? 'Not compared (one server responded)' : '未比較（1 台応答）', tone: 'info' };
+    }
+    return {
+        text: isEnglish ? `No mismatch among ${serverCount} responding servers` : `応答した ${serverCount} 台で不一致なし`,
+        tone: 'success'
     };
 }
 
