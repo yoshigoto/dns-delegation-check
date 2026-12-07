@@ -21,6 +21,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 ## 主な機能
 
 - 指定したドメインの DNS 委任状態を調査し、親ゾーンと子ゾーンの NS 情報を照合
+- 委任先ごとに対象ゾーンの SOA を問い合わせ、AA フラグとゾーン頂点名を確認
 - 親ゾーンの Glue と、NS ホスト名から解決した IP アドレスを比較
 - 委任の不一致、CNAME / DNAME、タイムアウト、通信エラーなどを診断結果として表示
 - ゾーン頂点探索と委任追跡の結果をツリー形式で表示
@@ -32,7 +33,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 
 1. TLD から入力名へラベルを一段ずつ増やして NS を問い合わせます。親サーバーから委任 NS が返ると、利用可能な Glue または NS 名の名前解決で得た IP アドレスを使って委任先へ進みます。
 2. 入力名までに見つかった最も深い委任先をゾーン頂点とします。中間の名前に委任がなくても探索を続け、入力名自体に委任がない場合は、見つかった直近の委任ゾーンを対象にします。
-3. ゾーン頂点について、親が委任する NS 情報と子の権威サーバーが返す NS 情報を照合し、親の Glue と NS ホスト名から解決した IP アドレスを比較します。
+3. 委任先ごとに対象ゾーンの SOA が AA=1 で返ることを確認します。ゾーン頂点について、親が委任する NS 情報と子の権威サーバーが返す NS 情報を照合し、親の Glue と NS ホスト名から解決した IP アドレスを比較します。
 4. 委任応答の A / AAAA レコードは RFC 9471 / RFC 9499 に基づいて分類します。strict-glue 方針により、sibling glue と unrelated アドレスは追跡先に使わず、該当する NS 名を名前解決します。分類結果と追跡先への採用可否は分けて表示します。
 5. UDP 応答が切り詰められた場合は TCP で再試行し、EDNS 非対応サーバーには EDNS を無効にして再試行します。
 6. Glue 情報は親の権威サーバーごとに表示し、表は名前、内容の順に自然順で並べて OPT レコードを除外します。
@@ -48,6 +49,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 | `COLOCATED_DELEGATION` | 親子ゾーンが同じ権威サーバーで提供され、親側の委任情報を比較できない |
 | `LAME_DELEGATION_NOT_MATCH` | 親子間で NS 情報または IP アドレスが一致しない |
 | `LAME_DELEGATION_NO_ZONE` | 対象ゾーンの権威 NS が応答にない、または追跡済みサーバーへの紹介が繰り返される |
+| `LAME_DELEGATION_NO_AUTHORITY_SOA` | 委任先が対象ゾーン名の SOA を AA=1 で返さない |
 | `LAME_DELEGATION_NO_AUTHORITY_NS` | 委任応答の AUTHORITY セクションに NS レコードがない |
 | `LAME_DELEGATION_NO_IP_ADDRESS` | 委任先 NS の IP アドレスを解決できない |
 | `LAME_DELEGATION_NO_NS_IP_ADDRESS` | ゾーン頂点探索中に委任先 NS の IP アドレスを取得できず、探索を続けられない |

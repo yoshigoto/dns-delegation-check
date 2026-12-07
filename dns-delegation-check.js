@@ -637,7 +637,8 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             status: 'Querying',
             detail: '',
             nsMatch: null,
-            glueMatch: null
+            glueMatch: null,
+            soaMatch: null
         };
         const visitedOnPath = new Set([...visitedServerIPs, serverIp]);
 
@@ -680,6 +681,59 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             return results;
         }
 
+        let soaFailureStatus = null;
+        let soaFailureDetail = '';
+        if (currentDepth > 1) {
+            const soaName = normalizeDnsName(currentZone || domain);
+            const soaRes = await queryUDP(soaName, serverIp, dnsResponseCache, 'SOA');
+            const soaCacheNote = soaRes.isCached ? ' (キャッシュ再利用)' : '';
+            if (soaRes.error) {
+                if (soaRes.error === 'TIMEOUT') {
+                    soaFailureStatus = 'LAME_DELEGATION_TIMEOUT';
+                    const attemptNote = soaRes.udpAttempts > 1 ? `(${soaRes.udpAttempts} 回送信)` : '';
+                    soaFailureDetail = `SOA 問い合わせに応答がありません。${attemptNote}${soaCacheNote}`;
+                } else if (soaRes.error === 'BLOCKED_ADDRESS') {
+                    soaFailureStatus = 'LAME_DELEGATION_NON_PUBLIC_ADDRESS';
+                    soaFailureDetail = soaRes.detail;
+                } else if (soaRes.error === 'QUERY_LIMIT_EXCEEDED') {
+                    soaFailureStatus = 'QUERY_LIMIT_EXCEEDED';
+                    soaFailureDetail = soaRes.detail;
+                } else {
+                    soaFailureStatus = 'NETWORK_ERROR';
+                    soaFailureDetail = `SOA 問い合わせエラー: ${soaRes.error}${soaRes.detail ? ` - ${soaRes.detail}` : ''}`;
+                }
+                logEntry.soaMatch = { success: false, msg: `⚠️ ${soaFailureDetail}` };
+            } else if (soaRes.rcode !== undefined && soaRes.rcode !== 'NOERROR') {
+                soaFailureStatus = 'UNEXPECTED_RESPONSE';
+                soaFailureDetail = `SOA 問い合わせが予期しない応答を返しました (${serverIp}, qname: ${soaName}, qtype: SOA, rcode: ${soaRes.rcode}, AA: ${(soaRes.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0})。`;
+                logEntry.soaMatch = { success: false, msg: `⚠️ ${soaFailureDetail}` };
+            } else {
+                const soaIsAuthoritative = (soaRes.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0;
+                const soaRecord = (soaRes.answers || []).find(record =>
+                    record.type === 'SOA' && normalizeDnsName(record.name) === soaName
+                );
+                if (soaIsAuthoritative && soaRecord) {
+                    logEntry.soaMatch = {
+                        success: true,
+                        msg: `✅ SOA 権威応答を確認しました (${soaName})。${soaCacheNote}`
+                    };
+                } else {
+                    soaFailureStatus = 'LAME_DELEGATION_NO_AUTHORITY_SOA';
+                    soaFailureDetail = `対象ゾーン ${soaName} の SOA が AA=1 で返りませんでした (AA: ${soaIsAuthoritative}, SOA: ${soaRecord ? 'あり' : 'なし'})。${soaCacheNote}`;
+                    logEntry.soaMatch = { success: false, msg: `⚠️ ${soaFailureDetail}` };
+                }
+            }
+        }
+
+        const pushLogEntry = () => {
+            if (soaFailureStatus && ['SUCCESS', 'DELEGATED', 'LAME_DELEGATION_NO_AUTHORITY_NS'].includes(logEntry.status)) {
+                logEntry.status = soaFailureStatus;
+                logEntry.detail = `${logEntry.detail} ${soaFailureDetail}`;
+            }
+            results.push(logEntry);
+            return results;
+        };
+
         const AUTHORITATIVE_ANSWER = dnsPacket.AUTHORITATIVE_ANSWER || 1024;
         const isAuthoritative = (res.flags & AUTHORITATIVE_ANSWER) !== 0;
         const answers = res.answers || [];
@@ -697,8 +751,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         if (isAuthoritative && answers.length === 0) {
             logEntry.status = 'LAME_DELEGATION_NO_ZONE';
             logEntry.detail = `AUTHORITYとして指定されていますが、ゾーンを保持していません (NS レコードが存在しません)。${cacheNote}`;
-            results.push(logEntry);
-            return results;
+            return pushLogEntry();
         }
 
         if (isAuthoritative && answers.length > 0) {
@@ -776,14 +829,13 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             } else {
                 logEntry.detail = `正しく委任できています。${cacheNote}`;
             }
-            results.push(logEntry);
-            return results;
+            return pushLogEntry();
         }
 
         if (nsRecords.length > 0) {
             logEntry.status = 'DELEGATED';
             logEntry.detail = `AUTHORITY SECTION に ${nsRecords.length} 個の NS レコード。IP アドレスを以下に列挙。${cacheNote}`;
-            results.push(logEntry);
+            pushLogEntry();
 
             const delegatedZone = normalizeDnsName(nsRecords[0].name);
             const referral = getReferralNameserverCandidates(nsRecords, additionals, delegatedZone, {
@@ -865,7 +917,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         } else {
             logEntry.status = 'LAME_DELEGATION_NO_AUTHORITY_NS';
             logEntry.detail = `権威サーバーが AUTHORITY セクションに NS レコードを持っていません。委任情報が欠落している可能性があります。${cacheNote}`;
-            results.push(logEntry);
+            pushLogEntry();
         }
         return results;
     }));

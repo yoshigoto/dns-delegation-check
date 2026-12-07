@@ -617,6 +617,7 @@ function translateDetail(detail, status = '') {
         QUERY_LIMIT_EXCEEDED: 'The DNS transmission limit was reached. The results may be incomplete.',
         LAME_DELEGATION_MAX_DEPTH: 'The maximum delegation depth was reached; further tracing was stopped.',
         LAME_DELEGATION_NO_ZONE: 'The server did not provide an authoritative response for the zone.',
+        LAME_DELEGATION_NO_AUTHORITY_SOA: 'The delegated server did not return the zone SOA with the authoritative-answer flag.',
         LAME_DELEGATION_NO_AUTHORITY_NS: 'The authoritative server has no NS records in the AUTHORITY section.',
         LAME_DELEGATION_NO_NS_IP_ADDRESS: 'Could not resolve an IP address for the delegated name server; tracing cannot continue.',
         LAME_DELEGATION_NO_IP_ADDRESS: 'Could not resolve the name server IP address.',
@@ -656,6 +657,16 @@ function translateRfc9471(detail) {
 
 function translateMatchMessage(message) {
     if (!isEnglish || !message) return message;
+    const soaSuccess = message.match(/^✅ SOA 権威応答を確認しました \((.+)\)。(.*)$/);
+    if (soaSuccess) {
+        return `✅ Authoritative SOA response confirmed (${soaSuccess[1]}).` +
+            (soaSuccess[2].includes('(キャッシュ再利用)') ? ' (cached)' : '');
+    }
+    const soaMismatch = message.match(/^⚠️ 対象ゾーン (.+) の SOA が AA=1 で返りませんでした \(AA: (true|false), SOA: (あり|なし)\)。(.*)$/);
+    if (soaMismatch) {
+        return `⚠️ Zone ${soaMismatch[1]} did not return its SOA authoritatively (AA: ${soaMismatch[2]}, SOA: ${soaMismatch[3] === 'あり' ? 'present' : 'missing'}).` +
+            (soaMismatch[4].includes('(キャッシュ再利用)') ? ' (cached)' : '');
+    }
     return message
         .replace('✅ NS 情報一致！', '✅ NS records match.')
         .replace('⚠️ NS 情報不一致！', '⚠️ NS records do not match.')
@@ -668,6 +679,9 @@ function translateMatchMessage(message) {
         .replace('子の IP アドレス:', 'IP addresses at the child:')
         .replace('親が保持する子情報:', 'Child address data at the parent:')
         .replace('IP アドレスを得られませんでした。', 'Could not obtain the IP address.')
+        .replace('SOA 問い合わせに応答がありません。', 'No response to the SOA query.')
+        .replace('SOA 問い合わせエラー:', 'SOA query error:')
+        .replace('SOA 問い合わせが予期しない応答を返しました', 'Unexpected SOA query response')
         .replace('【', '[').replace('】', ']')
         .replace(' (キャッシュ再利用)', ' (cached)');
 }
@@ -953,6 +967,13 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
                 glueMatchDiv.className = `glue-match-box ${node.glueMatch.success ? 'match-success' : 'match-fail'}`;
                 glueMatchDiv.innerText = translateMatchMessage(node.glueMatch.msg);
                 itemBlock.appendChild(glueMatchDiv);
+            }
+
+            if (node.soaMatch) {
+                const soaMatchDiv = document.createElement('div');
+                soaMatchDiv.className = `ns-match-box ${node.soaMatch.success ? 'match-success' : 'match-fail'}`;
+                soaMatchDiv.innerText = translateMatchMessage(node.soaMatch.msg);
+                itemBlock.appendChild(soaMatchDiv);
             }
 
             if (node.rfc9471) {

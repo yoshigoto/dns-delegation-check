@@ -32,8 +32,10 @@ function referralResponse(zone, nsName, nsIp) {
 function createTraceTestDependencies(responseByServer, resolvedIPs = {}) {
     return {
         resolveServerIPs: async (name) => resolvedIPs[name] || null,
-        queryDirectlyUDP: async (domain, serverIp) => {
-            const response = responseByServer[serverIp];
+        queryDirectlyUDP: async (domain, serverIp, cache, qType) => {
+            const response = qType === 'SOA'
+                ? { flags: 1024, answers: [{ type: 'SOA', name: domain, data: {} }], authorities: [] }
+                : responseByServer[serverIp];
             assert.ok(response, `モック DNS 応答がありません: ${domain} (${serverIp})`);
             return response;
         }
@@ -577,6 +579,13 @@ test('ゾーン頂点探索で得た親ゾーン名を委任追跡に渡し、�
                 authorities: []
             }
         },
+        {
+            qname: 'cf.example.net', serverIp: '192.0.2.4', qType: 'SOA', value: {
+                flags: 1024,
+                answers: [{ type: 'SOA', name: 'cf.example.net', data: {} }],
+                authorities: []
+            }
+        },
         { qname: 'ns.example.red', serverIp: '192.0.2.4', qType: 'A', value: { flags: 1024, answers: [], authorities: [] } },
         { qname: 'ns.example.red', serverIp: '192.0.2.4', qType: 'AAAA', value: { flags: 1024, answers: [], authorities: [] } }
     ]);
@@ -797,6 +806,68 @@ test('委任追跡の基本ステータスを判定する', async () => {
     );
     assert.equal(mismatch[0].status, 'LAME_DELEGATION_NOT_MATCH');
     assert.equal(mismatch[0].nsMatch.success, false);
+});
+
+test('委任先は対象ゾーン名の SOA を AA=1 で返す必要がある', async () => {
+    const zone = 'child.example.com';
+    const server = '192.0.2.20';
+    const nsResponse = {
+        flags: 1024,
+        answers: [{ type: 'NS', name: zone, data: 'ns1.child.example.com' }],
+        authorities: []
+    };
+    const runTrace = async soaResponse => traceDomain(
+        zone,
+        [server],
+        new Map(),
+        '192.0.2.10',
+        2,
+        ['ns1.child.example.com'],
+        {},
+        {
+            queryDirectlyUDP: async (name, serverIp, cache, qType) => {
+                assert.equal(name, zone);
+                assert.equal(serverIp, server);
+                return qType === 'SOA' ? soaResponse : nsResponse;
+            }
+        },
+        {},
+        zone
+    );
+
+    const authoritativeSoa = await runTrace({
+        flags: 1024,
+        answers: [{ type: 'SOA', name: 'CHILD.EXAMPLE.COM.', data: {} }]
+    });
+    assert.equal(authoritativeSoa[0].status, 'SUCCESS');
+    assert.equal(authoritativeSoa[0].soaMatch.success, true);
+
+    for (const soaResponse of [
+        { flags: 0, answers: [{ type: 'SOA', name: zone, data: {} }] },
+        { flags: 1024, answers: [] },
+        { flags: 1024, answers: [{ type: 'SOA', name: 'other.example.com', data: {} }] }
+    ]) {
+        const result = await runTrace(soaResponse);
+        assert.equal(result[0].status, 'LAME_DELEGATION_NO_AUTHORITY_SOA');
+        assert.equal(result[0].soaMatch.success, false);
+    }
+
+    const nonAuthoritativeNs = await traceDomain(
+        zone,
+        [server],
+        new Map(),
+        '192.0.2.10',
+        2,
+        [],
+        {},
+        {
+            queryDirectlyUDP: async () => ({ flags: 0, answers: [], authorities: [] })
+        },
+        {},
+        zone
+    );
+    assert.equal(nonAuthoritativeNs[0].status, 'LAME_DELEGATION_NO_AUTHORITY_SOA');
+    assert.equal(nonAuthoritativeNs[0].soaMatch.success, false);
 });
 
 test('委任追跡は DNS クエリに AbortSignal を渡す', async () => {
@@ -1157,7 +1228,14 @@ test('委任追跡は Unrelated な ADDITIONAL アドレスを採用しない', 
         {},
         {
             resolveServerIPs: async () => null,
-            queryDirectlyUDP: async (domain, serverIp) => {
+            queryDirectlyUDP: async (domain, serverIp, cache, qType) => {
+                if (qType === 'SOA') {
+                    return {
+                        flags: 1024,
+                        answers: [{ type: 'SOA', name: domain, data: {} }],
+                        authorities: []
+                    };
+                }
                 if (serverIp === '192.0.2.1') {
                     return {
                         flags: 0,

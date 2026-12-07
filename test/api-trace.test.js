@@ -32,6 +32,9 @@ function createDnsFixture({ mismatch = false, colocated = false, cname = false }
         [`${childIP}|example.com|NS`, authoritative(cname
             ? [{ type: 'CNAME', name: 'example.com', data: 'alias.example.net' }]
             : [{ type: 'NS', name: 'example.com', data: mismatch ? 'other.example.com' : 'ns.example.com' }])],
+        [`${childIP}|example.com|SOA`, authoritative([
+            { type: 'SOA', name: 'example.com', data: { mname: 'ns.example.com' } }
+        ])],
         [`${childIP}|ns.example.com|A`, authoritative([
             { type: 'A', name: 'ns.example.com', data: childIP }
         ])],
@@ -89,8 +92,8 @@ async function requestTrace(baseUrl, domain = 'example.com') {
         assert.ok(log.parent === null || typeof log.parent === 'string');
         assert.equal(typeof log.status, 'string');
         assert.equal(typeof log.detail, 'string');
-        for (const key of ['nsMatch', 'glueMatch']) {
-            assert.ok(log[key] === null || (
+        for (const key of ['nsMatch', 'glueMatch', 'soaMatch']) {
+            assert.ok(log[key] === undefined || log[key] === null || (
                 typeof log[key]?.success === 'boolean' && typeof log[key]?.msg === 'string'
             ), key);
         }
@@ -114,6 +117,7 @@ test('POST /api/trace は正常な委任を HTTP 200 と所定の JSON で返す
         assert.equal(child.parent, parentIP);
         assert.equal(child.nsMatch.success, true);
         assert.equal(child.glueMatch.success, true);
+        assert.equal(child.soaMatch.success, true);
         assert.deepEqual(body.parentGlueInfos, [{
             server: parentIP,
             serverName: 'ns.com',
@@ -140,6 +144,7 @@ test('POST /api/trace は正常な委任を HTTP 200 と所定の JSON で返す
             ['example.com', childIP, 'NS'],
             ['example.com', parentIP, 'NS'],
             ['example.com', childIP, 'NS'],
+            ['example.com', childIP, 'SOA'],
             ['ns.example.com', childIP, 'A'],
             ['ns.example.com', childIP, 'AAAA']
         ]);
