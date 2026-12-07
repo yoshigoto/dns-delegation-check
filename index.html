@@ -903,7 +903,10 @@ function findZoneApexName(logData) {
     return apexMatch ? apexMatch[1] : '';
 }
 
-function buildSummary(logData, parentDelegationUnavailable = false, parentNsComparison = null, childNsComparison = null) {
+function buildSummary(
+    logData, parentDelegationUnavailable = false, parentNsComparison = null, childNsComparison = null,
+    nsAddressRows = []
+) {
     const summaryPanel = document.getElementById('summary-panel');
     summaryPanel.innerHTML = '';
     summaryPanel.classList.remove('visible');
@@ -976,7 +979,7 @@ function buildSummary(logData, parentDelegationUnavailable = false, parentNsComp
                     : (isEnglish ? 'Not checked' : '未確認');
 
     const nsCheck = summarizeMatchChecks(logData, 'nsMatch');
-    const glueCheck = summarizeMatchChecks(logData, 'glueMatch');
+    const glueCheck = summarizeNsAddressRows(nsAddressRows);
 
     // 検査自体を最後まで完遂できなかった要因を 1 行にまとめる（0 件の要因は出さない）
     const completenessIssues = [];
@@ -1036,7 +1039,7 @@ function buildSummary(logData, parentDelegationUnavailable = false, parentNsComp
             target: 'panel-trace'
         },
         {
-            label: isEnglish ? 'Glue / IP addresses' : 'Glue・IP アドレスの一致',
+            label: isEnglish ? 'NS addresses (glue / resolution)' : 'NS のアドレス（Glue・名前解決）',
             value: glueCheck.text,
             tone: glueCheck.tone,
             target: 'panel-parent-response'
@@ -1570,15 +1573,19 @@ function renderParentNsRrsetComparison(comparison, target, parentGlueInfos = [])
     target.appendChild(box);
 }
 
+function resolveParentGlueInfos(traceLog, parentDelegationUnavailable, zoneApexLog, parentGlueInfos) {
+    const failedNsLookup = zoneApexLog.some(item => item.status === 'LAME_DELEGATION_NO_NS_IP_ADDRESS');
+    const fallbackInfo = failedNsLookup ? [...zoneApexLog].reverse().find(item => item.glueInfo)?.glueInfo : null;
+    return parentDelegationUnavailable ? [] : Array.isArray(parentGlueInfos) ? parentGlueInfos
+        : traceLog.some(item => item.glueInfo) ? traceLog.filter(item => item.glueInfo).map(item => item.glueInfo)
+        : fallbackInfo ? [fallbackInfo] : [];
+}
+
 function renderGlueInfo(
     traceLog, target, parentDelegationUnavailable = false, zoneApexLog = [],
     parentGlueInfos, parentNsComparison
 ) {
-    const failedNsLookup = zoneApexLog.some(item => item.status === 'LAME_DELEGATION_NO_NS_IP_ADDRESS');
-    const fallbackInfo = failedNsLookup ? [...zoneApexLog].reverse().find(item => item.glueInfo)?.glueInfo : null;
-    const infos = parentDelegationUnavailable ? [] : Array.isArray(parentGlueInfos) ? parentGlueInfos
-        : traceLog.some(item => item.glueInfo) ? traceLog.filter(item => item.glueInfo).map(item => item.glueInfo)
-        : fallbackInfo ? [fallbackInfo] : [];
+    const infos = resolveParentGlueInfos(traceLog, parentDelegationUnavailable, zoneApexLog, parentGlueInfos);
     const comparisonTitle = document.createElement('h3');
     comparisonTitle.className = 'response-subsection-title';
     comparisonTitle.textContent = isEnglish ? 'Delegation NS RRset comparison' : '委任 NS RRset の比較';
@@ -1601,7 +1608,7 @@ function renderGlueInfo(
     glueTitle.className = 'response-subsection-title';
     glueTitle.textContent = isEnglish ? 'ADDITIONAL SECTION (Glue)' : 'ADDITIONAL SECTION（Glue）';
 
-    if (infos.length > 0) renderParentChildComparison(infos, traceLog, parentNsComparison, target);
+    if (infos.length > 0) renderParentChildComparison(buildNsAddressRows(infos, traceLog, parentNsComparison), target);
     target.appendChild(glueTitle);
 
     const note = document.createElement('p');
@@ -1658,8 +1665,10 @@ function renderGlueInfo(
     });
 }
 
-// 委任 NS 名ごとに、親の NS RRset・親の Glue・解決した IP・照合結果を 1 つの表にまとめる。
-function renderParentChildComparison(infos, traceLog, parentNsComparison, target) {
+// 親子の NS 名ごとの照合結果を 1 か所で作る。親子照合表と概要の両方がこの結果を使う。
+// status: MATCH（親の Glue と一致）/ MISMATCH / RESOLVED（Glue なしで名前解決できた）/
+//         UNRESOLVED / NOT_COMPARED（親の Glue はあるが照合していない）/ NONE
+function buildNsAddressRows(infos, traceLog, parentNsComparison) {
     const normalize = name => String(name || '').replace(/\.$/, '').toLowerCase();
 
     const parentNsCounts = new Map();
@@ -1675,7 +1684,7 @@ function renderParentChildComparison(infos, traceLog, parentNsComparison, target
             new Set(info.nsRrset.map(normalize)).forEach(name => parentNsCounts.set(name, (parentNsCounts.get(name) || 0) + 1));
         });
     }
-    if (parentNsCounts.size === 0) return;
+    if (parentNsCounts.size === 0) return [];
 
     const glueByName = new Map();
     const infosWithRecords = infos.filter(info => !info.error && Array.isArray(info.records));
@@ -1717,6 +1726,72 @@ function renderParentChildComparison(infos, traceLog, parentNsComparison, target
         });
     }));
 
+    return [...parentNsCounts.keys()].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map(name => {
+        const glueAddresses = glueByName.get(name);
+        const glue = glueAddresses
+            ? [...glueAddresses.entries()]
+                .sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))
+                .map(([address, { classification, count }]) => ({ address, classification, count }))
+            : [];
+        const child = childByName.get(name);
+        const status = !child
+            ? (glue.length > 0 ? 'NOT_COMPARED' : 'NONE')
+            : child.unresolved
+                ? 'UNRESOLVED'
+                : child.failed
+                    ? 'MISMATCH'
+                    : child.resolvedByName && glue.length === 0 ? 'RESOLVED' : 'MATCH';
+        return {
+            name,
+            parentCount: parentNsCounts.get(name),
+            parentResponseCount,
+            glue,
+            glueServerCount: infosWithRecords.length,
+            glueInconsistent: glue.some(({ count }) => count < infosWithRecords.length),
+            ips: child ? [...child.ips].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })) : [],
+            status
+        };
+    });
+}
+
+function nsAddressStatusLabel(status) {
+    const labels = {
+        MATCH: ['✅', isEnglish ? 'Match' : '一致'],
+        RESOLVED: ['✅', isEnglish ? 'Resolved' : '解決できました'],
+        MISMATCH: ['⚠️', isEnglish ? 'Mismatch' : '不一致'],
+        UNRESOLVED: ['⚠️', isEnglish ? 'Could not resolve' : '解決できません'],
+        NOT_COMPARED: ['', isEnglish ? 'Not compared' : '未照合'],
+        NONE: ['', '-']
+    };
+    const [icon, text] = labels[status];
+    return icon ? `${icon} ${text}` : text;
+}
+
+// 概要用に、NS 名ごとの照合結果を件数の内訳にまとめる。サーバー間で食い違う Glue も警告にする。
+function summarizeNsAddressRows(rows) {
+    const counts = {};
+    rows.forEach(row => { counts[row.status] = (counts[row.status] || 0) + 1; });
+    const checked = rows.filter(row => row.status !== 'NONE');
+    if (checked.length === 0) return { text: isEnglish ? 'Not checked' : '未確認', tone: 'info' };
+    const parts = ['MATCH', 'RESOLVED', 'MISMATCH', 'UNRESOLVED', 'NOT_COMPARED']
+        .filter(status => counts[status] > 0)
+        .map(status => `${nsAddressStatusLabel(status).replace(/^[✅⚠️]+\s*/u, '')} ${counts[status]}`);
+    const inconsistent = rows.filter(row => row.glueInconsistent).length;
+    if (inconsistent > 0) {
+        parts.push(isEnglish ? `glue differs between servers ${inconsistent}` : `Glue がサーバー間で不一致 ${inconsistent}`);
+    }
+    const hasWarning = counts.MISMATCH > 0 || counts.UNRESOLVED > 0 || inconsistent > 0;
+    const hasConfirmed = counts.MATCH > 0 || counts.RESOLVED > 0;
+    return {
+        text: `${isEnglish ? `${checked.length} NS: ` : `${checked.length} 件: `}${parts.join(isEnglish ? ', ' : '、')}`,
+        tone: hasWarning ? 'warning' : hasConfirmed ? 'success' : 'info'
+    };
+}
+
+// 委任 NS 名ごとに、親の NS RRset・親の Glue・解決した IP・照合結果を 1 つの表にまとめる。
+function renderParentChildComparison(rows, target) {
+    if (rows.length === 0) return;
+
     const title = document.createElement('h3');
     title.className = 'response-subsection-title';
     title.textContent = isEnglish ? 'Parent vs child NS and glue comparison' : '親子の NS・Glue 照合';
@@ -1742,41 +1817,28 @@ function renderParentChildComparison(infos, traceLog, parentNsComparison, target
         div.textContent = line;
         cell.appendChild(div);
     });
-    [...parentNsCounts.keys()].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).forEach(name => {
-        const row = document.createElement('tr');
-        const count = parentNsCounts.get(name);
-        const addresses = glueByName.get(name);
-        const child = childByName.get(name);
+    rows.forEach(row => {
+        const tr = document.createElement('tr');
 
         const nameCell = document.createElement('td');
-        nameCell.textContent = name;
+        nameCell.textContent = row.name;
         const parentCell = document.createElement('td');
-        parentCell.textContent = `${count < parentResponseCount ? '⚠️ ' : ''}${isEnglish ? `${count}/${parentResponseCount} servers` : `${count}/${parentResponseCount} 台`}`;
+        parentCell.textContent = `${row.parentCount < row.parentResponseCount ? '⚠️ ' : ''}${isEnglish ? `${row.parentCount}/${row.parentResponseCount} servers` : `${row.parentCount}/${row.parentResponseCount} 台`}`;
         const glueCell = document.createElement('td');
-        if (addresses) {
-            appendLines(glueCell, [...addresses.entries()]
-                .sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))
-                .map(([address, { classification, count: addressCount }]) =>
-                    `${address} (${classification || (isEnglish ? 'Not classified' : '分類対象外')})${addressCount < infosWithRecords.length ? ` ⚠️ ${addressCount}/${infosWithRecords.length}${isEnglish ? ' servers' : ' 台'}` : ''}`));
+        if (row.glue.length > 0) {
+            appendLines(glueCell, row.glue.map(({ address, classification, count }) =>
+                `${address} (${classification || (isEnglish ? 'Not classified' : '分類対象外')})${count < row.glueServerCount ? ` ⚠️ ${count}/${row.glueServerCount}${isEnglish ? ' servers' : ' 台'}` : ''}`));
         } else {
             glueCell.textContent = isEnglish ? 'None (resolved by name)' : 'なし（名前解決で追跡）';
         }
         const childCell = document.createElement('td');
-        if (child && child.ips.size > 0) appendLines(childCell, [...child.ips].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })));
-        else childCell.textContent = child?.unresolved ? (isEnglish ? 'Could not resolve' : '取得できません') : '-';
+        if (row.ips.length > 0) appendLines(childCell, row.ips);
+        else childCell.textContent = row.status === 'UNRESOLVED' ? (isEnglish ? 'Could not resolve' : '取得できません') : '-';
         const resultCell = document.createElement('td');
-        resultCell.textContent = !child
-            ? (addresses ? (isEnglish ? 'Not compared' : '未照合') : '-')
-            : child.unresolved
-                ? `⚠️ ${isEnglish ? 'Could not resolve' : '解決できません'}`
-                : child.failed
-                    ? `⚠️ ${isEnglish ? 'Mismatch' : '不一致'}`
-                    : child.resolvedByName && !addresses
-                        ? `✅ ${isEnglish ? 'Resolved' : '解決できました'}`
-                        : `✅ ${isEnglish ? 'Match' : '一致'}`;
+        resultCell.textContent = nsAddressStatusLabel(row.status);
 
-        [nameCell, parentCell, glueCell, childCell, resultCell].forEach(cell => row.appendChild(cell));
-        body.appendChild(row);
+        [nameCell, parentCell, glueCell, childCell, resultCell].forEach(cell => tr.appendChild(cell));
+        body.appendChild(tr);
     });
     table.appendChild(body);
     target.appendChild(table);
@@ -1870,7 +1932,14 @@ function buildDualLogView(
     parentGlueInfos, parentNsComparison, childNsComparison
 ) {
     container.innerHTML = '';
-    buildSummary([...zoneApexLog, ...traceLog], parentDelegationUnavailable, parentNsComparison, childNsComparison);
+    const nsAddressRows = buildNsAddressRows(
+        resolveParentGlueInfos(traceLog, parentDelegationUnavailable, zoneApexLog, parentGlueInfos),
+        traceLog, parentNsComparison
+    );
+    buildSummary(
+        [...zoneApexLog, ...traceLog], parentDelegationUnavailable, parentNsComparison, childNsComparison,
+        nsAddressRows
+    );
 
     const wrapper = document.createElement('div');
     wrapper.className = 'dual-log-layout';

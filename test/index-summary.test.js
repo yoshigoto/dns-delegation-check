@@ -100,6 +100,8 @@ function loadPageWithSearch(search = '', fetchImpl, savedDomain = '') {
         normalizeUserDomain: context.normalizeUserDomain,
         renderLogTree: context.renderLogTree,
         renderGlueInfo: context.renderGlueInfo,
+        buildNsAddressRows: context.buildNsAddressRows,
+        summarizeNsAddressRows: context.summarizeNsAddressRows,
         buildDualLogView: context.buildDualLogView
     };
 }
@@ -862,7 +864,7 @@ test('概要は調査の完全性を 1 行にまとめ、所見と親子 NS・Gl
     const items = summaryPanel.children[2].children;
     const valueOf = label => items.find(item => item.children[0].textContent === label).children[1].textContent;
     assert.equal(valueOf('親子 NS の一致'), '不一致（1/2 台）');
-    assert.equal(valueOf('Glue・IP アドレスの一致'), '一致（2 台）');
+    assert.equal(valueOf('NS のアドレス（Glue・名前解決）'), '未確認');
     assert.equal(valueOf('調査の完全性'), '通信エラー 1 件');
     assert.ok(!items.some(item => item.children[0].textContent === '予期しない DNS 応答'));
     const findings = getElementText(summaryPanel.children[4]);
@@ -918,4 +920,63 @@ test('親子照合表は glue を採用せず名前解決した NS 名の解決�
     assert.deepEqual(byName['ns.sibling.org'].slice(3), ['192.0.2.99', '⚠️ 不一致']);
     assert.deepEqual(byName['ns.same.org'].slice(3), ['192.0.2.2', '✅ 一致']);
     assert.deepEqual(byName['ns.dead.org'].slice(3), ['取得できません', '⚠️ 解決できません']);
+});
+
+test('概要の NS アドレス項目は親子照合表の判定と同じ結果から集計する', () => {
+    const { buildDualLogView, summaryPanel } = loadPageWithSearch();
+    const target = createElement();
+    const info = {
+        server: 'P1', parentZone: 'org', delegatedZone: 'example.org',
+        nsRrset: ['a.example.net', 'ns.sibling.org', 'ns.glue.example.org', 'ns.dead.org'],
+        records: [
+            { name: 'ns.sibling.org', type: 'A', data: '192.0.2.1', classification: 'sibling domain' },
+            { name: 'ns.glue.example.org', type: 'A', data: '192.0.2.5', classification: 'in-domain' }
+        ]
+    };
+    const traceLog = [
+        {
+            server: 'P1', parent: null, status: 'DELEGATED',
+            nsAddressResolutions: [
+                { nsName: 'a.example.net', resolvedIps: ['192.0.2.10'] },
+                { nsName: 'ns.sibling.org', resolvedIps: ['192.0.2.1'] },
+                { nsName: 'ns.dead.org', resolvedIps: [] }
+            ]
+        },
+        {
+            server: '192.0.2.5', parent: 'P1', status: 'SUCCESS',
+            glueMatch: { success: true, nsName: 'ns.glue.example.org', parentIps: ['192.0.2.5'], childIps: ['192.0.2.5'] }
+        }
+    ];
+    buildDualLogView([{ status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.org。' }], traceLog, target, false, [info]);
+
+    const item = summaryPanel.children[2].children.find(element => element.children[0].textContent === 'NS のアドレス（Glue・名前解決）');
+    assert.equal(item.children[1].textContent, '4 件: 一致 2、解決できました 1、解決できません 1');
+    assert.equal(item.className, 'summary-item warning');
+
+    const table = collectElements(target).find(element => element.className === 'glue-table' && getElementText(element).includes('解決した IP'));
+    const results = table.children[1].children.map(row => getElementText(row.children[4]).trim());
+    assert.equal(results.filter(text => text.includes('一致')).length, 2);
+    assert.equal(results.filter(text => text.includes('解決できました')).length, 1);
+    assert.equal(results.filter(text => text.includes('解決できません')).length, 1);
+});
+
+test('NS アドレス項目は不一致の Glue と、サーバー間で食い違う Glue を警告にし、Glue がなくても解決できていれば成功にする', () => {
+    const { buildNsAddressRows, summarizeNsAddressRows } = loadPageWithSearch();
+    const record = (name, data) => ({ name, type: 'A', data, classification: 'in-domain' });
+    const withGlue = records => ({ server: 'P', parentZone: 'org', nsRrset: ['ns.example.org'], records });
+    const resolution = ips => [{ status: 'DELEGATED', nsAddressResolutions: [{ nsName: 'ns.example.org', resolvedIps: ips }] }];
+
+    const mismatch = summarizeNsAddressRows(buildNsAddressRows(
+        [withGlue([record('ns.example.org', '192.0.2.1')])], resolution(['192.0.2.2']), null));
+    assert.equal(mismatch.tone, 'warning');
+    assert.equal(mismatch.text, '1 件: 不一致 1');
+
+    const inconsistent = summarizeNsAddressRows(buildNsAddressRows(
+        [withGlue([record('ns.example.org', '192.0.2.1')]), withGlue([])], resolution(['192.0.2.1']), null));
+    assert.equal(inconsistent.tone, 'warning');
+    assert.match(inconsistent.text, /Glue がサーバー間で不一致 1/);
+
+    const noGlue = summarizeNsAddressRows(buildNsAddressRows([withGlue([])], resolution(['192.0.2.1']), null));
+    assert.equal(noGlue.tone, 'success');
+    assert.equal(noGlue.text, '1 件: 解決できました 1');
 });
