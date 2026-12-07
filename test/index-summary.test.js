@@ -110,9 +110,9 @@ test('入力検証は TLD 名を受け付けるが localhost を拒否する', (
     assert.equal(normalizeUserDomain('localhost'), '');
 });
 
-function renderVerdict(logData, parentDelegationUnavailable = false) {
+function renderVerdict(logData, parentDelegationUnavailable = false, parentNsComparison = null) {
     const { buildSummary, summaryPanel } = loadBuildSummary();
-    buildSummary(logData, parentDelegationUnavailable);
+    buildSummary(logData, parentDelegationUnavailable, parentNsComparison);
     return summaryPanel.children[0].textContent;
 }
 
@@ -151,6 +151,15 @@ function loadPage(lang) {
 function getElementText(element) {
     return [element.textContent, ...element.children.map(getElementText)].join('\n');
 }
+
+test('親権威サーバー間の NS RRset 不一致と比較不足を要点に反映する', () => {
+    const logs = [
+        { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
+        { status: 'SUCCESS', detail: '正しく委任できています。' }
+    ];
+    assert.match(renderVerdict(logs, false, { status: 'MISMATCH' }), /親の権威サーバー間で委任 NS RRset が一致しません/);
+    assert.match(renderVerdict(logs, false, { status: 'INCOMPLETE' }), /親の権威サーバー全台で委任 NS RRset が一致するか確認できませんでした/);
+});
 
 test('英語表示は切替 URL にドメインを引き継ぎ、概要と詳細を英語で表示する', () => {
     const { context: japaneseContext } = loadPage('ja');
@@ -262,6 +271,52 @@ test('グルー情報は名前を最優先、内容を次の優先度で自然�
         ['txt.example.com', '{"value":"b"}']
     ]);
     assert.deepEqual(records, original);
+});
+
+test('親権威サーバー別の委任 NS RRset と不一致グループを表示する', () => {
+    const { renderGlueInfo } = loadPageWithSearch();
+    const target = createElement();
+    const infos = [
+        {
+            server: '192.0.2.1', serverName: 'ns1.parent.example',
+            parentZone: 'example', delegatedZone: 'child.example',
+            nsRrset: ['ns1.child.example', 'ns2.child.example'], records: []
+        },
+        {
+            server: '192.0.2.2', serverName: 'ns2.parent.example',
+            parentZone: 'example', delegatedZone: 'child.example',
+            nsRrset: ['ns1.child.example', 'ns3.child.example'], records: []
+        }
+    ];
+    const comparison = {
+        status: 'MISMATCH',
+        queriedServerCount: 2,
+        respondingServerCount: 2,
+        groups: [
+            {
+                nsNames: ['ns1.child.example', 'ns2.child.example'],
+                servers: [{ server: '192.0.2.1', serverName: 'ns1.parent.example' }]
+            },
+            {
+                nsNames: ['ns1.child.example', 'ns3.child.example'],
+                servers: [{ server: '192.0.2.2', serverName: 'ns2.parent.example' }]
+            }
+        ],
+        missingServers: [],
+        unavailableServers: []
+    };
+
+    renderGlueInfo([], target, false, [], infos, comparison);
+
+    const text = getElementText(target);
+    assert.match(text, /委任 NS RRset が一致しません/);
+    assert.match(text, /ns1\.parent\.example \(192\.0\.2\.1\)/);
+    assert.match(text, /ns2\.parent\.example \(192\.0\.2\.2\)/);
+    assert.match(text, /ns2\.child\.example/);
+    assert.match(text, /ns3\.child\.example/);
+    const sections = target.children.filter(element => element.className === 'glue-server');
+    assert.equal(sections.length, 2);
+    assert.ok(sections.every(section => getElementText(section).includes('委任 NS RRset:')));
 });
 
 test('空の ADDITIONAL と取得不能を区別し、後続サーバーのレコードも表示する', () => {

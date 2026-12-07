@@ -80,7 +80,7 @@ async function requestTrace(baseUrl, domain = 'example.com') {
     assert.match(response.headers.get('content-type'), /^application\/json\b/);
     const body = await response.json();
     assert.deepEqual(Object.keys(body).sort(), [
-        'parentDelegationUnavailable', 'parentGlueInfos', 'success', 'traceLog', 'zoneApexLog'
+        'parentDelegationUnavailable', 'parentGlueInfos', 'parentNsComparison', 'success', 'traceLog', 'zoneApexLog'
     ]);
     assert.equal(body.success, true);
     assert.equal(typeof body.parentDelegationUnavailable, 'boolean');
@@ -123,10 +123,22 @@ test('POST /api/trace は正常な委任を HTTP 200 と所定の JSON で返す
             serverName: 'ns.com',
             parentZone: 'com',
             delegatedZone: 'example.com',
+            nsRrset: ['ns.example.com'],
             records: [{
                 type: 'A', name: 'ns.example.com', data: childIP, classification: 'in-domain'
             }]
         }]);
+        assert.deepEqual(body.parentNsComparison, {
+            status: 'SINGLE_SERVER',
+            queriedServerCount: 1,
+            respondingServerCount: 1,
+            groups: [{
+                nsNames: ['ns.example.com'],
+                servers: [{ server: parentIP, serverName: 'ns.com' }]
+            }],
+            missingServers: [],
+            unavailableServers: []
+        });
 
         assert.equal(fixture.resolutions.length, 1);
         const { dependencies } = fixture.resolutions[0];

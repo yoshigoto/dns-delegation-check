@@ -302,13 +302,69 @@ test('ゾーン頂点探索は全親サーバーの ADDITIONAL と通信失敗�
     const infos = result.parentGlueInfos;
     assert.deepEqual(infos.map(info => info.server), parentIPs);
     assert.ok(infos.every(info => info.parentZone === 'com' && info.delegatedZone === 'example.com' && info.serverName === 'ns.com'));
+    assert.deepEqual(infos[0].nsRrset, ['ns.example.com']);
     assert.equal(infos[0].records[0].classification, 'in-domain');
     assert.equal(infos[0].records[0].data, '192.0.2.10');
+    assert.deepEqual(infos[1].nsRrset, []);
     assert.deepEqual(infos[1].records, []);
+    assert.equal(infos[2].nsRrset, null);
     assert.equal(infos[2].records, null);
     assert.equal(infos[2].error, 'TIMEOUT');
     assert.equal(infos[2].detail, 'no response');
+    assert.deepEqual(infos[3].nsRrset, ['ns.example.net', 'ns.other.com']);
     assert.deepEqual(infos[3].records.map(record => record.classification), ['sibling domain', 'unrelated']);
+    assert.equal(result.parentNsComparison.status, 'MISMATCH_INCOMPLETE');
+    assert.equal(result.parentNsComparison.queriedServerCount, 4);
+    assert.equal(result.parentNsComparison.respondingServerCount, 3);
+    assert.deepEqual(result.parentNsComparison.missingServers, [{
+        server: parentIPs[1], serverName: 'ns.com'
+    }]);
+    assert.deepEqual(result.parentNsComparison.unavailableServers, [{
+        server: parentIPs[2], serverName: 'ns.com', error: 'TIMEOUT', detail: 'no response'
+    }]);
+});
+
+test('親サーバーの委任 NS RRset 比較は順序・大文字小文字・末尾ドットを無視する', async () => {
+    const rootIP = '192.0.2.1';
+    const parentIPs = ['192.0.2.2', '192.0.2.3'];
+    const rootResponse = referralResponse('com', 'ns.com', parentIPs[0]);
+    rootResponse.additionals = parentIPs.map(data => ({ type: 'A', name: 'ns.com', data }));
+    const childAddresses = ['192.0.2.10', '192.0.2.11'];
+    const firstParent = {
+        flags: 0,
+        authorities: [
+            { type: 'NS', name: 'example.com', data: 'NS1.Example.COM.' },
+            { type: 'NS', name: 'example.com', data: 'ns2.example.com' }
+        ],
+        additionals: childAddresses.map((data, index) => ({
+            type: 'A', name: `ns${index + 1}.example.com`, data
+        }))
+    };
+    const secondParent = {
+        flags: 0,
+        authorities: [
+            { type: 'NS', name: 'EXAMPLE.COM.', data: 'NS2.EXAMPLE.COM.' },
+            { type: 'NS', name: 'example.com.', data: 'ns1.example.com' }
+        ],
+        additionals: childAddresses.map((data, index) => ({
+            type: 'A', name: `ns${index + 1}.example.com`, data
+        }))
+    };
+    const responses = [
+        { qname: 'com', serverIp: rootIP, qType: 'NS', value: rootResponse },
+        { qname: 'example.com', serverIp: parentIPs[0], qType: 'NS', value: firstParent },
+        { qname: 'example.com', serverIp: parentIPs[1], qType: 'NS', value: secondParent },
+        ...childAddresses.map(serverIp => ({
+            qname: 'example.com', serverIp, qType: 'NS', value: { flags: 1024, answers: [] }
+        }))
+    ];
+    const result = await getZoneApex('example.com', new Map(), createZoneApexTestDependencies(responses));
+
+    assert.equal(result.parentNsComparison.status, 'MATCH');
+    assert.deepEqual(result.parentNsComparison.groups, [{
+        nsNames: ['ns1.example.com', 'ns2.example.com'],
+        servers: parentIPs.map(server => ({ server, serverName: 'ns.com' }))
+    }]);
 });
 
 test('NS の IP アドレス未取得でも親サーバー別情報を保持し、対象外入力には祖先の情報を表示しない', async () => {

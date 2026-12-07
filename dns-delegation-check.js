@@ -193,6 +193,50 @@ function buildGlueInfo(additionals, nsRecords, parentZone, server, serverName) {
     };
 }
 
+function getDelegationNsRrset(nsRecords, delegatedZone) {
+    return [...new Set(nsRecords
+        .filter(record => record.type === 'NS' && normalizeDnsName(record.name) === delegatedZone)
+        .map(record => normalizeDnsName(record.data)))].sort();
+}
+
+function summarizeParentNsRrsets(infos) {
+    const groupsByRrset = new Map();
+    const missingServers = [];
+    const unavailableServers = [];
+
+    for (const info of infos) {
+        const server = { server: info.server, serverName: info.serverName || '' };
+        if (info.nsRrset === null) {
+            unavailableServers.push({ ...server, error: info.error || '', detail: info.detail || '' });
+        } else if (info.nsRrset.length === 0) {
+            missingServers.push(server);
+        } else {
+            const key = JSON.stringify(info.nsRrset);
+            if (!groupsByRrset.has(key)) groupsByRrset.set(key, { nsNames: info.nsRrset, servers: [] });
+            groupsByRrset.get(key).servers.push(server);
+        }
+    }
+
+    const groups = [...groupsByRrset.values()];
+    const inconsistent = groups.length > 1 || (groups.length > 0 && missingServers.length > 0);
+    const status = inconsistent
+        ? unavailableServers.length > 0 ? 'MISMATCH_INCOMPLETE' : 'MISMATCH'
+        : groups.length === 0
+            ? unavailableServers.length > 0 ? 'INCOMPLETE' : 'NO_RRSET'
+            : unavailableServers.length > 0
+                ? 'INCOMPLETE'
+                : infos.length < 2 ? 'SINGLE_SERVER' : 'MATCH';
+
+    return {
+        status,
+        queriedServerCount: infos.length,
+        respondingServerCount: infos.length - unavailableServers.length,
+        groups,
+        missingServers,
+        unavailableServers
+    };
+}
+
 function buildAddressSelectionNotes(blockedServerIPs, truncatedServerIPs, serverNameMap) {
     const formatIPs = ips => ips.map(ip => serverNameMap[ip] ? `${serverNameMap[ip]}: ${ip}` : ip).join(', ');
     const notes = [];
@@ -292,6 +336,7 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
     let parentServerNameMap = {};
     let parentZone = '';
     let parentGlueInfos = [];
+    let parentNsComparison = null;
     let zoneApex = '';
     let hasCnameOrDname = false;
     let hasAddressRecordWithoutDelegation = false;
@@ -498,7 +543,7 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
             if (res.error) {
                 return {
                     server: serverIp, serverName, parentZone: currentZone || '.',
-                    delegatedZone: qname, records: null,
+                    delegatedZone: qname, records: null, nsRrset: null,
                     error: res.error, detail: res.detail || ''
                 };
             }
@@ -507,9 +552,11 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
             );
             return {
                 ...buildGlueInfo(res.additionals || [], nsRecords, currentZone, serverIp, serverName),
-                delegatedZone: qname
+                delegatedZone: qname,
+                nsRrset: getDelegationNsRrset(nsRecords, qname)
             };
         });
+        parentNsComparison = summarizeParentNsRrsets(parentGlueInfos);
 
         const delegationLog = pushExplorationLog('FOLLOW_DELEGATION', `${qname} に対して ${nextNsNames.join(', ')} を示しました。 (${delegation.serverIp})`, currentNs, currentParent, {
             parentLogId: currentParentLogId,
@@ -598,6 +645,8 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
         parentZone: parentZone,
         parentGlueInfos: parentDelegationUnavailable || (!zoneApex && !hasZoneApexLookupFailure)
             ? [] : parentGlueInfos,
+        parentNsComparison: parentDelegationUnavailable || (!zoneApex && !hasZoneApexLookupFailure)
+            ? null : parentNsComparison,
         zoneApex: zoneApex,
         hasCnameOrDname,
         hasAddressRecordWithoutDelegation,
@@ -1008,6 +1057,7 @@ async function handleTrace(req, res, dnsDependencies) {
             success: true,
             parentDelegationUnavailable: zoneApexInfo.parentDelegationUnavailable === true,
             parentGlueInfos: zoneApexInfo.parentGlueInfos || [],
+            parentNsComparison: zoneApexInfo.parentNsComparison || null,
             zoneApexLog: [...explorationLog],
             traceLog: [...traceLog]
         });
