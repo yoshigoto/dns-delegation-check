@@ -226,6 +226,13 @@
         .parent-ns-comparison p {
             margin: 4px 0;
         }
+        .parent-ns-comparison .missing-ns-rrset-list {
+            margin: 4px 0;
+            padding-left: 22px;
+        }
+        .parent-ns-comparison .missing-ns-rrset-list li {
+            margin: 4px 0;
+        }
         .ns-difference {
             padding: 0 2px;
             border-radius: 2px;
@@ -1270,15 +1277,20 @@ function renderParentNsRrsetComparison(comparison, target, parentGlueInfos = [])
         box.appendChild(row);
     });
 
-    comparison.missingServers.forEach(server => {
-        const row = document.createElement('p');
-        const serverLabel = formatServer(server);
-        const delegatedZone = parentGlueInfos.find(info => info.server === server.server)?.delegatedZone;
-        row.textContent = isEnglish
-            ? `No delegation NS RRset${delegatedZone ? ` for ${delegatedZone}` : ''} in response from ${serverLabel}.`
-            : `${serverLabel} の応答に${delegatedZone ? `対象ゾーン ${delegatedZone} の` : ''}委任 NS RRset がありません。`;
-        box.appendChild(row);
-    });
+    if (comparison.missingServers.length > 0) {
+        const list = document.createElement('ul');
+        list.className = 'missing-ns-rrset-list';
+        comparison.missingServers.forEach(server => {
+            const row = document.createElement('li');
+            const serverLabel = formatServer(server);
+            const delegatedZone = parentGlueInfos.find(info => info.server === server.server)?.delegatedZone;
+            row.textContent = isEnglish
+                ? `No delegation NS RRset${delegatedZone ? ` for ${delegatedZone}` : ''} in response from ${serverLabel}.`
+                : `${serverLabel} の応答に${delegatedZone ? `対象ゾーン ${delegatedZone} の` : ''}委任 NS RRset がありません。`;
+            list.appendChild(row);
+        });
+        box.appendChild(list);
+    }
 
     if (comparison.unavailableServers.length > 0) {
         const row = document.createElement('p');

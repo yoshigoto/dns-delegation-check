@@ -425,6 +425,10 @@ test('委任 NS RRset がない親サーバーごとに対象ゾーンと欠落�
     const japaneseText = getElementText(japaneseTarget);
     assert.match(japaneseText, /ns1\.parent\.example \(192\.0\.2\.1\) の応答に対象ゾーン child\.example の委任 NS RRset がありません/);
     assert.match(japaneseText, /ns2\.parent\.example \(192\.0\.2\.2\) の応答に対象ゾーン child\.example の委任 NS RRset がありません/);
+    const japaneseList = japaneseTarget.children[1].children.find(child =>
+        child.className === 'missing-ns-rrset-list'
+    );
+    assert.equal(japaneseList.children.length, 2);
 
     const { context: english } = loadPage('en');
     const englishTarget = createElement();
@@ -432,6 +436,10 @@ test('委任 NS RRset がない親サーバーごとに対象ゾーンと欠落�
     const englishText = getElementText(englishTarget);
     assert.match(englishText, /No delegation NS RRset for child\.example in response from ns1\.parent\.example \(192\.0\.2\.1\)/);
     assert.match(englishText, /No delegation NS RRset for child\.example in response from ns2\.parent\.example \(192\.0\.2\.2\)/);
+    const englishList = englishTarget.children[1].children.find(child =>
+        child.className === 'missing-ns-rrset-list'
+    );
+    assert.equal(englishList.children.length, 2);
 });
 
 test('空の ADDITIONAL と取得不能を区別し、後続サーバーのレコードも表示する', () => {
