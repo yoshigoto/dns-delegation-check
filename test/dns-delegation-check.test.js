@@ -935,14 +935,16 @@ test('委任先は対象ゾーン名の SOA を AA=1 で返す必要がある', 
     });
     assert.equal(authoritativeSoa[0].status, 'SUCCESS');
     assert.equal(authoritativeSoa[0].soaMatch.success, true);
+    assert.equal(authoritativeSoa[0].soaMatch.owner, zone);
+    assert.equal(authoritativeSoa[0].soaMatch.ownerMatch, true);
+    assert.equal(authoritativeSoa[0].soaMatch.record.owner, zone);
     assert.equal(authoritativeSoa[0].soaMatch.record.serial, 2026120701);
     assert.equal(authoritativeSoa[0].soaMatch.record.ttl, 3600);
     assert.equal(authoritativeSoa[0].soaMatch.msg, undefined);
 
     for (const soaResponse of [
         { flags: 0, answers: [{ type: 'SOA', name: zone, data: {} }] },
-        { flags: 1024, answers: [] },
-        { flags: 1024, answers: [{ type: 'SOA', name: 'other.example.com', data: {} }] }
+        { flags: 1024, answers: [] }
     ]) {
         const result = await runTrace(soaResponse);
         assert.equal(result[0].status, 'LAME_DELEGATION_NO_AUTHORITY_SOA');
@@ -951,6 +953,29 @@ test('委任先は対象ゾーン名の SOA を AA=1 で返す必要がある', 
         assert.equal(typeof result[0].soaMatch.authoritative, 'boolean');
         assert.equal(typeof result[0].soaMatch.soaPresent, 'boolean');
     }
+
+    const wrongOwner = await runTrace({
+        flags: 1024,
+        answers: [{ type: 'SOA', name: 'other.example.com', data: soaData }]
+    });
+    assert.equal(wrongOwner[0].status, 'LAME_DELEGATION_SOA_OWNER_MISMATCH');
+    assert.equal(wrongOwner[0].soaMatch.success, false);
+    assert.equal(wrongOwner[0].soaMatch.owner, 'other.example.com');
+    assert.equal(wrongOwner[0].soaMatch.ownerMatch, false);
+    assert.equal(wrongOwner[0].soaMatch.failure.status, 'LAME_DELEGATION_SOA_OWNER_MISMATCH');
+    assert.equal(wrongOwner[0].soaMatch.record.owner, 'other.example.com');
+    assert.equal(wrongOwner[0].soaMatch.record.serial, soaData.serial);
+
+    const mixedOwners = await runTrace({
+        flags: 1024,
+        answers: [
+            { type: 'SOA', name: 'other.example.com', data: soaData },
+            { type: 'SOA', name: zone, data: soaData }
+        ]
+    });
+    assert.equal(mixedOwners[0].status, 'SUCCESS');
+    assert.equal(mixedOwners[0].soaMatch.ownerMatch, true);
+    assert.equal(mixedOwners[0].soaMatch.record.owner, zone);
 
     const nonAuthoritativeNs = await traceDomain(
         zone,
@@ -968,6 +993,44 @@ test('委任先は対象ゾーン名の SOA を AA=1 で返す必要がある', 
     );
     assert.equal(nonAuthoritativeNs[0].status, 'LAME_DELEGATION_NO_AUTHORITY_SOA');
     assert.equal(nonAuthoritativeNs[0].soaMatch.success, false);
+});
+
+test('SOA Owner 不一致のレコードは権威サーバー間の SOA 比較に含めない', async () => {
+    const zone = 'child.example.com';
+    const servers = ['192.0.2.20', '192.0.2.21'];
+    const soaData = {
+        mname: 'ns1.child.example.com',
+        rname: 'hostmaster.child.example.com',
+        serial: 2026120701,
+        refresh: 3600,
+        retry: 600,
+        expire: 1209600,
+        minimum: 300
+    };
+    const runTrace = async owners => traceDomain(
+        zone,
+        servers,
+        new Map(),
+        '192.0.2.10',
+        2,
+        [],
+        {},
+        {
+            queryDirectlyUDP: async (name, serverIp, cache, qType) => qType === 'SOA'
+                ? { flags: 1024, answers: [{ type: 'SOA', name: owners[serverIp], ttl: 3600, data: soaData }] }
+                : { flags: 1024, answers: [{ type: 'NS', name: zone, data: 'ns1.child.example.com' }], authorities: [] }
+        },
+        {},
+        zone
+    );
+
+    const oneWrong = await runTrace({ [servers[0]]: zone, [servers[1]]: 'other.example.com' });
+    assert.deepEqual(oneWrong.map(log => log.status), ['SUCCESS', 'LAME_DELEGATION_SOA_OWNER_MISMATCH']);
+    assert.ok(oneWrong.every(log => log.soaMatch.comparisonStatus === 'INCOMPLETE' && log.soaMatch.comparedCount === 1));
+
+    const allWrong = await runTrace({ [servers[0]]: 'other.example.com', [servers[1]]: 'other.example.com' });
+    assert.deepEqual(allWrong.map(log => log.status), Array(2).fill('LAME_DELEGATION_SOA_OWNER_MISMATCH'));
+    assert.ok(allWrong.every(log => log.soaMatch.comparisonStatus === 'INCOMPLETE' && log.soaMatch.comparedCount === 0));
 });
 
 test('委任先間で SOA 内容、シリアル番号、TTL を比較する', async () => {

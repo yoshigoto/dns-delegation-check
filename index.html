@@ -801,6 +801,7 @@ function translateDetail(detail, status = '') {
         LAME_DELEGATION_NON_PUBLIC_ADDRESS: 'The name server address is not globally routable, so no query was sent.',
         LAME_DELEGATION_NOT_MATCH: 'The delegation information reported by the parent and child does not match.',
         LAME_DELEGATION_SOA_MISMATCH: 'Authoritative servers returned different SOA data, serial numbers, or TTLs.',
+        LAME_DELEGATION_SOA_OWNER_MISMATCH: 'The SOA record owner name does not match the zone name.',
         SOA_COMPARISON_INCOMPLETE: 'SOA data was incomplete and could not be compared across authoritative servers.',
         COLOCATED_DELEGATION: 'The parent and child zones are hosted by the same authoritative servers, so their delegation data cannot be compared.',
         NETWORK_ERROR: 'A network or DNS response processing error occurred.',
@@ -838,7 +839,7 @@ function translateRfc9471(detail) {
 function formatSoaRecordText(record) {
     const missing = isEnglish ? 'unavailable' : '未取得';
     const value = field => record[field] ?? missing;
-    return `${isEnglish ? 'SOA data' : 'SOA 内容'}: MNAME=${record.mname || missing}, RNAME=${record.rname || missing}, SERIAL=${value('serial')}, REFRESH=${value('refresh')}, RETRY=${value('retry')}, EXPIRE=${value('expire')}, MINIMUM=${value('minimum')}, TTL=${value('ttl')}`;
+    return `${isEnglish ? 'SOA data' : 'SOA 内容'}: Owner=${record.owner || missing}, MNAME=${record.mname || missing}, RNAME=${record.rname || missing}, SERIAL=${value('serial')}, REFRESH=${value('refresh')}, RETRY=${value('retry')}, EXPIRE=${value('expire')}, MINIMUM=${value('minimum')}, TTL=${value('ttl')}`;
 }
 
 function translateSoaFailureDetail(detail) {
@@ -854,6 +855,13 @@ function translateSoaFailureDetail(detail) {
 function buildSoaMatchText(soaMatch) {
     const cachedNote = soaMatch.cached ? (isEnglish ? ' (cached)' : ' (キャッシュ再利用)') : '';
     if (soaMatch.failure) {
+        if (soaMatch.failure.status === 'LAME_DELEGATION_SOA_OWNER_MISMATCH') {
+            const actualOwner = soaMatch.owner || (isEnglish ? '(unknown)' : '(不明)');
+            const mismatchText = isEnglish
+                ? `⚠️ SOA Owner mismatch: expected ${soaMatch.zone}, received ${actualOwner}.${cachedNote}`
+                : `⚠️ SOA Owner が対象ゾーン名と一致しません (期待値: ${soaMatch.zone}, 実際: ${actualOwner})。${cachedNote}`;
+            return soaMatch.record ? `${mismatchText}\n${formatSoaRecordText(soaMatch.record)}` : mismatchText;
+        }
         if (soaMatch.failure.status === 'LAME_DELEGATION_NO_AUTHORITY_SOA') {
             return isEnglish
                 ? `⚠️ Zone ${soaMatch.zone} did not return its SOA authoritatively (AA: ${soaMatch.authoritative}, SOA: ${soaMatch.soaPresent ? 'present' : 'missing'}).${cachedNote}`
@@ -865,6 +873,11 @@ function buildSoaMatchText(soaMatch) {
     const lines = [isEnglish
         ? `✅ Authoritative SOA response confirmed (${soaMatch.zone}).${cachedNote}`
         : `✅ SOA 権威応答を確認しました (${soaMatch.zone})。${cachedNote}`];
+    if (soaMatch.ownerMatch === true) {
+        lines.push(isEnglish
+            ? `✅ SOA Owner matches the zone name (${soaMatch.owner}).`
+            : `✅ SOA Owner が対象ゾーン名と一致します (${soaMatch.owner})。`);
+    }
     if (soaMatch.record) lines.push(formatSoaRecordText(soaMatch.record));
     const { comparedCount: compared, totalCount: total } = soaMatch;
     const status = soaMatch.comparisonStatus;

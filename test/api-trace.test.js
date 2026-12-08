@@ -159,6 +159,9 @@ test('POST /api/trace は正常な委任を HTTP 200 と所定の JSON で返す
         assert.equal(child.nsMatch.success, true);
         assert.equal(child.glueMatch.success, true);
         assert.equal(child.soaMatch.success, true);
+        assert.equal(child.soaMatch.owner, 'example.com');
+        assert.equal(child.soaMatch.ownerMatch, true);
+        assert.equal(child.soaMatch.record.owner, 'example.com');
         assert.equal(child.soaMatch.record.ttl, 3600);
         assert.deepEqual(child.nsMatch.parentNs, ['ns.example.com']);
         assert.deepEqual(child.nsMatch.childNs, ['ns.example.com']);
