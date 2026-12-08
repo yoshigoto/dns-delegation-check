@@ -708,7 +708,12 @@ async function startTrace() {
 
         clearTimeout(timeoutId);
 
-        const data = await response.json();
+        const contentType = response.headers?.get?.('content-type') || '';
+        const data = response.status === 429 && !contentType.includes('application/json')
+            ? { success: false, error: 'リクエストが多すぎます。しばらく待ってから再度お試しください。' }
+            : response.status === 503 && !contentType.includes('application/json')
+                ? { success: false, error: 'サーバーが混み合っています。しばらく待ってから再度お試しください。' }
+                : await response.json();
         const zoneApexLog = Array.isArray(data.zoneApexLog) ? data.zoneApexLog : [];
         const traceLog = Array.isArray(data.traceLog) ? data.traceLog : [];
         const parentDelegationUnavailable = data.parentDelegationUnavailable === true;

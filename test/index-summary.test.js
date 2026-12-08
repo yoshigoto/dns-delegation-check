@@ -9,6 +9,7 @@ function createElement() {
         className: '',
         innerHTML: '',
         textContent: '',
+        style: {},
         classList: {
             add() {},
             remove() {}
@@ -112,6 +113,26 @@ test('入力検証は TLD 名を受け付けるが localhost を拒否する', (
     assert.equal(normalizeUserDomain(' COM. '), 'com');
     assert.equal(normalizeUserDomain('localhost'), '');
 });
+
+for (const [status, message] of [
+    [429, 'リクエストが多すぎます。しばらく待ってから再度お試しください。'],
+    [503, 'サーバーが混み合っています。しばらく待ってから再度お試しください。']
+]) {
+    test(`JSON以外のHTTP ${status}応答を画面向けメッセージに変換する`, async () => {
+        const { domainInput, resultContainer, startTrace } = loadPageWithSearch('', async () => ({
+            status,
+            headers: { get: () => 'text/html' },
+            json: async () => {
+                throw new SyntaxError('Unexpected token <');
+            }
+        }));
+        domainInput.value = 'example.com';
+
+        await startTrace();
+
+        assert.equal(resultContainer.children[0].textContent, message);
+    });
+}
 
 function renderVerdict(logData, parentDelegationUnavailable = false, parentNsComparison = null, childNsComparison = null) {
     const { buildSummary, summaryPanel } = loadBuildSummary();
