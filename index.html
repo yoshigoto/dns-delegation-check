@@ -584,6 +584,7 @@
 <footer class="site-footer">
     © 2026 <a href="https://x.com/goto_ipv6" target="_blank" rel="noopener noreferrer">Y.Goto</a><br>
     <span id="footer-note">本ツールは検証・評価目的で提供されています。</span>
+    <br><span id="footer-thanks-prefix">本ツールの一部には、</span><a href="https://x.com/tss_ontap_o" target="_blank" rel="noopener noreferrer">@tss_ontap_o</a><span id="footer-thanks-suffix">さんの研究成果を活用させていただいています。ありがとうございます。</span>
 </footer>
 
 <script>
@@ -620,7 +621,9 @@ if (isEnglish) {
         'start-btn': 'Start check',
         'initial-prompt': 'Enter a domain name and start the check.',
         'initial-note': 'Note: The root zone itself has no parent, but TLD delegations can be checked.',
-        'footer-note': 'This tool is provided for testing and evaluation purposes.'
+        'footer-note': 'This tool is provided for testing and evaluation purposes.',
+        'footer-thanks-prefix': 'We thank ',
+        'footer-thanks-suffix': ' for their research, which informed part of this tool.'
     };
     Object.entries(englishLabels).forEach(([id, value]) => {
         const element = document.getElementById(id);
