@@ -935,14 +935,16 @@ test('委任先は対象ゾーン名の SOA を AA=1 で返す必要がある', 
     });
     assert.equal(authoritativeSoa[0].status, 'SUCCESS');
     assert.equal(authoritativeSoa[0].soaMatch.success, true);
+    assert.equal(authoritativeSoa[0].soaMatch.owner, zone);
+    assert.equal(authoritativeSoa[0].soaMatch.ownerMatch, true);
+    assert.equal(authoritativeSoa[0].soaMatch.record.owner, zone);
     assert.equal(authoritativeSoa[0].soaMatch.record.serial, 2026120701);
     assert.equal(authoritativeSoa[0].soaMatch.record.ttl, 3600);
     assert.equal(authoritativeSoa[0].soaMatch.msg, undefined);
 
     for (const soaResponse of [
         { flags: 0, answers: [{ type: 'SOA', name: zone, data: {} }] },
-        { flags: 1024, answers: [] },
-        { flags: 1024, answers: [{ type: 'SOA', name: 'other.example.com', data: {} }] }
+        { flags: 1024, answers: [] }
     ]) {
         const result = await runTrace(soaResponse);
         assert.equal(result[0].status, 'LAME_DELEGATION_NO_AUTHORITY_SOA');
@@ -951,6 +953,16 @@ test('委任先は対象ゾーン名の SOA を AA=1 で返す必要がある', 
         assert.equal(typeof result[0].soaMatch.authoritative, 'boolean');
         assert.equal(typeof result[0].soaMatch.soaPresent, 'boolean');
     }
+
+    const wrongOwner = await runTrace({
+        flags: 1024,
+        answers: [{ type: 'SOA', name: 'other.example.com', data: soaData }]
+    });
+    assert.equal(wrongOwner[0].status, 'LAME_DELEGATION_SOA_OWNER_MISMATCH');
+    assert.equal(wrongOwner[0].soaMatch.success, false);
+    assert.equal(wrongOwner[0].soaMatch.owner, 'other.example.com');
+    assert.equal(wrongOwner[0].soaMatch.ownerMatch, false);
+    assert.equal(wrongOwner[0].soaMatch.failure.status, 'LAME_DELEGATION_SOA_OWNER_MISMATCH');
 
     const nonAuthoritativeNs = await traceDomain(
         zone,

@@ -21,7 +21,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 ## 主な機能
 
 - 指定したドメインの DNS 委任状態を調査し、親ゾーンと子ゾーンの NS 情報を照合
-- 委任先ごとに対象ゾーンの SOA を問い合わせ、AA フラグとゾーン頂点名を確認し、権威サーバー間で SOA 内容・シリアル番号・TTL を比較
+- 委任先ごとに対象ゾーンの SOA を問い合わせ、AA フラグと SOA Owner が対象ゾーン名に一致することを確認し、権威サーバー間で SOA 内容・シリアル番号・TTL を比較
 - 親ゾーンの Glue と、NS ホスト名から解決した IP アドレスを比較
 - 親の権威サーバー間で委任 NS RRset を比較し、各サーバーの RRset と、不在・未応答をサーバー別に表示
 - 子の権威サーバー間でも対象ゾーンの NS RRset を比較し、不一致の NS 名を委任追跡ログで強調表示
@@ -36,7 +36,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 
 1. TLD から入力名へラベルを一段ずつ増やして NS を問い合わせます。親サーバーから委任 NS が返ると、利用可能な Glue または NS 名の名前解決で得た IP アドレスを使って委任先へ進みます。
 2. 入力名までに見つかった最も深い委任先をゾーン頂点とします。中間の名前に委任がなくても探索を続け、入力名自体に委任がない場合は、見つかった直近の委任ゾーンを対象にします。
-3. 委任先ごとに対象ゾーンの SOA が AA=1 で返ることを確認し、MNAME / RNAME、シリアル番号、各タイマー値、SOA レコード TTL が委任先間で一致するかを表示します。ゾーン頂点について、親が委任する NS 情報と子の権威サーバーが返す NS 情報を照合し、親の Glue と NS ホスト名から解決した IP アドレスを比較します。
+3. 委任先ごとに対象ゾーンの SOA が AA=1 で返り、SOA Owner が対象ゾーン名と一致することを確認します。MNAME / RNAME、シリアル番号、各タイマー値、SOA レコード TTL が委任先間で一致するかも表示します。ゾーン頂点について、親が委任する NS 情報と子の権威サーバーが返す NS 情報を照合し、親の Glue と NS ホスト名から解決した IP アドレスを比較します。
 4. 委任応答の A / AAAA レコードは RFC 9471 / RFC 9499 に基づいて分類します。strict-glue 方針により、sibling glue と unrelated アドレスは追跡先に使わず、該当する NS 名を名前解決します。分類結果と追跡先への採用可否は分けて表示します。
 5. UDP 応答が切り詰められた場合は TCP で再試行し、EDNS 非対応サーバーには EDNS を無効にして再試行します。
 6. 親の各権威サーバーが返した委任 NS RRset と、子の各権威サーバーが返した対象ゾーンの apex NS RRset をそれぞれ比較します。大文字小文字・末尾のドット・順序を無視した集合として一致を判定し、各親サーバーについて対象ゾーンの委任 NS RRset が応答にない場合は、そのサーバー名と欠落内容を対応づけて表示します。応答がないサーバーは比較から除外して応答数とともに表示します。子サーバー間で異なる NS 名は委任追跡ログ内で強調します。
@@ -54,6 +54,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 | `LAME_DELEGATION_NOT_MATCH` | 親子間で NS 情報または IP アドレスが一致しない |
 | `LAME_DELEGATION_NO_ZONE` | 対象ゾーンの権威 NS が応答にない、または追跡済みサーバーへの紹介が繰り返される |
 | `LAME_DELEGATION_NO_AUTHORITY_SOA` | 委任先が対象ゾーン名の SOA を AA=1 で返さない |
+| `LAME_DELEGATION_SOA_OWNER_MISMATCH` | SOA Owner が対象ゾーン名と一致しない |
 | `LAME_DELEGATION_SOA_MISMATCH` | 権威サーバー間で SOA 内容、シリアル番号、または TTL が一致しない |
 | `SOA_COMPARISON_INCOMPLETE` | SOA データが不足しており、権威サーバー間で比較できない |
 | `LAME_DELEGATION_NO_AUTHORITY_NS` | 委任応答の AUTHORITY セクションに NS レコードがない |
@@ -199,7 +200,7 @@ Content-Type: application/json
 | --- | --- |
 | `nsMatch` | `parentNs`、`childNs`（正規化・ソート済みの NS 名）、`cached` |
 | `glueMatch` | `nsName`、`parentIps`、`childIps`（解決できなかった場合は `null`） |
-| `soaMatch` | `zone`、`record`、`cached`、`comparisonStatus`、`comparedCount`、`totalCount`。SOA を確認できなかった場合は `failure`（`status`、`detail`）と、AA=1 の SOA が返らなかった場合の `authoritative`、`soaPresent` |
+| `soaMatch` | `zone`、SOA Owner の `owner` と `ownerMatch`、`record`（Owner を含む）、`cached`、`comparisonStatus`、`comparedCount`、`totalCount`。SOA を確認できなかった場合は `failure`（`status`、`detail`）と、`authoritative`、`soaPresent` |
 
 親の委任応答（`DELEGATED`）のログには、親の Glue を採用せず名前解決した NS 名について `nsAddressResolutions`（`nsName` と `resolvedIps`）が含まれます。`resolvedIps` は解決した IP アドレスの配列で、解決できなかった場合は空配列、送信数の上限で解決を試みなかった場合は `null` です。
 

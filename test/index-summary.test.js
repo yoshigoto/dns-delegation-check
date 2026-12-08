@@ -264,12 +264,31 @@ test('英語表示は切替 URL にドメインを引き継ぎ、概要と詳細
         context.translateDetail('ゾーン頂点探索中のエラー (192.0.2.1, qname: example.com, qtype: NS): TIMEOUT', 'NETWORK_ERROR'),
         'Zone apex discovery error (192.0.2.1, qname: example.com, qtype: NS): TIMEOUT'
     );
+    assert.equal(
+        context.translateDetail('SOA Owner is incorrect.', 'LAME_DELEGATION_SOA_OWNER_MISMATCH'),
+        'The SOA record owner name does not match the zone name.'
+    );
     assert.match(
         context.buildSoaMatchText({
             success: true, zone: 'example.com', comparisonStatus: 'MATCH', comparedCount: 2, totalCount: 2,
-            record: { mname: 'ns1.example.com', rname: 'hostmaster.example.com', serial: 42, refresh: 3600, retry: 600, expire: 1209600, minimum: 300, ttl: 1800 }
+            owner: 'example.com', ownerMatch: true,
+            record: { owner: 'example.com', mname: 'ns1.example.com', rname: 'hostmaster.example.com', serial: 42, refresh: 3600, retry: 600, expire: 1209600, minimum: 300, ttl: 1800 }
         }),
-        /SERIAL=42.*TTL=1800\n✅ SOA data, serial numbers, and TTLs match across 2 authoritative servers/s
+        /SOA Owner matches the zone name \(example\.com\).*\nSOA data: Owner=example\.com.*SERIAL=42.*TTL=1800\n✅ SOA data, serial numbers, and TTLs match across 2 authoritative servers/s
+    );
+    assert.match(
+        context.buildSoaMatchText({
+            success: false, zone: 'example.com', owner: 'other.example.com',
+            failure: { status: 'LAME_DELEGATION_SOA_OWNER_MISMATCH', detail: '' }
+        }),
+        /SOA Owner mismatch: expected example\.com, received other\.example\.com/
+    );
+    assert.match(
+        loadPage('ja').context.buildSoaMatchText({
+            success: false, zone: 'example.com', owner: 'other.example.com',
+            failure: { status: 'LAME_DELEGATION_SOA_OWNER_MISMATCH', detail: '' }
+        }),
+        /SOA Owner が対象ゾーン名と一致しません/
     );
     assert.match(
         context.buildSoaMatchText({

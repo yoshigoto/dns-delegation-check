@@ -272,6 +272,7 @@ function summarizeChildNsRrsets(traceLog) {
 function getSoaRecordData(record) {
     const data = record.data || {};
     return {
+        owner: normalizeDnsName(record.name),
         mname: normalizeDnsName(data.mname),
         rname: normalizeDnsName(data.rname),
         serial: data.serial ?? null,
@@ -863,12 +864,27 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             } else {
                 const soaIsAuthoritative = (soaRes.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0;
                 const soaRecord = (soaRes.answers || []).find(record =>
-                    record.type === 'SOA' && normalizeDnsName(record.name) === soaName
+                    record.type === 'SOA'
                 );
-                if (soaIsAuthoritative && soaRecord) {
+                const soaOwner = soaRecord ? normalizeDnsName(soaRecord.name) : null;
+                if (soaIsAuthoritative && soaRecord && soaOwner !== soaName) {
+                    soaFailureStatus = 'LAME_DELEGATION_SOA_OWNER_MISMATCH';
+                    soaFailureDetail = `SOA Owner ${soaOwner || '(不明)'} が対象ゾーン ${soaName} と一致しません。${soaCacheNote}`;
+                    logEntry.soaMatch = {
+                        success: false,
+                        zone: soaName,
+                        record: null,
+                        owner: soaOwner,
+                        ownerMatch: false,
+                        authoritative: true,
+                        soaPresent: true
+                    };
+                } else if (soaIsAuthoritative && soaRecord) {
                     logEntry.soaMatch = {
                         success: true,
                         zone: soaName,
+                        owner: soaOwner,
+                        ownerMatch: true,
                         record: getSoaRecordData(soaRecord)
                     };
                 } else {
@@ -876,6 +892,8 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
                     soaFailureDetail = `対象ゾーン ${soaName} の SOA が AA=1 で返りませんでした (AA: ${soaIsAuthoritative}, SOA: ${soaRecord ? 'あり' : 'なし'})。${soaCacheNote}`;
                     logEntry.soaMatch = {
                         success: false, zone: soaName, record: null,
+                        owner: soaOwner,
+                        ownerMatch: soaRecord ? soaOwner === soaName : null,
                         authoritative: soaIsAuthoritative, soaPresent: !!soaRecord
                     };
                 }
