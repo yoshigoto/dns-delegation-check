@@ -1071,27 +1071,27 @@ function buildSummary(
             target: 'panel-zone-apex'
         },
         {
-            label: isEnglish ? 'Delegated NS names across parent servers' : '親サーバー間の委任先 NS 名',
+            label: isEnglish ? 'Delegated NS RRset across parent servers' : '親サーバー間の委任 NS RRset',
             value: parentNsComparisonText,
             tone: parentNsMismatch || parentNsComparisonNeedsReview
                 ? 'warning' : parentNsComparison?.status === 'MATCH' ? 'success' : 'info',
             target: 'parent-ns-comparison'
         },
         {
-            label: isEnglish ? 'Child authoritative NS RRset' : '子の権威 NS RRset',
+            label: isEnglish ? 'Authoritative NS RRset across child servers' : '子サーバー間の権威 NS RRset',
             value: childNsComparisonText,
             tone: childNsMismatch || childNsComparisonNeedsReview
                 ? 'warning' : childNsComparison?.status === 'MATCH' ? 'success' : 'info',
             target: 'panel-trace'
         },
         {
-            label: isEnglish ? 'Parent vs child NS' : '親子 NS の一致',
+            label: isEnglish ? 'Parent-child NS RRset consistency' : '親子間の NS RRset 一致',
             value: nsCheck.text,
             tone: nsCheck.tone,
             target: 'panel-trace'
         },
         {
-            label: isEnglish ? 'NS addresses (glue / resolution)' : 'NS のアドレス（Glue・名前解決）',
+            label: isEnglish ? 'Delegation NS addresses (glue / resolution)' : '委任先 NS のアドレス（Glue・名前解決）',
             value: glueCheck.text,
             tone: glueCheck.tone,
             target: 'parent-address-comparison'
@@ -1103,14 +1103,14 @@ function buildSummary(
             target: 'parent-address-comparison'
         },
         {
-            label: isEnglish ? 'Authoritative SOA data / serial / TTL' : '権威 SOA 内容・シリアル・TTL',
+            label: isEnglish ? 'SOA data / serial / TTL across child servers' : '子サーバー間の権威 SOA 内容・シリアル・TTL',
             value: soaComparisonText,
             tone: soaMismatch || soaComparisonIncomplete
                 ? 'warning' : soaComparisonStatuses.has('MATCH') ? 'success' : 'info',
             target: 'panel-trace'
         },
         {
-            label: isEnglish ? 'Delegation issues' : '異常検出',
+            label: isEnglish ? 'Delegation issues' : '委任の異常',
             value: failureEntries.length > 0
                 ? (isEnglish ? `${failureEntries.length} issue(s)` : `${failureEntries.length} 件の委任異常`)
                 : (isEnglish ? 'None' : 'なし'),
