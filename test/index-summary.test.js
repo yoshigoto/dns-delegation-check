@@ -284,6 +284,14 @@ test('英語表示は切替 URL にドメインを引き継ぎ、概要と詳細
         /SOA Owner mismatch: expected example\.com, received other\.example\.com/
     );
     assert.match(
+        context.buildSoaMatchText({
+            success: false, zone: 'example.com', owner: 'other.example.com', ownerMatch: false,
+            record: { owner: 'other.example.com', mname: 'ns1.example.com', rname: 'hostmaster.example.com', serial: 42, refresh: 3600, retry: 600, expire: 1209600, minimum: 300, ttl: 1800 },
+            failure: { status: 'LAME_DELEGATION_SOA_OWNER_MISMATCH', detail: '' }
+        }),
+        /received other\.example\.com\.\nSOA data: Owner=other\.example\.com.*SERIAL=42.*TTL=1800/s
+    );
+    assert.match(
         loadPage('ja').context.buildSoaMatchText({
             success: false, zone: 'example.com', owner: 'other.example.com',
             failure: { status: 'LAME_DELEGATION_SOA_OWNER_MISMATCH', detail: '' }

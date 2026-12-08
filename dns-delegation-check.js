@@ -288,8 +288,10 @@ function summarizeSoaResponses(logs) {
     const soaLogs = logs.filter(log => log.soaMatch?.zone);
     if (soaLogs.length === 0) return;
 
+    // Owner 不一致のレコードは表示用に保持しているだけなので、比較対象から除外する
     const completeLogs = soaLogs.filter(({ soaMatch }) =>
         soaMatch.record &&
+        soaMatch.ownerMatch !== false &&
         ['mname', 'rname', 'serial', 'refresh', 'retry', 'expire', 'minimum', 'ttl']
             .every(field => soaMatch.record[field] !== null && soaMatch.record[field] !== '')
     );
@@ -872,7 +874,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
                     logEntry.soaMatch = {
                         success: false,
                         zone: soaName,
-                        record: null,
+                        record: getSoaRecordData(soaRecord),
                         owner: soaOwner,
                         ownerMatch: false,
                         authoritative: true,

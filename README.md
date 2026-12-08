@@ -200,7 +200,7 @@ Content-Type: application/json
 | --- | --- |
 | `nsMatch` | `parentNs`、`childNs`（正規化・ソート済みの NS 名）、`cached` |
 | `glueMatch` | `nsName`、`parentIps`、`childIps`（解決できなかった場合は `null`） |
-| `soaMatch` | `zone`、SOA Owner の `owner` と `ownerMatch`、`record`（Owner を含む）、`cached`、`comparisonStatus`、`comparedCount`、`totalCount`。SOA を確認できなかった場合は `failure`（`status`、`detail`）と、`authoritative`、`soaPresent` |
+| `soaMatch` | `zone`、SOA Owner の `owner` と `ownerMatch`、`record`（Owner を含む。Owner 不一致の場合も受信した内容を保持し、権威サーバー間の比較には含めない）、`cached`、`comparisonStatus`、`comparedCount`、`totalCount`。SOA を確認できなかった場合は `failure`（`status`、`detail`）と、`authoritative`、`soaPresent` |
 
 親の委任応答（`DELEGATED`）のログには、親の Glue を採用せず名前解決した NS 名について `nsAddressResolutions`（`nsName` と `resolvedIps`）が含まれます。`resolvedIps` は解決した IP アドレスの配列で、解決できなかった場合は空配列、送信数の上限で解決を試みなかった場合は `null` です。
 

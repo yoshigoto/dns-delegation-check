@@ -857,9 +857,10 @@ function buildSoaMatchText(soaMatch) {
     if (soaMatch.failure) {
         if (soaMatch.failure.status === 'LAME_DELEGATION_SOA_OWNER_MISMATCH') {
             const actualOwner = soaMatch.owner || (isEnglish ? '(unknown)' : '(不明)');
-            return isEnglish
+            const mismatchText = isEnglish
                 ? `⚠️ SOA Owner mismatch: expected ${soaMatch.zone}, received ${actualOwner}.${cachedNote}`
                 : `⚠️ SOA Owner が対象ゾーン名と一致しません (期待値: ${soaMatch.zone}, 実際: ${actualOwner})。${cachedNote}`;
+            return soaMatch.record ? `${mismatchText}\n${formatSoaRecordText(soaMatch.record)}` : mismatchText;
         }
         if (soaMatch.failure.status === 'LAME_DELEGATION_NO_AUTHORITY_SOA') {
             return isEnglish
