@@ -964,6 +964,17 @@ test('委任先は対象ゾーン名の SOA を AA=1 で返す必要がある', 
     assert.equal(wrongOwner[0].soaMatch.ownerMatch, false);
     assert.equal(wrongOwner[0].soaMatch.failure.status, 'LAME_DELEGATION_SOA_OWNER_MISMATCH');
 
+    const mixedOwners = await runTrace({
+        flags: 1024,
+        answers: [
+            { type: 'SOA', name: 'other.example.com', data: soaData },
+            { type: 'SOA', name: zone, data: soaData }
+        ]
+    });
+    assert.equal(mixedOwners[0].status, 'SUCCESS');
+    assert.equal(mixedOwners[0].soaMatch.ownerMatch, true);
+    assert.equal(mixedOwners[0].soaMatch.record.owner, zone);
+
     const nonAuthoritativeNs = await traceDomain(
         zone,
         [server],

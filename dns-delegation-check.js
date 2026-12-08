@@ -863,9 +863,8 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
                 logEntry.soaMatch = { success: false, zone: soaName, record: null };
             } else {
                 const soaIsAuthoritative = (soaRes.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0;
-                const soaRecord = (soaRes.answers || []).find(record =>
-                    record.type === 'SOA'
-                );
+                const soaRecords = (soaRes.answers || []).filter(record => record.type === 'SOA');
+                const soaRecord = soaRecords.find(record => normalizeDnsName(record.name) === soaName) || soaRecords[0];
                 const soaOwner = soaRecord ? normalizeDnsName(soaRecord.name) : null;
                 if (soaIsAuthoritative && soaRecord && soaOwner !== soaName) {
                     soaFailureStatus = 'LAME_DELEGATION_SOA_OWNER_MISMATCH';
