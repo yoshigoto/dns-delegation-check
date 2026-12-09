@@ -24,7 +24,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 - 委任先ごとに対象ゾーンの SOA を問い合わせ、AA フラグと SOA Owner が対象ゾーン名に一致することを確認し、権威サーバー間で SOA 内容・シリアル番号・TTL を比較
 - 親ゾーンの Glue と、NS ホスト名から解決した IP アドレスを比較
 - 親の権威サーバー間で委任 NS RRset を比較し、各サーバーの RRset と、不在・未応答をサーバー別に表示
-- 子の権威サーバー間でも対象ゾーンの NS RRset を比較し、不一致の NS 名を委任追跡ログで強調表示
+- 子の権威サーバー間でも対象ゾーンの NS RRset と SOA を比較し、「子の権威サーバー応答」パネルの「子サーバー間の NS 情報と SOA 情報の比較」に表示。親の委任になく子のサーバーだけが返す NS 名も名前解決して問い合わせ、比較対象に加えます（最大 16 NS 名）。不一致の NS 名は委任追跡ログでも強調表示
 - 委任の不一致、CNAME / DNAME、タイムアウト、通信エラーなどを診断結果として表示
 - ゾーン頂点探索と委任追跡の結果をツリー形式で表示。委任追跡ログでは、サーバーごとの検査結果（親子 NS・子の NS RRset・Glue・IP アドレス・SOA/AA）を 1 行のチップにまとめ、不一致のときだけ根拠を開いて表示
 - 「DNS委任の要点」に、親サーバー間の委任先 NS 名と Glue アドレスを別々に表示。前者は委任先 NS 名の集合、後者は同じ NS 名に対応する A/AAAA アドレスを親サーバー間で比較します。NS のアドレス（Glue の照合と名前解決の結果）、親子 NS・SOA、調査の完全性、所見も表示します。採用しなかった sibling glue などが解決結果と食い違う場合は、判定バナーは変えず、NS のアドレスの項目だけ警告にします
@@ -181,7 +181,7 @@ Content-Type: application/json
 {"domain":"example.com"}
 ```
 
-成功時は、ゾーン頂点探索ログ `zoneApexLog`、委任追跡ログ `traceLog`、親サーバーごとの応答 `parentGlueInfos`、および親サーバー間の委任 NS RRset 比較 `parentNsComparison` を含む JSON を返します。
+成功時は、ゾーン頂点探索ログ `zoneApexLog`、委任追跡ログ `traceLog`、親サーバーごとの応答 `parentGlueInfos`、親サーバー間の委任 NS RRset 比較 `parentNsComparison`、子サーバー間の NS RRset 比較 `childNsComparison`、子サーバー間の SOA 比較 `childSoaComparison` を含む JSON を返します。親の委任にない子のみの NS は、`childNsComparison.childOnlyNs` と、各サーバーの `childOnly: true` で示します。
 
 ```json
 {
@@ -189,6 +189,8 @@ Content-Type: application/json
   "parentDelegationUnavailable": false,
   "parentGlueInfos": [],
   "parentNsComparison": null,
+  "childNsComparison": null,
+  "childSoaComparison": null,
   "zoneApexLog": [],
   "traceLog": []
 }

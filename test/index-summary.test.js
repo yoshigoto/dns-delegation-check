@@ -375,7 +375,7 @@ test('親権威サーバーの応答パネルを区分見出し付きで表示�
     });
     const panels = target.children[0].children;
     assert.deepEqual(panels.map(panel => panel.children[0].textContent),
-        ['ゾーン頂点探索ログ', '委任追跡ログ', '親の権威サーバー応答']);
+        ['ゾーン頂点探索ログ', '委任追跡ログ', '親の権威サーバー応答', '子の権威サーバー応答']);
     const body = panels[2].children[1];
     const text = getElementText(body);
     for (const expected of ['ns.example.com (192.0.2.1)', 'child.example.com', '3600', 'IN', 'AAAA',
@@ -393,6 +393,59 @@ test('親権威サーバーの応答パネルを区分見出し付きで表示�
     ).children[0];
     assert.equal(unsafeNameCell.textContent, '<img src=x onerror=alert(1)>');
     assert.equal(unsafeNameCell.innerHTML, '');
+});
+
+test('子サーバー間の NS 情報と SOA 情報の比較に、親に登録のない子のみの NS を含めて表示する', () => {
+    const { buildDualLogView } = loadPageWithSearch();
+    const target = createElement();
+    const soa = serial => ({
+        owner: 'example.com', mname: 'ns1.example.com', rname: 'hostmaster.example.com', serial,
+        refresh: 3600, retry: 600, expire: 1209600, minimum: 300, ttl: 3600
+    });
+    const childNsComparison = {
+        status: 'MATCH',
+        queriedServerCount: 2,
+        respondingServerCount: 2,
+        groups: [{
+            nsNames: ['ns1.example.com', 'ns2.example.com'],
+            servers: [
+                { server: '192.0.2.1', serverName: 'ns1.example.com' },
+                { server: '192.0.2.2', serverName: 'ns2.example.com', childOnly: true }
+            ]
+        }],
+        missingServers: [],
+        unavailableServers: [],
+        differingNsNames: [],
+        childOnlyNs: [{ nsName: 'ns2.example.com', ips: ['192.0.2.2'] }, { nsName: 'ns3.example.com', ips: [] }]
+    };
+    const childSoaComparison = {
+        status: 'MISMATCH',
+        queriedServerCount: 2,
+        respondingServerCount: 2,
+        groups: [
+            { record: soa(1), servers: [{ server: '192.0.2.1', serverName: 'ns1.example.com' }] },
+            { record: soa(2), servers: [{ server: '192.0.2.2', serverName: 'ns2.example.com', childOnly: true }] }
+        ],
+        unavailableServers: []
+    };
+
+    buildDualLogView([], [], target, false, undefined, null, childNsComparison, childSoaComparison);
+
+    const panel = target.children[0].children[3];
+    assert.equal(panel.children[0].textContent, '子の権威サーバー応答');
+    const text = getElementText(panel.children[1]);
+    for (const expected of ['子サーバー間の NS 情報と SOA 情報の比較', '子サーバー間の権威 NS RRset は一致しました',
+        'ns2.example.com (192.0.2.2) [子のみ]', '親の委任になく', 'ns3.example.com: IP アドレスを取得できません',
+        '子サーバー間で SOA 内容、シリアル番号、TTL が一致しません', 'SERIAL=1', 'SERIAL=2']) {
+        assert.ok(text.includes(expected), expected);
+    }
+});
+
+test('子サーバーへ問い合わせていない場合は、子サーバー間の比較ができないことを示す', () => {
+    const { buildDualLogView } = loadPageWithSearch();
+    const target = createElement();
+    buildDualLogView([], [], target);
+    assert.match(getElementText(target.children[0].children[3].children[1]), /子の権威サーバーへ問い合わせていない/);
 });
 
 test('グルー情報は名前を最優先、内容を次の優先度で自然順にソートし、元の応答を変更しない', () => {
