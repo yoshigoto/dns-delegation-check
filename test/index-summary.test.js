@@ -612,20 +612,21 @@ test('子サーバーの NS と SOA を表で表示し、応答のないサー�
     const ok1 = { server: '192.0.2.1', serverName: 'ns1.example.com' };
     const ok2 = { server: '192.0.2.2', serverName: 'ns2.example.com', childOnly: true };
     const bad = { server: '192.0.2.3', serverName: 'ns3.example.com', error: 'UNEXPECTED_RESPONSE' };
+    const unresolved = { server: 'ns4.example.com', childOnly: true, error: 'LAME_DELEGATION_NO_NS_IP_ADDRESS' };
     renderChildComparison({
-        status: 'INCOMPLETE', queriedServerCount: 3, respondingServerCount: 2,
+        status: 'INCOMPLETE', queriedServerCount: 4, respondingServerCount: 2,
         groups: [{ nsNames: ['ns1.example.com', 'ns2.example.com'], servers: [ok1, ok2] }],
-        missingServers: [], unavailableServers: [bad], differingNsNames: [], childOnlyNs: []
+        missingServers: [], unavailableServers: [bad, unresolved], differingNsNames: [], childOnlyNs: []
     }, {
-        status: 'INCOMPLETE', queriedServerCount: 3, respondingServerCount: 2,
-        groups: [{ record: soa, servers: [ok1, ok2] }], unavailableServers: [bad]
+        status: 'INCOMPLETE', queriedServerCount: 4, respondingServerCount: 2,
+        groups: [{ record: soa, servers: [ok1, ok2] }], unavailableServers: [bad, unresolved]
     }, target);
 
     const tables = collectElements(target).filter(element => element.className === 'glue-table comparison-table');
     assert.equal(tables.length, 2);
     for (const table of tables) {
         const rows = table.children[1].children;
-        assert.equal(rows.length, 3);
+        assert.equal(rows.length, 4);
         // グループ共通の列 (RRset 番号と内容) は、そのグループのサーバー行数にまたがる
         assert.equal(rows[0].children[0].rowSpan, 2);
         assert.equal(rows[0].children[1].rowSpan, 2);
@@ -636,6 +637,9 @@ test('子サーバーの NS と SOA を表で表示し、応答のないサー�
         assert.ok(rows[0].children.every(cell => cell.className !== 'child-only'));
         assert.equal(rows[2].className, 'row-warn');
         assert.match(getElementText(rows[2]), /ns3\.example\.com.*192\.0\.2\.3.*いいえ.*UNEXPECTED_RESPONSE/s);
+        // IP アドレスを取得できない子のみの NS は、NS 名をサーバー列に、IP アドレス列は空欄にする
+        const unresolvedCells = rows[3].children.slice(2).map(cell => cell.children[0].textContent);
+        assert.deepEqual(unresolvedCells, ['ns4.example.com', '-', 'はい', 'LAME_DELEGATION_NO_NS_IP_ADDRESS']);
     }
     assert.match(getElementText(tables[1]), /SERIAL=7/);
 });

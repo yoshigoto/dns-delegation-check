@@ -1703,9 +1703,11 @@ function appendComparisonTable(box, groupHeaders, blocks, showChildOnly) {
                 block.cells.forEach(lines =>
                     row.appendChild(createCell(lines, block.servers.length, childOnly && block.servers.length === 1)));
             }
+            // IP アドレスを取得できなかった子のみの NS は、server に NS 名が入るため、サーバー列に表示する
+            const isAddress = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(entry.server.server) || entry.server.server.includes(':');
             const cells = [
-                [entry.server.serverName || '-'],
-                [entry.server.server],
+                [entry.server.serverName || (isAddress ? '-' : entry.server.server)],
+                [isAddress ? entry.server.server : '-'],
                 ...(showChildOnly ? [[entry.server.childOnly ? (isEnglish ? 'Yes' : 'はい') : (isEnglish ? 'No' : 'いいえ')]] : []),
                 [entry.status]
             ];
