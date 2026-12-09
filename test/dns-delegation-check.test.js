@@ -893,6 +893,45 @@ test('委任追跡の基本ステータスを判定する', async () => {
     assert.deepEqual(mismatch[0].nsMatch.childNs, ['ns2.child.example.com']);
 });
 
+test('親子の NS 照合は apex のレコードだけを重複のない集合として比較する', async t => {
+    const zone = 'child.example.com';
+    const server = '192.0.2.20';
+    const ns1 = `ns1.${zone}`;
+    const ns2 = `ns2.${zone}`;
+    const apexNs = data => ({ type: 'NS', name: `${zone.toUpperCase()}.`, data });
+    const subdomainNs = data => ({ type: 'NS', name: `sub.${zone}`, data });
+
+    for (const { title, parent, answers, expectedParent, expectedChild, success } of [
+        {
+            title: 'サブドメインの NS だけでは apex の NS を補えない',
+            parent: [ns1], answers: [subdomainNs(ns1)],
+            expectedParent: [ns1], expectedChild: [], success: false
+        },
+        {
+            title: '子の重複で親のみにある NS を見逃さない',
+            parent: [ns1, ns2], answers: [apexNs(ns1), apexNs(ns1)],
+            expectedParent: [ns1, ns2], expectedChild: [ns1], success: false
+        },
+        {
+            title: '順序・表記・重複が異なっても apex の集合が同じなら一致する',
+            parent: [ns2, ns1, `${ns2.toUpperCase()}.`],
+            answers: [apexNs(`${ns1.toUpperCase()}.`), apexNs(ns1), apexNs(ns2), subdomainNs(`other.${zone}`)],
+            expectedParent: [ns1, ns2], expectedChild: [ns1, ns2], success: true
+        }
+    ]) {
+        await t.test(title, async () => {
+            const [log] = await traceDomain(
+                zone, [server], new Map(), '192.0.2.10', 2, parent, {},
+                createTraceTestDependencies({ [server]: { flags: 1024, answers, authorities: [] } }), {}, zone
+            );
+            assert.equal(log.status, success ? 'SUCCESS' : 'LAME_DELEGATION_NOT_MATCH');
+            assert.equal(log.nsMatch.success, success);
+            assert.deepEqual(log.nsMatch.parentNs, expectedParent);
+            assert.deepEqual(log.nsMatch.childNs, expectedChild);
+        });
+    }
+});
+
 test('委任先は対象ゾーン名の SOA を AA=1 で返す必要がある', async () => {
     const zone = 'child.example.com';
     const server = '192.0.2.20';

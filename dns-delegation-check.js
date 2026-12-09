@@ -1091,44 +1091,23 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
 
         if (isAuthoritative && answers.length > 0) {
             logEntry.status = 'SUCCESS';
+            const apex = normalizeDnsName(domain);
             const childNsRrset = [...new Set(answers
-                .filter(record => record.type === 'NS' && normalizeDnsName(record.name) === normalizeDnsName(domain))
+                .filter(record => record.type === 'NS' && normalizeDnsName(record.name) === apex)
                 .map(record => normalizeDnsName(record.data)))].sort();
             if (currentDepth === 2) logEntry.childNsRrset = childNsRrset;
 
-            const childNSList = answers
-                .filter(r => r.type === 'NS' && hasParentChildRelationship(domain, r.name))
-                .map(r => normalizeDnsName(r.data));
-            const parentNSListNormalized = expectedNSList.map(ns => normalizeDnsName(ns));
-
-            if (childNSList.length > 0 && parentNSListNormalized.length > 0) {
-                const isMatch = childNSList.length === parentNSListNormalized.length &&
-                                childNSList.every(ns => parentNSListNormalized.includes(ns));
-
-                if (isMatch) {
-                    logEntry.nsMatch = {
-                        success: true,
-                        parentNs: [...parentNSListNormalized].sort(),
-                        childNs: [...childNSList].sort(),
-                        cached: !!res.isCached
-                    };
-                } else {
-                    logEntry.nsMatch = {
-                        success: false, 
-                        parentNs: [...parentNSListNormalized].sort(),
-                        childNs: [...childNSList].sort(),
-                        cached: !!res.isCached
-                    };
-                    logEntry.status = 'LAME_DELEGATION_NOT_MATCH';
-                }
-            } else if (childNSList.length === 0 && parentNSListNormalized.length > 0) {
+            const parentNsRrset = [...new Set(expectedNSList.map(ns => normalizeDnsName(ns)))].sort();
+            if (parentNsRrset.length > 0) {
+                const isMatch = childNsRrset.length === parentNsRrset.length &&
+                    childNsRrset.every((ns, index) => ns === parentNsRrset[index]);
                 logEntry.nsMatch = {
-                    success: false,
-                    parentNs: [...parentNSListNormalized].sort(),
-                    childNs: [],
+                    success: isMatch,
+                    parentNs: parentNsRrset,
+                    childNs: childNsRrset,
                     cached: !!res.isCached
                 };
-                logEntry.status = 'LAME_DELEGATION_NOT_MATCH';
+                if (!isMatch) logEntry.status = 'LAME_DELEGATION_NOT_MATCH';
             }
 
             const currentNSName = Object.keys(parentGlueMap).find(name => parentGlueMap[name].includes(serverIp));
