@@ -462,6 +462,28 @@ test('委任追跡ログでは、子のみが保持する NS のサーバーを�
     assert.doesNotMatch(getElementText(rootList.children[0]), /子のみが保持する NS 情報/);
 });
 
+test('IP アドレス形式の NS 名を RFC 違反として、子の権威サーバーと同列に表示する', () => {
+    for (const [lang, expected] of [
+        ['ja', ['RFC 違反: IP アドレス形式の NS 名']],
+        ['en', ['RFC violation: NS name in IP address format']]
+    ]) {
+        const { context } = loadPage(lang);
+        const target = createElement();
+        context.renderLogTree([
+            { server: '192.0.2.20', parent: null, status: 'SUCCESS', childOnly: true },
+            { server: '192.0.2.50', parent: null, status: 'LAME_DELEGATION_INVALID_NS_NAME', detail: 'x', childOnly: true }
+        ], target);
+        const rootList = target.children[0].children[0];
+        assert.equal(rootList.children.length, 1);
+        const rows = rootList.children[0].children[1].children;
+        assert.equal(rows.length, 2);
+        const text = getElementText(rows[1]);
+        for (const item of expected) assert.ok(text.includes(item), item);
+        assert.ok(collectElements(rows[1]).some(element => String(element.className).includes('LAME-bg') ||
+            String(element.className).includes('LAME-border')));
+    }
+});
+
 test('子サーバーへ問い合わせていない場合は、子サーバー間の比較ができないことを示す', () => {
     const { buildDualLogView } = loadPageWithSearch();
     const target = createElement();

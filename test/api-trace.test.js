@@ -217,7 +217,8 @@ test('POST /api/trace は正常な委任を HTTP 200 と所定の JSON で返す
             missingServers: [],
             unavailableServers: [],
             differingNsNames: [],
-            childOnlyNs: []
+            childOnlyNs: [],
+            invalidNsNames: []
         });
         assert.deepEqual(body.childSoaComparison.status, 'SINGLE_SERVER');
 
@@ -308,6 +309,23 @@ test('POST /api/trace は子の権威サーバーだけが返す NS 名のサー
         assert.equal(childOnlyLog.childOnly, true);
         assert.equal(childOnlyLog.nsMatch.success, false);
         assert.equal(body.traceLog.find(log => log.server === childIP).soaMatch.comparisonStatus, 'MISMATCH');
+    });
+});
+
+test('POST /api/trace は IP アドレス形式の子の NS 名を RFC 違反として返し、問い合わせない', async t => {
+    const rrset = ['192.0.2.50', 'ns1.example.com', 'ns2.example.com'];
+    const fixture = createDnsFixture({ childRrsets: [rrset, rrset] });
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.deepEqual(body.childNsComparison.invalidNsNames, ['192.0.2.50']);
+        assert.deepEqual(body.childNsComparison.childOnlyNs, []);
+        assert.equal(body.childNsComparison.queriedServerCount, 2);
+        const invalid = body.traceLog.find(log => log.server === '192.0.2.50');
+        assert.equal(invalid.status, 'LAME_DELEGATION_INVALID_NS_NAME');
+        assert.equal(invalid.childOnly, true);
+        assert.equal(invalid.parent, null);
+        assert.deepEqual(fixture.resolutions.map(({ name }) => name), ['a.root-servers.net']);
+        assert.ok(fixture.queries.every(query => query.name !== '192.0.2.50' && query.serverIP !== '192.0.2.50'));
     });
 });
 
