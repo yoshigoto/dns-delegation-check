@@ -7,7 +7,48 @@ import {
     createQueryBudget, isPublicDnsServerAddress, queryDirectlyUDP,
     resolveHostnameIPv4Self, resolveServerIPs
 } from 'dns-self-resolver';
-import { traceDomain } from '../dns-delegation-check.js';
+import { getZoneApex, traceDomain } from '../dns-delegation-check.js';
+
+test('NS 名の解決で権威否定応答、探索失敗、CNAME の根拠を保持する', async t => {
+    const zone = 'example';
+    const nsName = 'ns.example.net';
+    const canonicalName = 'target.example.net';
+    const root = '192.0.2.1';
+    const child = '192.0.2.20';
+    const referral = { flags: 0, answers: [], authorities: [{ type: 'NS', name: zone, data: nsName }] };
+    const authoritative = (rcode, answers = []) => ({ rcode, flags: 1024, answers });
+    const timeout = { error: 'TIMEOUT' };
+    const cases = [
+        ['NXDOMAIN', () => authoritative('NXDOMAIN'), []],
+        ['NODATA', () => authoritative('NOERROR'), []],
+        ['FAILED', type => type === 'A' ? authoritative('NOERROR') : timeout, []],
+        ['FAILED', () => ({ rcode: 'NXDOMAIN', flags: 0 }), []],
+        ['CNAME', () => authoritative('NOERROR', [{ type: 'CNAME', name: nsName, data: canonicalName }]), [child]]
+    ];
+
+    for (const [status, answer, resolvedIps] of cases) {
+        await t.test(status, async () => {
+            const dependencies = {
+                rootServers: [root],
+                resolveServerIPs: (name, options) => name === 'a.root-servers.net' ? [root] : resolveServerIPs(name, options),
+                queryDirectlyUDP: async (name, ip, cache, type) => {
+                    if (ip === root && name === zone && type === 'NS') return referral;
+                    if (ip === root && name === nsName) return answer(type);
+                    if (ip === root && name === canonicalName) {
+                        return authoritative('NOERROR', type === 'A' ? [{ type, name, data: child }] : []);
+                    }
+                    assert.deepEqual([ip, name], [child, zone]);
+                    return authoritative('NOERROR', type === 'NS' ? [{ type, name, data: nsName }] : []);
+                }
+            };
+            const expected = { nsName, resolvedIps, status, ...(status === 'CNAME' ? { canonicalName } : {}) };
+            const exploration = await getZoneApex(zone, new Map(), dependencies);
+            assert.deepEqual(exploration.explorationLogs.find(log => log.status === 'FOLLOW_DELEGATION').nsAddressResolutions, [expected]);
+            const trace = await traceDomain(zone, [root], new Map(), null, 1, [], {}, dependencies);
+            assert.deepEqual(trace[0].nsAddressResolutions, [expected]);
+        });
+    }
+});
 
 test('固定依存先は非公開のみのNS回答を再利用し診断結果も維持する', async () => {
     let queries = 0;

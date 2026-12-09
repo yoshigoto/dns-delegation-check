@@ -1186,6 +1186,32 @@ test('親の Glue がない場合は名前解決の結果に応じた表示に�
     }
 });
 
+test('ゾーン頂点探索の NS 名前解決の原因を日英で区別して表示する', () => {
+    const failures = [
+        { nsName: 'absent.example.net', resolvedIps: [], status: 'NXDOMAIN' },
+        { nsName: 'nodata.example.net', resolvedIps: [], status: 'NODATA' },
+        { nsName: 'failed.example.net', resolvedIps: [], status: 'FAILED' }
+    ];
+    const aliases = [{
+        nsName: 'alias.example.net', resolvedIps: ['192.0.2.1'], status: 'CNAME', canonicalName: 'target.example.net'
+    }];
+    const resolutions = [...failures, ...aliases];
+    const infos = [{ nsRrset: resolutions.map(result => result.nsName), records: [] }];
+    for (const [lang, nodata, failed] of [
+        ['ja', /A・AAAA ともに権威 NODATA/, /NS 名の探索に失敗/],
+        ['en', /Authoritative NODATA for both A and AAAA/, /NS lookup failed/]
+    ]) {
+        const { context } = loadPage(lang);
+        const target = createElement();
+        context.renderGlueInfo([], target, false, [{ nsAddressResolutions: resolutions }], infos);
+        const text = getElementText(target);
+        assert.match(text, /NXDOMAIN/);
+        assert.match(text, nodata);
+        assert.match(text, failed);
+        assert.match(text, /CNAME → target\.example\.net \(192\.0\.2\.1\)/);
+    }
+});
+
 test('名前解決の未実施を失敗と区別し、後から得た結果を優先する', () => {
     for (const [lang, label, summary] of [
         ['ja', '未実施', '2 件: 未実施 2'],
