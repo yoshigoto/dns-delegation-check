@@ -208,6 +208,8 @@ Content-Type: application/json
 
 親の Glue を採用せず名前解決した NS 名について、ゾーン頂点探索と委任追跡のログには `nsAddressResolutions`（`nsName`、`resolvedIps`、`status`、CNAME の場合は `canonicalName`）が含まれます。アドレス照合表とログでは、権威 `NXDOMAIN`、A・AAAA ともに権威 `NODATA`、その他の探索失敗（`FAILED`）、別名（`CNAME`）を区別します。別名は参照先を表示し、取得できたアドレスを使う既存の追跡動作は維持します。`resolvedIps` は解決した IP アドレスの配列で、未取得なら空配列、送信数の上限で未実施（`SKIPPED`）なら `null` です。
 
+名前解決で見つかった CNAME は AA=0 でも表示し、別の親サーバーで Glue を採用した場合も Glue の判定と別に表示します。A・AAAA の両方が確定し、TTL を確認できた解決結果は、診断情報とともに TTL の範囲内で別の検査にも再利用します。
+
 ゾーン頂点探索ログ `zoneApexLog` の各項目には、そのとき調べていた名前 `qname` が含まれます（`ZONE_APEX_FOUND` では確定したゾーン頂点）。画面は、これを使って探索の流れを名前ごとにまとめます。
 
 | HTTP ステータス | 発生条件 |

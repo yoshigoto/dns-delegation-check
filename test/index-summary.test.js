@@ -1212,6 +1212,24 @@ test('ゾーン頂点探索の NS 名前解決の原因を日英で区別して�
     }
 });
 
+test('別の親サーバーで Glue を採用しても CNAME の警告を保持する', () => {
+    const nsName = 'alias.example.net';
+    const { context } = loadPage('ja');
+    const infos = [{ nsRrset: [nsName], records: [{ name: nsName, type: 'A', data: '192.0.2.1' }] }];
+    const [row] = context.buildNsAddressRows(infos, [
+        { glueMatch: { nsName, status: 'MATCH', success: true, childIps: ['192.0.2.1'] } },
+        { nsAddressResolutions: [{ nsName, status: 'CNAME', canonicalName: 'target.example.net', resolvedIps: ['192.0.2.2'] }] }
+    ]);
+    assert.equal(row.status, 'MATCH');
+    assert.deepEqual([...row.ips], ['192.0.2.1']);
+    const target = createElement();
+    context.renderParentChildComparison([row], target);
+    assert.match(getElementText(target), /CNAME → target\.example\.net \(192\.0\.2\.2\)/);
+    const summary = context.summarizeNsAddressRows([row]);
+    assert.match(summary.text, /CNAME 1/);
+    assert.equal(summary.tone, 'warning');
+});
+
 test('名前解決の未実施を失敗と区別し、後から得た結果を優先する', () => {
     for (const [lang, label, summary] of [
         ['ja', '未実施', '2 件: 未実施 2'],

@@ -2156,10 +2156,14 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison) {
             child.failed = true;
         }
     });
+    const aliasesByName = new Map();
     // glue を採用せず名前解決した NS 名は、解決結果を親の Glue（あれば）と比べる
     traceLog.forEach(item => (item.nsAddressResolutions || []).forEach(resolution => {
         const { resolvedIps, status } = resolution;
         const name = normalize(resolution.nsName);
+        if (status === 'CNAME' && !aliasesByName.has(name)) {
+            aliasesByName.set(name, nsResolutionDetail(resolution));
+        }
         if (childByName.has(name) && !childByName.get(name).skipped) return;
         if (resolvedIps === null) {
             childByName.set(name, { ips: new Set(), skipped: true });
@@ -2169,7 +2173,6 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison) {
         const glueAddresses = glueByName.get(name);
         childByName.set(name, {
             ips,
-            resolution,
             failureStatus: ['NXDOMAIN', 'NODATA', 'FAILED'].includes(status) ? status : '',
             unresolved: ips.size === 0,
             failed: ips.size > 0 && !!glueAddresses &&
@@ -2207,7 +2210,7 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison) {
             glueServerCount,
             glueInconsistent: glue.some(({ count }) => count < glueServerCount),
             ips: child ? [...child.ips].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })) : [],
-            ...(child?.resolution?.status === 'CNAME' ? { aliasDetail: nsResolutionDetail(child.resolution) } : {}),
+            ...(aliasesByName.has(name) ? { aliasDetail: aliasesByName.get(name) } : {}),
             status
         };
     });

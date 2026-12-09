@@ -14,6 +14,11 @@ import {
     classifyReferralAddressRecords,
     getReferralNameserverCandidates,
     isValidReferral,
+    createDnsResponseCache,
+    getCacheEntry,
+    setCacheEntry,
+    NAMESERVER_IP_CACHE_TTL,
+    NAMESERVER_NEGATIVE_CACHE_TTL,
     createQueryBudget,
     queryDirectlyUDP,
     resolveServerIPs
@@ -73,7 +78,9 @@ function createApp({ queryDirectlyUDP: queryUDP = queryDirectlyUDP, resolveServe
             : indexHtml;
         res.type('html').send(html);
     });
-    const dnsDependencies = { queryDirectlyUDP: queryUDP, resolveServerIPs: resolveIPs };
+    const dnsDependencies = {
+        queryDirectlyUDP: queryUDP, resolveServerIPs: resolveIPs, nsAddressCache: createDnsResponseCache()
+    };
     app.post('/api/trace', (req, res) => handleTrace(req, res, dnsDependencies));
 
     // 不正な JSON 等でスタックトレースを含む既定のエラーページを返さない。
@@ -378,7 +385,7 @@ async function traceChildOnlyServers(zoneApex, traceLog, parentNsComparison, dns
     const resolutions = await Promise.all(targetNames.map(nsName =>
         resolveNsAddress(nsName, resolveIPs, resolverDependencies)));
     for (const { nsName, resolvedIps, status, canonicalName } of resolutions) {
-        const ips = (resolvedIps || []).sort();
+        const ips = [...(resolvedIps || [])].sort();
         childOnlyNs.push({ nsName, ips, status, ...(canonicalName ? { canonicalName } : {}) });
         if (ips.length === 0) {
             logs.push(isQueryBudgetExhausted(dependencies)
@@ -571,37 +578,68 @@ function createResolverDependencies(dependencies, dnsResponseCache, queryUDP) {
 }
 
 async function resolveNsAddress(nsName, resolveIPs, dependencies) {
+    const { nsAddressCache, signal } = dependencies;
+    const cached = nsAddressCache && getCacheEntry(nsAddressCache, nsName);
+    if (cached && !signal?.aborted) return cached;
     if (isQueryBudgetExhausted(dependencies)) return { nsName, resolvedIps: null, status: 'SKIPPED' };
 
     const evidence = new Map();
+    const families = new Map(['A', 'AAAA'].map(type => [type, { name: nsName, complete: false }]));
+    const startedAt = Date.now();
+    let ttlMs = NAMESERVER_IP_CACHE_TTL;
+    const trackTtl = (response, ...ttls) => {
+        if (response.isCached || ttls.some(ttl => !Number.isFinite(ttl) || ttl < 0)) ttlMs = 0;
+        else ttlMs = Math.min(ttlMs, ...ttls.map(ttl => ttl * 1000));
+    };
     const resolved = await resolveIPs(nsName, {
         ...dependencies,
-        // 集約済みのアドレスキャッシュには根拠がない。DNS 応答キャッシュは共有したまま、解決単位で観測する。
+        // アドレスだけのキャッシュは診断の根拠を保持しないため、診断結果をアドレスと一緒に再利用する。
         cacheScope: undefined,
         queryDirectlyUDP: async (name, ip, cache, type, options) => {
             const response = await dependencies.queryDirectlyUDP(name, ip, cache, type, options);
-            if (normalizeDnsName(name) !== nsName || !['A', 'AAAA'].includes(type) ||
-                !response || response.error || !(response.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) ||
+            const family = families.get(type);
+            const qname = normalizeDnsName(name);
+            if (!family || family.complete || family.name !== qname || !response || response.error ||
                 !['NOERROR', 'NXDOMAIN'].includes(response.rcode ?? 'NOERROR')) return response;
 
             const answers = response.answers || [];
-            const exact = answers.filter(record => normalizeDnsName(record.name) === nsName);
+            const exact = answers.filter(record => normalizeDnsName(record.name) === qname);
+            const addresses = exact.filter(record => record.type === type);
             const alias = exact.find(record => record.type === 'CNAME');
-            if (alias) evidence.set(type, { status: 'CNAME', target: normalizeDnsName(alias.data) });
-            else if (exact.some(record => record.type === type)) evidence.set(type, { status: 'RESOLVED' });
-            else if (answers.length === 0) evidence.set(type, { status: response.rcode === 'NXDOMAIN' ? 'NXDOMAIN' : 'NODATA' });
+            if (addresses.length > 0) {
+                family.complete = true;
+                trackTtl(response, ...addresses.map(record => record.ttl));
+                if (qname === nsName) evidence.set(type, { status: 'RESOLVED' });
+            } else if (alias) {
+                const target = normalizeDnsName(alias.data);
+                if (qname === nsName) evidence.set(type, { status: 'CNAME', target });
+                family.name = target;
+                trackTtl(response, alias.ttl);
+            } else if (answers.length === 0 && (response.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024))) {
+                const soa = (response.authorities || []).find(record =>
+                    record.type === 'SOA' && isSubdomainOrEqual(qname, record.name));
+                family.complete = true;
+                ttlMs = Math.min(ttlMs, NAMESERVER_NEGATIVE_CACHE_TTL);
+                trackTtl(response, soa?.ttl, soa?.data?.minimum);
+                if (qname === nsName) evidence.set(type, { status: response.rcode === 'NXDOMAIN' ? 'NXDOMAIN' : 'NODATA' });
+            }
             return response;
         }
     });
     const resolvedIps = [...new Set((resolved || []).filter(Boolean))];
     const results = [...evidence.values()];
     const alias = results.find(result => result.status === 'CNAME' && result.target);
-    if (alias) return { nsName, resolvedIps, status: 'CNAME', canonicalName: alias.target };
-    const status = resolvedIps.length > 0 ? 'RESOLVED'
+    const status = alias ? 'CNAME' : resolvedIps.length > 0 ? 'RESOLVED'
         : results.length === 2 && results.every(result => result.status === 'NODATA') ? 'NODATA'
             : results.length > 0 && results.every(result => result.status === 'NXDOMAIN') ? 'NXDOMAIN'
                 : 'FAILED';
-    return { nsName, resolvedIps, status };
+    const result = { nsName, resolvedIps, status, ...(alias ? { canonicalName: alias.target } : {}) };
+    const remainingTtl = ttlMs - (Date.now() - startedAt);
+    if (nsAddressCache && remainingTtl > 0 && !signal?.aborted && !isQueryBudgetExhausted(dependencies) &&
+        status !== 'FAILED' && [...families.values()].every(family => family.complete)) {
+        setCacheEntry(nsAddressCache, nsName, result, remainingTtl);
+    }
+    return result;
 }
 
 // 宛先として許可されない NS アドレスを除外し、1 referral あたりの追跡数を制限する。
