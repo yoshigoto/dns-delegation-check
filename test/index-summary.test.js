@@ -380,7 +380,7 @@ test('親権威サーバーの応答パネルを区分見出し付きで表示�
     const text = getElementText(body);
     for (const expected of ['ns.example.com (192.0.2.1)', 'child.example.com', '3600', 'IN', 'AAAA',
         '192.0.2.10', '2001:db8::1', 'in-domain', 'sibling domain', 'unrelated', '分類対象外',
-        '{"value":"test"}', '親サーバー間の委任先 NS 名', 'ADDITIONAL SECTION（Glue）', 'RRset 1: [ns.child.example.com]']) {
+        '{"value":"test"}', '親サーバー間の委任先 NS 名', 'ADDITIONAL SECTION（Glue）', '権威サーバー', 'ステータス', 'ns.child.example.com']) {
         assert.ok(text.includes(expected), expected);
     }
     assert.ok(text.includes('SECOND_SERVER'));
@@ -435,7 +435,7 @@ test('子サーバー間の NS 情報と SOA 情報の比較に、親に登録�
     assert.equal(panel.children[0].textContent, '子の権威サーバー応答');
     const text = getElementText(panel.children[1]);
     for (const expected of ['子サーバー間の NS 情報と SOA 情報の比較', '子サーバー間の権威 NS RRset は一致しました',
-        'ns2.example.com (192.0.2.2) [子のみ]', '親の委任になく', 'ns3.example.com: IP アドレスを取得できません',
+        '子のみ', '親の委任になく', 'ns3.example.com: IP アドレスを取得できません',
         '子サーバー間で SOA 内容、シリアル番号、TTL が一致しません', 'SERIAL=1', 'SERIAL=2']) {
         assert.ok(text.includes(expected), expected);
     }
@@ -559,10 +559,16 @@ test('親権威サーバー別の委任 NS RRset と不一致グループを表�
 
     const text = getElementText(target);
     assert.match(text, /委任 NS RRset が一致しません/);
-    assert.match(text, /ns1\.parent\.example \(192\.0\.2\.1\)/);
-    assert.match(text, /ns2\.parent\.example \(192\.0\.2\.2\)/);
-    assert.match(text, /ns2\.child\.example/);
-    assert.match(text, /ns3\.child\.example/);
+    // 比較表ではサーバー名と IP アドレスを別のセルに表示し、RRset ごとに行をまとめる
+    const comparisonTable = collectElements(target).find(element => element.className === 'glue-table comparison-table');
+    const rows = comparisonTable.children[1].children;
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows[0].children.slice(2).map(cell => cell.children[0].textContent),
+        ['ns1.parent.example', '192.0.2.1', '応答あり']);
+    assert.deepEqual(rows[1].children.slice(2).map(cell => cell.children[0].textContent),
+        ['ns2.parent.example', '192.0.2.2', '応答あり']);
+    assert.deepEqual(rows[0].children[1].children.map(div => div.textContent), ['ns1.child.example', 'ns2.child.example']);
+    assert.deepEqual(rows[1].children[1].children.map(div => div.textContent), ['ns1.child.example', 'ns3.child.example']);
     // 内容が同一の親サーバーは 1 つの表にまとめ、RRset は比較結果にだけ表示する
     const sections = collectElements(target).filter(element => element.className === 'glue-server');
     assert.equal(sections.length, 1);
@@ -591,24 +597,65 @@ test('委任 NS RRset がない親サーバーごとに対象ゾーンと欠落�
     };
     const japaneseTarget = createElement();
     loadPageWithSearch().renderGlueInfo([], japaneseTarget, false, [], infos, comparison);
-    const japaneseText = getElementText(japaneseTarget);
-    assert.match(japaneseText, /ns1\.parent\.example \(192\.0\.2\.1\) の応答に対象ゾーン child\.example の委任 NS RRset がありません/);
-    assert.match(japaneseText, /ns2\.parent\.example \(192\.0\.2\.2\) の応答に対象ゾーン child\.example の委任 NS RRset がありません/);
-    const japaneseList = japaneseTarget.children[2].children.find(child =>
-        child.className === 'missing-ns-rrset-list'
-    );
-    assert.equal(japaneseList.children.length, 2);
+    const japaneseRows = collectElements(japaneseTarget).filter(element => element.className === 'row-warn');
+    assert.equal(japaneseRows.length, 2);
+    assert.match(getElementText(japaneseRows[0]), /ns1\.parent\.example.*192\.0\.2\.1.*対象ゾーン child\.example の委任 NS RRset なし/s);
+    assert.match(getElementText(japaneseRows[1]), /ns2\.parent\.example.*192\.0\.2\.2.*対象ゾーン child\.example の委任 NS RRset なし/s);
 
     const { context: english } = loadPage('en');
     const englishTarget = createElement();
     english.renderGlueInfo([], englishTarget, false, [], infos, comparison);
-    const englishText = getElementText(englishTarget);
-    assert.match(englishText, /No delegation NS RRset for child\.example in response from ns1\.parent\.example \(192\.0\.2\.1\)/);
-    assert.match(englishText, /No delegation NS RRset for child\.example in response from ns2\.parent\.example \(192\.0\.2\.2\)/);
-    const englishList = englishTarget.children[2].children.find(child =>
-        child.className === 'missing-ns-rrset-list'
-    );
-    assert.equal(englishList.children.length, 2);
+    const englishRows = collectElements(englishTarget).filter(element => element.className === 'row-warn');
+    assert.equal(englishRows.length, 2);
+    assert.match(getElementText(englishRows[0]), /ns1\.parent\.example.*192\.0\.2\.1.*No delegation NS RRset for child\.example/s);
+    assert.match(getElementText(englishRows[1]), /ns2\.parent\.example.*192\.0\.2\.2.*No delegation NS RRset for child\.example/s);
+});
+
+test('子サーバーの NS と SOA を表で表示し、応答のないサーバーはステータス付きで 1 行ずつ示す', () => {
+    const { renderChildComparison } = loadPage('ja').context;
+    const target = createElement();
+    const soa = { owner: 'example.com', mname: 'ns1.example.com', rname: 'hostmaster.example.com', serial: 7, ttl: 3600 };
+    const ok1 = { server: '192.0.2.1', serverName: 'ns1.example.com' };
+    const ok2 = { server: '192.0.2.2', serverName: 'ns2.example.com', childOnly: true };
+    const bad = { server: '192.0.2.3', serverName: 'ns3.example.com', error: 'UNEXPECTED_RESPONSE' };
+    const unresolved = { server: 'ns4.example.com', childOnly: true, error: 'LAME_DELEGATION_NO_NS_IP_ADDRESS' };
+    renderChildComparison({
+        status: 'INCOMPLETE', queriedServerCount: 4, respondingServerCount: 2,
+        groups: [{ nsNames: ['ns1.example.com', 'ns2.example.com'], servers: [ok1, ok2] }],
+        missingServers: [], unavailableServers: [bad, unresolved], differingNsNames: [], childOnlyNs: []
+    }, {
+        status: 'INCOMPLETE', queriedServerCount: 4, respondingServerCount: 2,
+        groups: [{ record: soa, servers: [ok1, ok2] }], unavailableServers: [bad, unresolved]
+    }, target);
+
+    const tables = collectElements(target).filter(element => element.className === 'glue-table comparison-table');
+    assert.equal(tables.length, 2);
+    for (const table of tables) {
+        const rows = table.children[1].children;
+        assert.equal(rows.length, 4);
+        // グループ共通の列 (RRset 番号と内容) は、そのグループのサーバー行数にまたがる
+        assert.equal(rows[0].children[0].rowSpan, 2);
+        assert.equal(rows[0].children[1].rowSpan, 2);
+        assert.equal(rows[1].children.length, 4);
+        assert.match(getElementText(rows[1]), /ns2\.example\.com.*192\.0\.2\.2.*はい/s);
+        // 子のみのサーバーの列だけが色付き (グループ共通の列は対象外)
+        assert.ok(rows[1].children.every(cell => cell.className === 'child-only'));
+        assert.ok(rows[0].children.every(cell => cell.className !== 'child-only'));
+        assert.equal(rows[2].className, 'row-warn');
+        assert.match(getElementText(rows[2]), /ns3\.example\.com.*192\.0\.2\.3.*いいえ.*UNEXPECTED_RESPONSE/s);
+        // IP アドレスを取得できない子のみの NS は、NS 名をサーバー列に、IP アドレス列は空欄にする
+        const unresolvedCells = rows[3].children.slice(2).map(cell => cell.children[0].textContent);
+        assert.deepEqual(unresolvedCells, ['ns4.example.com', '-', 'はい', 'LAME_DELEGATION_NO_NS_IP_ADDRESS']);
+    }
+    assert.match(getElementText(tables[1]), /SERIAL=7/);
+
+    const incompleteTarget = createElement();
+    renderChildComparison(null, {
+        status: 'INCOMPLETE', queriedServerCount: 1, respondingServerCount: 1,
+        groups: [{ record: { ...soa, refresh: null }, complete: false, servers: [ok1] }], unavailableServers: []
+    }, incompleteTarget);
+    const incompleteRow = collectElements(incompleteTarget).find(element => element.className === 'row-warn');
+    assert.match(getElementText(incompleteRow), /SOA 不完全/);
 });
 
 test('空の ADDITIONAL と取得不能を区別し、後続サーバーのレコードも表示する', () => {
