@@ -206,7 +206,13 @@ Content-Type: application/json
 | `glueMatch` | `nsName`、`parentIps`、`childIps`（比較できた権威 A/AAAA のみ。両方とも比較不能なら `null`）、`status`（`MATCH`、`MISMATCH`、`INCOMPLETE`、`MISMATCH_INCOMPLETE`）、`records`（A/AAAA 別のアドレス、判定、比較不能の `error` または権威否定応答の `negative`） |
 | `soaMatch` | `zone`、SOA Owner の `owner` と `ownerMatch`、`record`（Owner を含む。Owner 不一致の場合も受信した内容を保持し、権威サーバー間の比較には含めない）、`cached`、`comparisonStatus`、`comparedCount`、`totalCount`。SOA を確認できなかった場合は `failure`（`status`、`detail`）と、`authoritative`、`soaPresent` |
 
-親の委任応答（`DELEGATED`）のログには、親の Glue を採用せず名前解決した NS 名について `nsAddressResolutions`（`nsName` と `resolvedIps`）が含まれます。`resolvedIps` は解決した IP アドレスの配列で、解決できなかった場合は空配列、送信数の上限で解決を試みなかった場合は `null` です。
+親の Glue を採用せず名前解決した NS 名について、ゾーン頂点探索と委任追跡のログには `nsAddressResolutions`（`nsName`、`resolvedIps`、`status`、CNAME の場合は `canonicalName`）が含まれます。アドレス照合表とログでは、権威 `NXDOMAIN`、A・AAAA ともに権威 `NODATA`、その他の探索失敗（`FAILED`）、別名（`CNAME`）を区別します。別名は参照先を表示し、取得できたアドレスを使う既存の追跡動作は維持します。`resolvedIps` は解決した IP アドレスの配列で、未取得なら空配列、送信数の上限で未実施（`SKIPPED`）なら `null` です。
+
+名前解決で見つかった CNAME は AA=0 でも表示し、別の親サーバーで Glue を採用した場合も Glue の判定と別に表示します。A・AAAA の両方が確定し、TTL を確認できた解決結果は、診断情報とともに TTL の範囲内で別の検査にも再利用します。
+
+アドレス照合には対象ゾーンの委任で得た名前解決結果だけを使用します。委任追跡で Glue を採用した NS 名（`traceLog` の `adoptedGlueNsNames`）は、子の権威応答が得られなくても、ゾーン頂点探索中の名前解決結果で代用しません。照合に使わない結果からも、CNAME や循環依存の警告は表示します。
+
+NS 名の解決で循環依存を観測した場合は、`nsAddressResolutions` または `childNsComparison.childOnlyNs` に `circularDependencies`（経路ごとの `{ zone, nsName }` の配列）を追加します。画面には経路と、アドレスを取得できたかどうかを表示します。観測した経路だけが対象で、Glue や先に成功した候補があれば循環は観測されないことがあります。循環を観測した結果は、経路を次回の検査で確認し直すため、検査間ではキャッシュしません。
 
 ゾーン頂点探索ログ `zoneApexLog` の各項目には、そのとき調べていた名前 `qname` が含まれます（`ZONE_APEX_FOUND` では確定したゾーン頂点）。画面は、これを使って探索の流れを名前ごとにまとめます。
 

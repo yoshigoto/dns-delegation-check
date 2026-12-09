@@ -165,6 +165,8 @@ test('POST /api/trace は正常な委任を HTTP 200 と所定の JSON で返す
         ]);
         assert.deepEqual(body.zoneApexLog.map(log => log.qname), ['com', 'example.com', 'example.com']);
         assert.deepEqual(body.traceLog.map(log => log.status), ['DELEGATED', 'SUCCESS']);
+        assert.equal(body.traceLog[0].delegatedZone, 'example.com');
+        assert.deepEqual(body.traceLog[0].adoptedGlueNsNames, ['ns.example.com']);
         const child = body.traceLog[1];
         assert.equal(child.server, childIP);
         assert.equal(child.serverName, 'ns.example.com');
@@ -301,7 +303,7 @@ test('POST /api/trace は応答した子権威サーバー間の NS RRset 差分
         assert.equal(childLogs.length, 2);
         assert.deepEqual(childLogs[0].childNsInfo.differingNsNames, ['ns2.example.com', 'ns3.example.com']);
         assert.deepEqual(childLogs[1].childNsInfo.nsRrset, ['ns1.example.com', 'ns3.example.com']);
-        assert.deepEqual(body.childNsComparison.childOnlyNs, [{ nsName: 'ns3.example.com', ips: [] }]);
+        assert.deepEqual(body.childNsComparison.childOnlyNs, [{ nsName: 'ns3.example.com', ips: [], status: 'FAILED' }]);
         const unresolved = body.traceLog.find(log => log.server === 'ns3.example.com');
         assert.equal(unresolved.status, 'LAME_DELEGATION_NO_NS_IP_ADDRESS');
         assert.equal(unresolved.childOnly, true);
@@ -332,7 +334,7 @@ test('POST /api/trace は子の権威サーバーだけが返す NS 名のサー
         assert.equal(body.childNsComparison.status, 'MATCH');
         assert.equal(body.childNsComparison.queriedServerCount, 3);
         assert.deepEqual(body.childNsComparison.groups[0].servers.map(server => server.childOnly), [undefined, undefined, true]);
-        assert.deepEqual(body.childNsComparison.childOnlyNs, [{ nsName: 'ns3.example.com', ips: ['4.4.4.4'] }]);
+        assert.deepEqual(body.childNsComparison.childOnlyNs, [{ nsName: 'ns3.example.com', ips: ['4.4.4.4'], status: 'RESOLVED' }]);
         assert.equal(body.childSoaComparison.status, 'MISMATCH');
         assert.equal(body.childSoaComparison.groups.length, 2);
         assert.deepEqual(body.childSoaComparison.groups.map(group => group.complete), [true, true]);

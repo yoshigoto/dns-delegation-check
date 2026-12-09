@@ -1511,7 +1511,7 @@ test('委任追跡は sibling glue を採用せず次サーバへ進まない', 
 
     assert.deepEqual(result.map(log => log.status), ['DELEGATED', 'LAME_DELEGATION_NO_NS_IP_ADDRESS']);
     assert.match(result[0].rfc9471, /\[l\.gtld-servers\.net: 192\.0\.2\.2\] は sibling glue ですが、本ツールの動作モードが strict glue のため採用せず、名前解決を行います。/);
-    assert.deepEqual(result[0].nsAddressResolutions, [{ nsName: 'l.gtld-servers.net', resolvedIps: [] }]);
+    assert.deepEqual(result[0].nsAddressResolutions, [{ nsName: 'l.gtld-servers.net', resolvedIps: [], status: 'FAILED' }]);
     assert.deepEqual(result[0].fallbackAddressNotes, []);
     assert.doesNotMatch(result[0].detail, /ADDITIONAL SECTION/);
 });
@@ -1587,7 +1587,7 @@ test('委任追跡はゾーン外 ADDITIONAL アドレスより NS 名の名前�
     assert.deepEqual(result.map(log => log.status), ['DELEGATED', 'SUCCESS']);
     assert.equal(result[1].server, '192.0.2.3');
     assert.equal(result[1].serverName, 'ns1.example.net');
-    assert.deepEqual(result[0].nsAddressResolutions, [{ nsName: 'ns1.example.net', resolvedIps: ['192.0.2.3'] }]);
+    assert.deepEqual(result[0].nsAddressResolutions, [{ nsName: 'ns1.example.net', resolvedIps: ['192.0.2.3'], status: 'RESOLVED' }]);
     assert.deepEqual(result[0].fallbackAddressNotes, []);
 });
 

@@ -14,9 +14,15 @@ import {
     classifyReferralAddressRecords,
     getReferralNameserverCandidates,
     isValidReferral,
+    createDnsResponseCache,
+    getCacheEntry,
+    setCacheEntry,
+    NAMESERVER_IP_CACHE_TTL,
+    NAMESERVER_NEGATIVE_CACHE_TTL,
     createQueryBudget,
     queryDirectlyUDP,
-    resolveServerIPs
+    resolveServerIPs,
+    resolveServerIPsDetailed
 } from 'dns-self-resolver';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -73,7 +79,9 @@ function createApp({ queryDirectlyUDP: queryUDP = queryDirectlyUDP, resolveServe
             : indexHtml;
         res.type('html').send(html);
     });
-    const dnsDependencies = { queryDirectlyUDP: queryUDP, resolveServerIPs: resolveIPs };
+    const dnsDependencies = {
+        queryDirectlyUDP: queryUDP, resolveServerIPs: resolveIPs, nsAddressCache: createDnsResponseCache()
+    };
     app.post('/api/trace', (req, res) => handleTrace(req, res, dnsDependencies));
 
     // 不正な JSON 等でスタックトレースを含む既定のエラーページを返さない。
@@ -375,13 +383,12 @@ async function traceChildOnlyServers(zoneApex, traceLog, parentNsComparison, dns
             `追加で問い合わせる NS 名の上限 (${MAX_CHILD_ONLY_NS_NAMES}) を超えたため、${nsName} には問い合わせていません。`));
     }
 
-    const resolutions = await Promise.all(targetNames.map(async nsName => ({
-        nsName,
-        ips: isQueryBudgetExhausted(dependencies) ? []
-            : [...new Set(((await resolveIPs(nsName, resolverDependencies)) || []).filter(Boolean))].sort()
-    })));
-    for (const { nsName, ips } of resolutions) {
-        childOnlyNs.push({ nsName, ips });
+    const resolutions = await Promise.all(targetNames.map(nsName =>
+        resolveNsAddress(nsName, resolveIPs, resolverDependencies)));
+    for (const { resolvedIps, ...diagnostics } of resolutions) {
+        const { nsName } = diagnostics;
+        const ips = [...(resolvedIps || [])].sort();
+        childOnlyNs.push({ ...diagnostics, ips });
         if (ips.length === 0) {
             logs.push(isQueryBudgetExhausted(dependencies)
                 ? unavailableLog(nsName, '', 'QUERY_LIMIT_EXCEEDED',
@@ -570,6 +577,78 @@ function createResolverDependencies(dependencies, dnsResponseCache, queryUDP) {
         // queryUDP は呼び出しごとに作るラッパーのため、実通信の場合は NS アドレスキャッシュの共有範囲を明示する。
         ...(usesDefaultTransport(dependencies) ? { cacheScope: 'dns-delegation-check' } : {})
     };
+}
+
+async function resolveNsAddress(nsName, resolveIPs, dependencies) {
+    const { nsAddressCache, signal } = dependencies;
+    const cached = nsAddressCache && getCacheEntry(nsAddressCache, nsName);
+    if (cached && !signal?.aborted) return cached;
+    if (isQueryBudgetExhausted(dependencies)) return { nsName, resolvedIps: null, status: 'SKIPPED' };
+
+    const evidence = new Map();
+    const families = new Map(['A', 'AAAA'].map(type => [type, { name: nsName, complete: false }]));
+    const startedAt = Date.now();
+    let ttlMs = NAMESERVER_IP_CACHE_TTL;
+    const trackTtl = (response, ...ttls) => {
+        if (response.isCached || ttls.some(ttl => !Number.isFinite(ttl) || ttl < 0)) ttlMs = 0;
+        else ttlMs = Math.min(ttlMs, ...ttls.map(ttl => ttl * 1000));
+    };
+    const options = {
+        ...dependencies,
+        // アドレスだけのキャッシュは診断の根拠を保持しないため、診断結果をアドレスと一緒に再利用する。
+        cacheScope: undefined,
+        queryDirectlyUDP: async (name, ip, cache, type, options) => {
+            const response = await dependencies.queryDirectlyUDP(name, ip, cache, type, options);
+            const family = families.get(type);
+            const qname = normalizeDnsName(name);
+            if (!family || family.complete || family.name !== qname || !response || response.error ||
+                !['NOERROR', 'NXDOMAIN'].includes(response.rcode ?? 'NOERROR')) return response;
+
+            const answers = response.answers || [];
+            const exact = answers.filter(record => normalizeDnsName(record.name) === qname);
+            const addresses = exact.filter(record => record.type === type);
+            const alias = exact.find(record => record.type === 'CNAME');
+            if (addresses.length > 0) {
+                family.complete = true;
+                trackTtl(response, ...addresses.map(record => record.ttl));
+                if (qname === nsName) evidence.set(type, { status: 'RESOLVED' });
+            } else if (alias) {
+                const target = normalizeDnsName(alias.data);
+                if (qname === nsName) evidence.set(type, { status: 'CNAME', target });
+                family.name = target;
+                trackTtl(response, alias.ttl);
+            } else if (answers.length === 0 && (response.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024))) {
+                const soa = (response.authorities || []).find(record =>
+                    record.type === 'SOA' && isSubdomainOrEqual(qname, record.name));
+                family.complete = true;
+                ttlMs = Math.min(ttlMs, NAMESERVER_NEGATIVE_CACHE_TTL);
+                trackTtl(response, soa?.ttl, soa?.data?.minimum);
+                if (qname === nsName) evidence.set(type, { status: response.rcode === 'NXDOMAIN' ? 'NXDOMAIN' : 'NODATA' });
+            }
+            return response;
+        }
+    };
+    const { addresses, circularDependencies } = resolveIPs === resolveServerIPs
+        ? await resolveServerIPsDetailed(nsName, options)
+        : { addresses: await resolveIPs(nsName, options), circularDependencies: [] };
+    const resolvedIps = [...new Set((addresses || []).filter(Boolean))];
+    const results = [...evidence.values()];
+    const alias = results.find(result => result.status === 'CNAME' && result.target);
+    const status = alias ? 'CNAME' : resolvedIps.length > 0 ? 'RESOLVED'
+        : results.length === 2 && results.every(result => result.status === 'NODATA') ? 'NODATA'
+            : results.length > 0 && results.every(result => result.status === 'NXDOMAIN') ? 'NXDOMAIN'
+                : 'FAILED';
+    const result = {
+        nsName, resolvedIps, status,
+        ...(alias ? { canonicalName: alias.target } : {}),
+        ...(circularDependencies.length > 0 ? { circularDependencies } : {})
+    };
+    const remainingTtl = ttlMs - (Date.now() - startedAt);
+    if (nsAddressCache && remainingTtl > 0 && !signal?.aborted && !isQueryBudgetExhausted(dependencies) &&
+        circularDependencies.length === 0 && status !== 'FAILED' && [...families.values()].every(family => family.complete)) {
+        setCacheEntry(nsAddressCache, nsName, result, remainingTtl);
+    }
+    return result;
 }
 
 // 宛先として許可されない NS アドレスを除外し、1 referral あたりの追跡数を制限する。
@@ -787,21 +866,17 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
         });
         // in-bailiwick glue が無い NS 名は、他の NS 名が glue を持っていても個別に名前解決を試みる。
         const nsNamesNeedingResolution = nextNsNames.filter(nsName => !inBailiwickGlueNames.has(nsName));
-        const resolvedIPsByName = nsNamesNeedingResolution.length > 0
-            ? await Promise.all(nsNamesNeedingResolution.map(async nsName => ({
-                nsName,
-                ips: isQueryBudgetExhausted(dependencies) ? null : await resolveIPs(nsName, resolverDependencies)
-            })))
-            : [];
-        resolvedIPsByName.forEach(({ nsName, ips }) => {
-            (ips || []).filter(Boolean).forEach(serverIp => {
+        const resolvedIPsByName = await Promise.all(nsNamesNeedingResolution.map(nsName =>
+            resolveNsAddress(nsName, resolveIPs, resolverDependencies)));
+        resolvedIPsByName.forEach(({ nsName, resolvedIps }) => {
+            (resolvedIps || []).forEach(serverIp => {
                 if (!nextServerNameMap[serverIp]) nextServerNameMap[serverIp] = nsName;
             });
         });
-        const candidateServerIPs = [...new Set([...glueIPs, ...resolvedIPsByName.flatMap(({ ips }) => (ips || []).filter(Boolean))])];
+        const candidateServerIPs = [...new Set([...glueIPs, ...resolvedIPsByName.flatMap(({ resolvedIps }) => resolvedIps || [])])];
         const { allowed: nextServerIPs, blocked: blockedServerIPs, truncated: truncatedServerIPs } = selectServerIPs(candidateServerIPs, dependencies);
         const unresolvedNsNames = resolvedIPsByName
-            .filter(({ ips }) => !ips || ips.length === 0)
+            .filter(({ resolvedIps }) => !resolvedIps?.length)
             .map(({ nsName }) => nsName);
 
         parentGlueInfos = serverResponses.map(({ serverIp, res }) => {
@@ -840,6 +915,7 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
             fallbackAddressNotes: [],
             ...buildAddressSelectionNotes(blockedServerIPs, truncatedServerIPs, nextServerNameMap),
             rfc9471: summarizeRfc9471Referral(delegation.nsRecords, delegation.additionals, '', currentZone),
+            ...(resolvedIPsByName.length > 0 ? { nsAddressResolutions: resolvedIPsByName } : {}),
             nsResolutionWarning: unresolvedNsNames.length > 0 ? { names: unresolvedNsNames } : null
         });
 
@@ -1169,7 +1245,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             let nextServerNameMap = {};
             const nsAddressResolutions = [];
 
-            for (const { nsRecord: ns, nsName: nsKey, addressRecords: matchedGlues } of referral.candidates) {
+            for (const { nsName: nsKey, addressRecords: matchedGlues } of referral.candidates) {
                 nextGlueMap[nsKey] = [];
                 matchedGlues.forEach(g => {
                     nextGlueMap[nsKey].push(g.data);
@@ -1178,20 +1254,17 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
                 });
 
                 if (matchedGlues.length === 0) {
-                    // glue を採用しない NS 名は名前解決した結果を返す。送信数の上限で解決できなかった場合は null。
-                    if (isQueryBudgetExhausted(dependencies)) {
-                        nsAddressResolutions.push({ nsName: nsKey, resolvedIps: null });
-                        continue;
-                    }
-                    const resolvedIPs = await resolveIPs(ns.data, resolverDependencies);
-                    const resolvedAddresses = [...new Set((resolvedIPs || []).filter(Boolean))];
-                    nsAddressResolutions.push({ nsName: nsKey, resolvedIps: resolvedAddresses });
-                    resolvedAddresses.forEach(ip => {
+                    const resolution = await resolveNsAddress(nsKey, resolveIPs, resolverDependencies);
+                    nsAddressResolutions.push(resolution);
+                    (resolution.resolvedIps || []).forEach(ip => {
                         nextServerIPs.push(ip);
                         if (!nextServerNameMap[ip]) nextServerNameMap[ip] = nsKey;
                     });
                 }
             }
+            logEntry.delegatedZone = delegatedZone;
+            const adoptedGlueNsNames = Object.keys(nextGlueMap).filter(name => nextGlueMap[name].length > 0);
+            if (adoptedGlueNsNames.length > 0) logEntry.adoptedGlueNsNames = adoptedGlueNsNames;
             if (nsAddressResolutions.length > 0) logEntry.nsAddressResolutions = nsAddressResolutions;
 
             logEntry.fallbackAddressNotes = [];

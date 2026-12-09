@@ -1186,6 +1186,142 @@ test('親の Glue がない場合は名前解決の結果に応じた表示に�
     }
 });
 
+test('ゾーン頂点探索の NS 名前解決の原因を日英で区別して表示する', () => {
+    const failures = [
+        { nsName: 'absent.example.net', resolvedIps: [], status: 'NXDOMAIN' },
+        { nsName: 'nodata.example.net', resolvedIps: [], status: 'NODATA' },
+        { nsName: 'failed.example.net', resolvedIps: [], status: 'FAILED' }
+    ];
+    const aliases = [{
+        nsName: 'alias.example.net', resolvedIps: ['192.0.2.1'], status: 'CNAME', canonicalName: 'target.example.net'
+    }];
+    const resolutions = [...failures, ...aliases];
+    const infos = [{ delegatedZone: 'example.com', nsRrset: resolutions.map(result => result.nsName), records: [] }];
+    for (const [lang, nodata, failed] of [
+        ['ja', /A・AAAA ともに権威 NODATA/, /NS 名の探索に失敗/],
+        ['en', /Authoritative NODATA for both A and AAAA/, /NS lookup failed/]
+    ]) {
+        const { context } = loadPage(lang);
+        const target = createElement();
+        context.renderGlueInfo([], target, false, [{ glueInfo: infos[0], nsAddressResolutions: resolutions }], infos);
+        const text = getElementText(target);
+        assert.match(text, /NXDOMAIN/);
+        assert.match(text, nodata);
+        assert.match(text, failed);
+        assert.match(text, /CNAME → target\.example\.net \(192\.0\.2\.1\)/);
+    }
+});
+
+test('循環経路とアドレス取得の成否を日英で表示し、照合結果と区別する', () => {
+    const nsName = 'ns.a.test';
+    const circularDependencies = [[{ zone: 'a.test', nsName: 'ns.b.test' }, { zone: 'b.test', nsName }]];
+    for (const [lang, path, failed, succeeded, count] of [
+        ['ja', /a\.test への到達に ns\.b\.test の解決が必要 → b\.test への到達に ns\.a\.test の解決が必要/,
+            /アドレスは取得できませんでした/, /アドレスは取得できました/, /循環依存 1/],
+        ['en', /a\.test requires ns\.b\.test → b\.test requires ns\.a\.test/,
+            /no address was obtained/, /an address was still obtained/, /Circular dependency 1/]
+    ]) {
+        const { context } = loadPage(lang);
+        for (const [resolvedIps, outcome] of [[[], failed], [['192.0.2.1'], succeeded]]) {
+            const resolution = { nsName, circularDependencies, resolvedIps, status: resolvedIps.length ? 'RESOLVED' : 'FAILED' };
+            assert.match(context.nsResolutionDetail(resolution), outcome);
+            const infos = [{ delegatedZone: 'target.test', nsRrset: [nsName], records: [] }];
+            const rows = context.buildNsAddressRows(infos, [], null, [{
+                glueInfo: { delegatedZone: 'test' }, nsAddressResolutions: [resolution]
+            }]);
+            assert.equal(rows[0].status, 'NONE');
+            const target = createElement();
+            context.renderParentChildComparison(rows, target);
+            assert.match(getElementText(target), path);
+            assert.match(getElementText(target), outcome);
+            const summary = context.summarizeNsAddressRows(rows);
+            assert.match(summary.text, count);
+            assert.equal(summary.tone, 'warning');
+        }
+    }
+});
+
+test('追跡で採用した Glue を探索中のアドレスで照合せず、診断と不採用 Glue の照合は残す', () => {
+    const { context } = loadPage('ja');
+    const zone = 'example.com';
+    const nsName = 'ns.example.com';
+    const sibling = 'ns.example.net';
+    const unrelated = 'ns.example.org';
+    const address = '192.0.2.1';
+    const infos = [{
+        delegatedZone: zone, nsRrset: [nsName, sibling, unrelated],
+        records: [[nsName, 'in-domain'], [sibling, 'sibling domain'], [unrelated, 'unrelated']]
+            .map(([name, classification]) => ({ name, classification, type: 'A', data: address }))
+    }];
+    const traceLog = [
+        { status: 'DELEGATED', delegatedZone: zone, adoptedGlueNsNames: [nsName] },
+        { status: 'LAME_DELEGATION_TIMEOUT' }
+    ];
+    const zoneApexLog = [{
+        glueInfo: { delegatedZone: zone },
+        nsAddressResolutions: [
+            { nsName, status: 'CNAME', canonicalName: 'target.example.net', resolvedIps: [address],
+                circularDependencies: [[{ zone: 'example.net', nsName }]] },
+            { nsName: sibling, status: 'RESOLVED', resolvedIps: [address] },
+            { nsName: unrelated, status: 'RESOLVED', resolvedIps: ['192.0.2.2'] }
+        ]
+    }];
+    const rows = context.buildNsAddressRows(infos, traceLog, null, zoneApexLog);
+    assert.equal(rows[0].status, 'NOT_COMPARED');
+    assert.deepEqual([...rows[0].ips], []);
+    assert.match(rows[0].aliasDetail, /CNAME → target\.example\.net/);
+    assert.match(rows[0].cycleDetail, /循環依存を検出/);
+    assert.equal(rows[1].status, 'MATCH');
+    assert.equal(rows[2].status, 'MISMATCH');
+});
+
+test('途中の委任で解決したアドレスは対象ゾーンの Glue と照合せず CNAME の警告だけ残す', () => {
+    const nsName = 'alias.example.net';
+    const { context } = loadPage('ja');
+    const infos = [{
+        delegatedZone: 'example.com', nsRrset: [nsName],
+        records: [{ name: nsName, type: 'A', data: '192.0.2.1' }]
+    }];
+    const traceLog = [{ status: 'LAME_DELEGATION_TIMEOUT' }];
+    const zoneApexLog = [{
+        glueInfo: { delegatedZone: 'com' },
+        nsAddressResolutions: [{ nsName, status: 'CNAME', canonicalName: 'target.example.net', resolvedIps: ['192.0.2.1'] }]
+    }];
+    const [row] = context.buildNsAddressRows(infos, traceLog, null, zoneApexLog);
+    assert.equal(row.status, 'NOT_COMPARED');
+    assert.deepEqual([...row.ips], []);
+    const target = createElement();
+    context.renderGlueInfo(traceLog, target, false, zoneApexLog, infos);
+    const table = target.children.find(element => element.className === 'glue-table');
+    assert.match(getElementText(table), /未照合[\s\S]*CNAME → target\.example\.net/);
+    assert.match(context.summarizeNsAddressRows([row]).text, /未照合 1、CNAME 1/);
+
+    const [withoutGlue] = context.buildNsAddressRows([{ ...infos[0], records: [] }], traceLog, null, zoneApexLog);
+    assert.equal(withoutGlue.status, 'NONE');
+    assert.deepEqual(
+        { ...context.summarizeNsAddressRows([withoutGlue]) },
+        { text: '1 件: CNAME 1', tone: 'warning' }
+    );
+});
+
+test('別の親サーバーで Glue を採用しても CNAME の警告を保持する', () => {
+    const nsName = 'alias.example.net';
+    const { context } = loadPage('ja');
+    const infos = [{ nsRrset: [nsName], records: [{ name: nsName, type: 'A', data: '192.0.2.1' }] }];
+    const [row] = context.buildNsAddressRows(infos, [
+        { glueMatch: { nsName, status: 'MATCH', success: true, childIps: ['192.0.2.1'] } },
+        { nsAddressResolutions: [{ nsName, status: 'CNAME', canonicalName: 'target.example.net', resolvedIps: ['192.0.2.2'] }] }
+    ]);
+    assert.equal(row.status, 'MATCH');
+    assert.deepEqual([...row.ips], ['192.0.2.1']);
+    const target = createElement();
+    context.renderParentChildComparison([row], target);
+    assert.match(getElementText(target), /CNAME → target\.example\.net \(192\.0\.2\.2\)/);
+    const summary = context.summarizeNsAddressRows([row]);
+    assert.match(summary.text, /CNAME 1/);
+    assert.equal(summary.tone, 'warning');
+});
+
 test('名前解決の未実施を失敗と区別し、後から得た結果を優先する', () => {
     for (const [lang, label, summary] of [
         ['ja', '未実施', '2 件: 未実施 2'],
