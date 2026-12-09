@@ -165,6 +165,8 @@ test('POST /api/trace は正常な委任を HTTP 200 と所定の JSON で返す
         ]);
         assert.deepEqual(body.zoneApexLog.map(log => log.qname), ['com', 'example.com', 'example.com']);
         assert.deepEqual(body.traceLog.map(log => log.status), ['DELEGATED', 'SUCCESS']);
+        assert.equal(body.traceLog[0].delegatedZone, 'example.com');
+        assert.deepEqual(body.traceLog[0].adoptedGlueNsNames, ['ns.example.com']);
         const child = body.traceLog[1];
         assert.equal(child.server, childIP);
         assert.equal(child.serverName, 'ns.example.com');

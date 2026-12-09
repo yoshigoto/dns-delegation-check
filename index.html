@@ -2202,17 +2202,21 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison, zoneApexLog = [
             resolvedByName: true
         });
     };
-    // 途中の委任での名前解決は CNAME の根拠にできるが、対象ゾーンのアドレス照合には使わない。
+    const adoptedGlueNsNames = new Set();
     for (const item of traceLog) {
         const zone = normalize(item.delegatedZone || item.glueInfo?.delegatedZone);
+        if (delegatedZones.has(zone)) {
+            for (const name of item.adoptedGlueNsNames || []) adoptedGlueNsNames.add(normalize(name));
+        }
         for (const resolution of item.nsAddressResolutions || []) {
             collectResolution(resolution, !zone || delegatedZones.has(zone));
         }
     }
+    // 探索中の名前解決は、追跡で採用した Glue の権威応答の代わりにはならない。
     for (const item of zoneApexLog) {
         const zone = normalize(item.glueInfo?.delegatedZone);
         for (const resolution of item.nsAddressResolutions || []) {
-            collectResolution(resolution, delegatedZones.has(zone));
+            collectResolution(resolution, delegatedZones.has(zone) && !adoptedGlueNsNames.has(normalize(resolution.nsName)));
         }
     }
 

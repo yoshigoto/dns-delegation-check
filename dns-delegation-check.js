@@ -1262,10 +1262,10 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
                     });
                 }
             }
-            if (nsAddressResolutions.length > 0) {
-                logEntry.delegatedZone = delegatedZone;
-                logEntry.nsAddressResolutions = nsAddressResolutions;
-            }
+            logEntry.delegatedZone = delegatedZone;
+            const adoptedGlueNsNames = Object.keys(nextGlueMap).filter(name => nextGlueMap[name].length > 0);
+            if (adoptedGlueNsNames.length > 0) logEntry.adoptedGlueNsNames = adoptedGlueNsNames;
+            if (nsAddressResolutions.length > 0) logEntry.nsAddressResolutions = nsAddressResolutions;
 
             logEntry.fallbackAddressNotes = [];
             const { allowed: allowedServerIPs, blocked: blockedServerIPs, truncated: truncatedServerIPs } = selectServerIPs(nextServerIPs, dependencies);

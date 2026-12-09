@@ -1241,6 +1241,40 @@ test('循環経路とアドレス取得の成否を日英で表示し、照合�
     }
 });
 
+test('追跡で採用した Glue を探索中のアドレスで照合せず、診断と不採用 Glue の照合は残す', () => {
+    const { context } = loadPage('ja');
+    const zone = 'example.com';
+    const nsName = 'ns.example.com';
+    const sibling = 'ns.example.net';
+    const unrelated = 'ns.example.org';
+    const address = '192.0.2.1';
+    const infos = [{
+        delegatedZone: zone, nsRrset: [nsName, sibling, unrelated],
+        records: [[nsName, 'in-domain'], [sibling, 'sibling domain'], [unrelated, 'unrelated']]
+            .map(([name, classification]) => ({ name, classification, type: 'A', data: address }))
+    }];
+    const traceLog = [
+        { status: 'DELEGATED', delegatedZone: zone, adoptedGlueNsNames: [nsName] },
+        { status: 'LAME_DELEGATION_TIMEOUT' }
+    ];
+    const zoneApexLog = [{
+        glueInfo: { delegatedZone: zone },
+        nsAddressResolutions: [
+            { nsName, status: 'CNAME', canonicalName: 'target.example.net', resolvedIps: [address],
+                circularDependencies: [[{ zone: 'example.net', nsName }]] },
+            { nsName: sibling, status: 'RESOLVED', resolvedIps: [address] },
+            { nsName: unrelated, status: 'RESOLVED', resolvedIps: ['192.0.2.2'] }
+        ]
+    }];
+    const rows = context.buildNsAddressRows(infos, traceLog, null, zoneApexLog);
+    assert.equal(rows[0].status, 'NOT_COMPARED');
+    assert.deepEqual([...rows[0].ips], []);
+    assert.match(rows[0].aliasDetail, /CNAME → target\.example\.net/);
+    assert.match(rows[0].cycleDetail, /循環依存を検出/);
+    assert.equal(rows[1].status, 'MATCH');
+    assert.equal(rows[2].status, 'MISMATCH');
+});
+
 test('途中の委任で解決したアドレスは対象ゾーンの Glue と照合せず CNAME の警告だけ残す', () => {
     const nsName = 'alias.example.net';
     const { context } = loadPage('ja');
