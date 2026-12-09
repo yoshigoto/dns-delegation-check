@@ -52,7 +52,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 | `SUCCESS` | 権威サーバーが応答し、比較対象の委任情報が一致した |
 | `COLOCATED_DELEGATION` | 親子ゾーンが同じ権威サーバーで提供され、親側の委任情報を比較できない |
 | `LAME_DELEGATION_NOT_MATCH` | 親子間で NS 情報または IP アドレスが一致しない |
-| `GLUE_COMPARISON_INCOMPLETE` | A・AAAA の一部または全部で権威応答が得られず、確認できた Glue の差分もない |
+| `GLUE_COMPARISON_INCOMPLETE` | A・AAAA の一部または全部で権威応答が得られず、確認できた Glue の差分もない。SOA の不一致が確認された場合はそちらを主ステータスにし、Glue の比較結果は別に表示する |
 | `LAME_DELEGATION_NO_APEX_NS` | 対象ゾーンの NS 問い合わせに権威応答はあったが Answer セクションは空だった（SOA の結果は別に表示） |
 | `LAME_DELEGATION_NO_ZONE` | 紹介応答が応答元自身または追跡済みサーバーを指している |
 | `LAME_DELEGATION_NO_AUTHORITY_SOA` | 委任先が対象ゾーン名の SOA を AA=1 で返さない |

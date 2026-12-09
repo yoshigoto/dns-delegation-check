@@ -466,7 +466,7 @@ function summarizeSoaResponses(logs) {
 
         if (comparisonStatus === 'MISMATCH' || comparisonStatus === 'MISMATCH_INCOMPLETE') {
             soaMatch.success = false;
-            if (log.status === 'SUCCESS') {
+            if (log.status === 'SUCCESS' || log.status === 'GLUE_COMPARISON_INCOMPLETE') {
                 log.status = 'LAME_DELEGATION_SOA_MISMATCH';
                 log.detail = '権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません。';
             }

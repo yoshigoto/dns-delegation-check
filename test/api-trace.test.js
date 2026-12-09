@@ -24,7 +24,8 @@ function authoritative(answers) {
 
 function createDnsFixture({
     mismatch = false, colocated = false, cname = false, childRrsets = null,
-    timeoutChildIPs = [], nonAuthoritativeChildIPs = [], childOnlyServers = []
+    timeoutChildIPs = [], nonAuthoritativeChildIPs = [], childOnlyServers = [],
+    childSoaSerials = [], timeoutChildAaaa = false
 } = {}) {
     const queries = [];
     const resolutions = [];
@@ -58,7 +59,7 @@ function createDnsFixture({
                     data: {
                         mname: 'ns1.example.com',
                         rname: 'hostmaster.example.com',
-                        serial: 2026120701,
+                        serial: childSoaSerials[index] ?? 2026120701,
                         refresh: 3600,
                         retry: 600,
                         expire: 1209600,
@@ -69,7 +70,7 @@ function createDnsFixture({
             [`${server.ip}|${server.name}|A`, authoritative([
                 { type: 'A', name: server.name, data: server.ip }
             ])],
-            [`${server.ip}|${server.name}|AAAA`, authoritative([])]
+            [`${server.ip}|${server.name}|AAAA`, timeoutChildAaaa ? { error: 'TIMEOUT' } : authoritative([])]
         ];
     });
     const childOnlyResponses = childOnlyServers.flatMap(server => [
@@ -261,6 +262,26 @@ test('POST /api/trace は NS 不一致を HTTP エラーではなく検査結果
         ]);
         assert.equal(body.traceLog[1].nsMatch.success, false);
         assert.equal(body.traceLog[1].glueMatch.success, true);
+    });
+});
+
+test('POST /api/trace は Glue の比較が不完全でも確認済みの SOA 不一致を報告する', async t => {
+    const rrset = ['ns1.example.com', 'ns2.example.com'];
+    const fixture = createDnsFixture({
+        childRrsets: [rrset, rrset],
+        childSoaSerials: [2026120701, 2026120702],
+        timeoutChildAaaa: true
+    });
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        const childLogs = body.traceLog.filter(log => log.glueMatch);
+        assert.equal(childLogs.length, 2);
+        assert.equal(body.childSoaComparison.status, 'MISMATCH');
+        for (const log of childLogs) {
+            assert.equal(log.status, 'LAME_DELEGATION_SOA_MISMATCH');
+            assert.equal(log.glueMatch.status, 'INCOMPLETE');
+            assert.equal(log.glueMatch.records.find(record => record.type === 'AAAA').error, 'TIMEOUT');
+        }
     });
 });
 
