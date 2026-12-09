@@ -380,7 +380,7 @@ async function traceChildOnlyServers(zoneApex, traceLog, parentNsComparison, dns
         }
     }
 
-    const { allowed, blocked } = selectServerIPs(Object.keys(serverNameMap), dependencies);
+    const { allowed, blocked, truncated } = selectServerIPs(Object.keys(serverNameMap), dependencies);
     for (const ip of blocked) {
         logs.push({
             server: ip,
@@ -390,6 +390,21 @@ async function traceChildOnlyServers(zoneApex, traceLog, parentNsComparison, dns
             detail: `子の権威サーバーだけが返す NS の IP アドレス (${ip}) はグローバルユニキャストアドレスではないため、問い合わせを行いません。`,
             nsMatch: null,
             glueMatch: null,
+            childOnly: true
+        });
+    }
+    // 上限を超えたアドレスは問い合わせないため、比較が不完全であることを示す
+    for (const ip of truncated) {
+        logs.push({
+            server: ip,
+            serverName: serverNameMap[ip],
+            parent: null,
+            status: 'ADDRESS_LIMIT_EXCEEDED',
+            detail: `NS の IP アドレスが上限 (${MAX_NS_ADDRESSES_PER_REFERRAL}) を超えたため、${ip} には問い合わせていません。`,
+            nsMatch: null,
+            glueMatch: null,
+            soaMatch: { success: false, zone: normalizeDnsName(zoneApex), record: null },
+            childNsRrset: null,
             childOnly: true
         });
     }
@@ -1344,11 +1359,10 @@ async function handleTrace(req, res, dnsDependencies) {
             );
             childOnlyNs = childOnly.childOnlyNs;
             invalidNsNames = childOnly.invalidNsNames;
-            if (childOnly.logs.length > 0) {
-                traceLog.push(...childOnly.logs);
-                summarizeSoaResponses(getChildServerLogs(traceLog));
-            }
+            traceLog.push(...childOnly.logs);
         }
+        // 親サーバーごとに委任先が異なる場合、traceDomain は一部のサーバーだけで SOA を比較するため、全体で比較し直す
+        summarizeSoaResponses(getChildServerLogs(traceLog));
 
         if (traceDependencies.queryBudget.exhausted) {
             traceLog.push({

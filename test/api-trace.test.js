@@ -97,8 +97,7 @@ function createDnsFixture({
                 resolutions.push({ name, dependencies });
                 if (name === 'a.root-servers.net') return [rootIP];
                 // 子の権威サーバーだけが返す NS 名の解決。登録のない名前は解決できないものとして扱う
-                const childOnlyServer = childOnlyServers.find(server => server.name === name);
-                return childOnlyServer ? [childOnlyServer.ip] : [];
+                return childOnlyServers.filter(server => server.name === name).map(server => server.ip);
             },
             queryDirectlyUDP: async (name, serverIP, cache, type, options) => {
                 queries.push({ name, serverIP, cache, type, options });
@@ -309,6 +308,23 @@ test('POST /api/trace は子の権威サーバーだけが返す NS 名のサー
         assert.equal(childOnlyLog.childOnly, true);
         assert.equal(childOnlyLog.nsMatch.success, false);
         assert.equal(body.traceLog.find(log => log.server === childIP).soaMatch.comparisonStatus, 'MISMATCH');
+    });
+});
+
+test('POST /api/trace は上限を超えた子のみの NS アドレスを問い合わせず、比較を不完全として返す', async t => {
+    const rrset = ['ns1.example.com', 'ns2.example.com', 'ns3.example.com'];
+    const childOnlyServers = Array.from({ length: 33 }, (_, index) =>
+        ({ ip: `5.5.5.${index + 1}`, name: 'ns3.example.com', serial: 2026120701 }));
+    const fixture = createDnsFixture({ childRrsets: [rrset, rrset], childOnlyServers });
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        const skipped = body.traceLog.filter(log => log.status === 'ADDRESS_LIMIT_EXCEEDED');
+        assert.equal(skipped.length, 1);
+        const skippedIP = skipped[0].server;
+        assert.equal(body.childNsComparison.status, 'INCOMPLETE');
+        assert.deepEqual(body.childNsComparison.unavailableServers.map(server => server.server), [skippedIP]);
+        assert.equal(body.childSoaComparison.status, 'INCOMPLETE');
+        assert.ok(fixture.queries.every(query => query.serverIP !== skippedIP));
     });
 });
 
