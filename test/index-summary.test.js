@@ -441,6 +441,27 @@ test('子サーバー間の NS 情報と SOA 情報の比較に、親に登録�
     }
 });
 
+test('委任追跡ログでは、子のみが保持する NS のサーバーを専用の見出しの下にまとめる', () => {
+    const { renderLogTree } = loadPageWithSearch();
+    const target = createElement();
+    renderLogTree([
+        { server: '192.0.2.1', serverName: 'ns.parent.example', parent: null, status: 'DELEGATED' },
+        { server: '192.0.2.10', parent: '192.0.2.1', status: 'SUCCESS' },
+        { server: '192.0.2.20', serverName: 'ns3.example.com', parent: null, status: 'SUCCESS', childOnly: true },
+        { server: 'ns4.example.com', parent: null, status: 'LAME_DELEGATION_NO_NS_IP_ADDRESS', childOnly: true }
+    ], target);
+
+    const rootList = target.children[0].children[0];
+    assert.equal(rootList.children.length, 2);
+    const groupItem = rootList.children[1];
+    assert.match(getElementText(groupItem.children[0]), /子のみが保持する NS 情報/);
+    assert.doesNotMatch(getElementText(groupItem.children[0]), /192\.0\.2\.20/);
+    const groupedText = getElementText(groupItem.children[1]);
+    assert.match(groupedText, /192\.0\.2\.20/);
+    assert.match(groupedText, /ns4\.example\.com/);
+    assert.doesNotMatch(getElementText(rootList.children[0]), /子のみが保持する NS 情報/);
+});
+
 test('子サーバーへ問い合わせていない場合は、子サーバー間の比較ができないことを示す', () => {
     const { buildDualLogView } = loadPageWithSearch();
     const target = createElement();

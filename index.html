@@ -1399,9 +1399,17 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
     const nodesMap = new Map(nodes.map(node => [node.id, node]));
     const rootNodes = [];
     const latestNodeByServer = new Map();
+    // 親の委任にない子のみの NS は、親サーバーの代わりに専用の見出しノードの下へまとめる
+    let childOnlyGroup = null;
 
     nodes.forEach(node => {
-        if (node.parentLogId && nodesMap.has(node.parentLogId)) {
+        if (node.childOnly && node.parent === null) {
+            if (!childOnlyGroup) {
+                childOnlyGroup = { id: 'child-only-ns-group', isGroup: true, children: [] };
+                rootNodes.push(childOnlyGroup);
+            }
+            childOnlyGroup.children.push(node);
+        } else if (node.parentLogId && nodesMap.has(node.parentLogId)) {
             nodesMap.get(node.parentLogId).children.push(node);
         } else if (node.parent === null) {
             rootNodes.push(node);
@@ -1435,6 +1443,26 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
 
             const rowDiv = document.createElement('div');
             rowDiv.className = `server-row ${typeKey}-border ${checkRoot ? 'is-root' : ''}`;
+
+            if (node.isGroup) {
+                const groupRow = document.createElement('div');
+                groupRow.className = 'server-row DELEGATED-border is-root';
+                const groupLabel = document.createElement('span');
+                groupLabel.className = 'server-ip';
+                groupLabel.textContent = isEnglish ? 'NS information held only by the child' : '子のみが保持する NS 情報';
+                const groupDetail = document.createElement('span');
+                groupDetail.className = 'server-detail';
+                groupDetail.textContent = isEnglish
+                    ? 'Name servers that are not in the parent delegation but appear in the NS RRset returned by the child servers.'
+                    : '親の委任にはなく、子の権威サーバーが返す NS RRset にだけ含まれる NS 名のサーバーです。';
+                groupRow.appendChild(groupLabel);
+                groupRow.appendChild(groupDetail);
+                itemBlock.appendChild(groupRow);
+                li.appendChild(itemBlock);
+                li.appendChild(generateHtmlList(node.children, false));
+                ul.appendChild(li);
+                return;
+            }
 
             const serverIp = document.createElement('span');
             serverIp.className = 'server-ip';
