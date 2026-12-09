@@ -273,7 +273,8 @@ test('POST /api/trace は応答した子権威サーバー間の NS RRset 差分
     });
     await withServer(t, fixture.dependencies, async baseUrl => {
         const body = await requestTrace(baseUrl);
-        assert.equal(body.childNsComparison.status, 'MISMATCH');
+        // ns3 は子のみの NS で IP アドレスを取得できず、比較できないサーバーが残る
+        assert.equal(body.childNsComparison.status, 'MISMATCH_INCOMPLETE');
         assert.deepEqual(body.childNsComparison.differingNsNames, ['ns2.example.com', 'ns3.example.com']);
         const childLogs = body.traceLog.filter(log => log.childNsInfo);
         assert.equal(childLogs.length, 2);
@@ -283,6 +284,19 @@ test('POST /api/trace は応答した子権威サーバー間の NS RRset 差分
         const unresolved = body.traceLog.find(log => log.server === 'ns3.example.com');
         assert.equal(unresolved.status, 'LAME_DELEGATION_NO_NS_IP_ADDRESS');
         assert.equal(unresolved.childOnly, true);
+    });
+});
+
+test('POST /api/trace は IP アドレスを取得できない子のみの NS を、比較不能なサーバーとして扱う', async t => {
+    const rrset = ['ns1.example.com', 'ns2.example.com', 'ns3.example.com'];
+    const fixture = createDnsFixture({ childRrsets: [rrset, rrset] });
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.equal(body.childNsComparison.status, 'INCOMPLETE');
+        assert.deepEqual(body.childNsComparison.unavailableServers.map(({ server, childOnly }) => [server, childOnly]),
+            [['ns3.example.com', true]]);
+        assert.equal(body.childSoaComparison.status, 'INCOMPLETE');
+        assert.equal(body.childSoaComparison.unavailableServers[0].server, 'ns3.example.com');
     });
 });
 

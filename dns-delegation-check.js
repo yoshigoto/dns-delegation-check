@@ -353,9 +353,28 @@ async function traceChildOnlyServers(zoneApex, traceLog, parentNsComparison, dns
     const resolverDependencies = createResolverDependencies(dependencies, dnsResponseCache, createQueryFunction(dependencies));
     const targetNames = childOnlyNames.slice(0, MAX_CHILD_ONLY_NS_NAMES);
     const logs = [...invalidLogs];
-    const childOnlyNs = childOnlyNames.slice(MAX_CHILD_ONLY_NS_NAMES).map(nsName => ({ nsName, ips: [], skipped: true }));
+    const skippedNsNames = childOnlyNames.slice(MAX_CHILD_ONLY_NS_NAMES);
+    const childOnlyNs = skippedNsNames.map(nsName => ({ nsName, ips: [], skipped: true }));
     const queriedIPs = new Set(childLogs.map(log => log.server));
     const serverNameMap = {};
+    // 問い合わせできなかった子のみのサーバーは、NS・SOA の比較に含めて不完全として扱う
+    const unavailableLog = (server, serverName, status, detail) => ({
+        server,
+        ...(serverName ? { serverName } : {}),
+        parent: null,
+        status,
+        detail,
+        nsMatch: null,
+        glueMatch: null,
+        soaMatch: { success: false, zone: normalizeDnsName(zoneApex), record: null },
+        childNsRrset: null,
+        childOnly: true
+    });
+
+    for (const nsName of skippedNsNames) {
+        logs.push(unavailableLog(nsName, '', 'ADDRESS_LIMIT_EXCEEDED',
+            `追加で問い合わせる NS 名の上限 (${MAX_CHILD_ONLY_NS_NAMES}) を超えたため、${nsName} には問い合わせていません。`));
+    }
 
     const resolutions = await Promise.all(targetNames.map(async nsName => ({
         nsName,
@@ -364,16 +383,12 @@ async function traceChildOnlyServers(zoneApex, traceLog, parentNsComparison, dns
     })));
     for (const { nsName, ips } of resolutions) {
         childOnlyNs.push({ nsName, ips });
-        if (ips.length === 0 && !isQueryBudgetExhausted(dependencies)) {
-            logs.push({
-                server: nsName,
-                parent: null,
-                status: 'LAME_DELEGATION_NO_NS_IP_ADDRESS',
-                detail: `子の権威サーバーだけが返す NS レコード (${nsName}) の IP アドレスを取得できないため、問い合わせできません。`,
-                nsMatch: null,
-                glueMatch: null,
-                childOnly: true
-            });
+        if (ips.length === 0) {
+            logs.push(isQueryBudgetExhausted(dependencies)
+                ? unavailableLog(nsName, '', 'QUERY_LIMIT_EXCEEDED',
+                    `DNS メッセージ送信数の上限に達したため、子のみの NS (${nsName}) の IP アドレスを取得できません。`)
+                : unavailableLog(nsName, '', 'LAME_DELEGATION_NO_NS_IP_ADDRESS',
+                    `子の権威サーバーだけが返す NS レコード (${nsName}) の IP アドレスを取得できないため、問い合わせできません。`));
         }
         for (const ip of ips) {
             if (!queriedIPs.has(ip) && !serverNameMap[ip]) serverNameMap[ip] = nsName;
@@ -382,33 +397,19 @@ async function traceChildOnlyServers(zoneApex, traceLog, parentNsComparison, dns
 
     const { allowed, blocked, truncated } = selectServerIPs(Object.keys(serverNameMap), dependencies);
     for (const ip of blocked) {
-        logs.push({
-            server: ip,
-            serverName: serverNameMap[ip],
-            parent: null,
-            status: 'LAME_DELEGATION_NON_PUBLIC_ADDRESS',
-            detail: `子の権威サーバーだけが返す NS の IP アドレス (${ip}) はグローバルユニキャストアドレスではないため、問い合わせを行いません。`,
-            nsMatch: null,
-            glueMatch: null,
-            childOnly: true
-        });
+        logs.push(unavailableLog(ip, serverNameMap[ip], 'LAME_DELEGATION_NON_PUBLIC_ADDRESS',
+            `子の権威サーバーだけが返す NS の IP アドレス (${ip}) はグローバルユニキャストアドレスではないため、問い合わせを行いません。`));
     }
-    // 上限を超えたアドレスは問い合わせないため、比較が不完全であることを示す
     for (const ip of truncated) {
-        logs.push({
-            server: ip,
-            serverName: serverNameMap[ip],
-            parent: null,
-            status: 'ADDRESS_LIMIT_EXCEEDED',
-            detail: `NS の IP アドレスが上限 (${MAX_NS_ADDRESSES_PER_REFERRAL}) を超えたため、${ip} には問い合わせていません。`,
-            nsMatch: null,
-            glueMatch: null,
-            soaMatch: { success: false, zone: normalizeDnsName(zoneApex), record: null },
-            childNsRrset: null,
-            childOnly: true
-        });
+        logs.push(unavailableLog(ip, serverNameMap[ip], 'ADDRESS_LIMIT_EXCEEDED',
+            `NS の IP アドレスが上限 (${MAX_NS_ADDRESSES_PER_REFERRAL}) を超えたため、${ip} には問い合わせていません。`));
     }
-    if (allowed.length > 0 && !isQueryBudgetExhausted(dependencies)) {
+    if (isQueryBudgetExhausted(dependencies)) {
+        for (const ip of allowed) {
+            logs.push(unavailableLog(ip, serverNameMap[ip], 'QUERY_LIMIT_EXCEEDED',
+                `DNS メッセージ送信数の上限に達したため、${ip} には問い合わせていません。`));
+        }
+    } else if (allowed.length > 0) {
         const traced = await traceDomain(zoneApex, allowed, dnsResponseCache, null, 2, [...parentNsNames].sort(), {}, dependencies, serverNameMap, zoneApex, []);
         for (const log of traced) {
             if (Object.hasOwn(log, 'childNsRrset')) log.childOnly = true;
@@ -1352,8 +1353,7 @@ async function handleTrace(req, res, dnsDependencies) {
 
         let childOnlyNs = [];
         let invalidNsNames = [];
-        if (!zoneApexInfo.timedOut && zoneApexInfo.zoneApex !== '' && !zoneApexInfo.parentDelegationUnavailable &&
-            !traceDependencies.queryBudget.exhausted) {
+        if (!zoneApexInfo.timedOut && zoneApexInfo.zoneApex !== '' && !zoneApexInfo.parentDelegationUnavailable) {
             const childOnly = await traceChildOnlyServers(
                 zoneApexInfo.zoneApex, traceLog, zoneApexInfo.parentNsComparison, dnsResponseCache, traceDependencies
             );
