@@ -1170,7 +1170,7 @@ test('委任追跡のエラー・空応答・最大深度を記録する', async
     );
     assert.equal(timeout[0].status, 'LAME_DELEGATION_TIMEOUT');
 
-    const noZone = await traceDomain(
+    const noApexNs = await traceDomain(
         'child.example.com',
         ['192.0.2.10'],
         new Map(),
@@ -1180,7 +1180,7 @@ test('委任追跡のエラー・空応答・最大深度を記録する', async
         {},
         createTraceTestDependencies({ '192.0.2.10': { flags: 1024, answers: [], authorities: [] } })
     );
-    assert.equal(noZone[0].status, 'LAME_DELEGATION_NO_ZONE');
+    assert.equal(noApexNs[0].status, 'LAME_DELEGATION_NO_APEX_NS');
 
     const networkError = await traceDomain(
         'child.example.com',

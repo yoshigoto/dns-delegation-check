@@ -52,7 +52,8 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 | `SUCCESS` | 権威サーバーが応答し、比較対象の委任情報が一致した |
 | `COLOCATED_DELEGATION` | 親子ゾーンが同じ権威サーバーで提供され、親側の委任情報を比較できない |
 | `LAME_DELEGATION_NOT_MATCH` | 親子間で NS 情報または IP アドレスが一致しない |
-| `LAME_DELEGATION_NO_ZONE` | 対象ゾーンの権威 NS が応答にない、または追跡済みサーバーへの紹介が繰り返される |
+| `LAME_DELEGATION_NO_APEX_NS` | 対象ゾーンの NS 問い合わせに権威応答はあったが Answer セクションは空だった（SOA の結果は別に表示） |
+| `LAME_DELEGATION_NO_ZONE` | 紹介応答が応答元自身または追跡済みサーバーを指している |
 | `LAME_DELEGATION_NO_AUTHORITY_SOA` | 委任先が対象ゾーン名の SOA を AA=1 で返さない |
 | `LAME_DELEGATION_SOA_OWNER_MISMATCH` | SOA Owner が対象ゾーン名と一致しない |
 | `LAME_DELEGATION_SOA_MISMATCH` | 権威サーバー間で SOA 内容、シリアル番号、または TTL が一致しない |

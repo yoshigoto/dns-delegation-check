@@ -807,6 +807,7 @@ function translateDetail(detail, status = '') {
         QUERY_LIMIT_EXCEEDED: 'The DNS transmission limit was reached. The results may be incomplete.',
         LAME_DELEGATION_MAX_DEPTH: 'The maximum delegation depth was reached; further tracing was stopped.',
         LAME_DELEGATION_NO_ZONE: 'The server did not provide an authoritative response for the zone.',
+        LAME_DELEGATION_NO_APEX_NS: 'The NS query for the zone received an authoritative response (AA=1), but the Answer section was empty.',
         LAME_DELEGATION_NO_AUTHORITY_SOA: 'The delegated server did not return the zone SOA with the authoritative-answer flag.',
         LAME_DELEGATION_NO_AUTHORITY_NS: 'The authoritative server has no NS records in the AUTHORITY section.',
         LAME_DELEGATION_NO_NS_IP_ADDRESS: 'Could not resolve an IP address for the delegated name server; tracing cannot continue.',

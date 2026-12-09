@@ -854,6 +854,25 @@ test('ログツリーは親子関係を保ち、入力ログを変更しない',
     assert.deepEqual(logs, originalLogs);
 });
 
+test('委任追跡ログに空の権威 NS 応答と確認済み SOA を日英で表示する', () => {
+    for (const [lang, nsDetail, soaChip] of [
+        ['ja', /権威応答 \(AA=1\) がありましたが、Answer セクションは空でした/, /✅ SOA・AA/],
+        ['en', /received an authoritative response \(AA=1\), but the Answer section was empty/, /✅ SOA \/ AA/]
+    ]) {
+        const { renderLogTree } = loadPage(lang).context;
+        const target = createElement();
+        renderLogTree([{
+            server: 'ns1.example.com',
+            status: 'LAME_DELEGATION_NO_APEX_NS',
+            detail: '対象ゾーンの NS 問い合わせには権威応答 (AA=1) がありましたが、Answer セクションは空でした。',
+            soaMatch: { success: true, zone: 'example.com' }
+        }], target);
+        const text = getElementText(target);
+        assert.match(text, nsDetail);
+        assert.match(text, soaChip);
+    }
+});
+
 test('委任追跡の予期しない応答とエラーを異常色で表示する', () => {
     const { renderLogTree } = loadPageWithSearch();
     const target = createElement();
