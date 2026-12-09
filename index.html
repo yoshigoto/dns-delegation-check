@@ -269,6 +269,15 @@
             white-space: pre-wrap;
             font-family: monospace;
         }
+        .comparison-table {
+            margin: 8px 0;
+            background: white;
+            color: #212529;
+        }
+        .comparison-table tr.row-warn td {
+            background: #fff3cd;
+            color: #856404;
+        }
 
         .indent-list {
             list-style: none;
@@ -1646,12 +1655,72 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
     target.appendChild(mainListWrapper);
 }
 
+// RRset や SOA の内容 (グループ) ごとに、それを返したサーバーを 1 行ずつ並べる表を作る。
+// blocks: [{ cells: [行のリスト, ...], servers: [{ server, status, ok }] }]
+// cells はグループ共通の列で、そのグループのサーバー行数にまたがって表示する。
+function appendComparisonTable(box, groupHeaders, blocks, showChildOnly) {
+    const table = document.createElement('table');
+    table.className = 'glue-table comparison-table';
+    const head = document.createElement('thead');
+    const headerRow = document.createElement('tr');
+    [
+        ...groupHeaders,
+        isEnglish ? 'Authoritative server' : '権威サーバー',
+        isEnglish ? 'IP address' : 'IP アドレス',
+        ...(showChildOnly ? [isEnglish ? 'Child only' : '子のみ'] : []),
+        isEnglish ? 'Status' : 'ステータス'
+    ].forEach(label => {
+        const cell = document.createElement('th');
+        cell.textContent = label;
+        headerRow.appendChild(cell);
+    });
+    head.appendChild(headerRow);
+    table.appendChild(head);
+
+    const body = document.createElement('tbody');
+    const createCell = (lines, rowSpan = 1) => {
+        const cell = document.createElement('td');
+        if (rowSpan > 1) cell.rowSpan = rowSpan;
+        lines.forEach(line => {
+            const div = document.createElement('div');
+            div.textContent = line;
+            cell.appendChild(div);
+        });
+        return cell;
+    };
+    blocks.forEach(block => {
+        block.servers.forEach((entry, index) => {
+            const row = document.createElement('tr');
+            if (!entry.ok) row.className = 'row-warn';
+            if (index === 0) {
+                block.cells.forEach(lines => row.appendChild(createCell(lines, block.servers.length)));
+            }
+            const cells = [
+                [entry.server.serverName || '-'],
+                [entry.server.server],
+                ...(showChildOnly ? [[entry.server.childOnly ? (isEnglish ? 'Yes' : 'はい') : (isEnglish ? 'No' : 'いいえ')]] : []),
+                [entry.status]
+            ];
+            cells.forEach(lines => row.appendChild(createCell(lines)));
+            body.appendChild(row);
+        });
+    });
+    table.appendChild(body);
+    box.appendChild(table);
+}
+
+// 応答を取得できなかったサーバーは、グループ共通の列を空欄にして 1 行ずつ表示する。
+function buildUnavailableBlocks(servers, groupColumnCount) {
+    return servers.map(server => ({
+        cells: Array.from({ length: groupColumnCount }, () => ['-']),
+        servers: [{ server, status: server.error || (isEnglish ? 'No response' : '応答なし'), ok: false }]
+    }));
+}
+
 function renderParentNsRrsetComparison(comparison, target, parentGlueInfos = []) {
     const box = document.createElement('div');
     const isConsistent = comparison.status === 'MATCH';
     box.className = `parent-ns-comparison ${isConsistent ? 'match-success' : 'match-fail'}`;
-    const formatServer = server =>
-        server.serverName ? `${server.serverName} (${server.server})` : server.server;
 
     const summary = document.createElement('p');
     const groupCount = comparison.groups.length;
@@ -1679,45 +1748,28 @@ function renderParentNsRrsetComparison(comparison, target, parentGlueInfos = [])
     summary.textContent = summaryText[comparison.status] || summaryText.NO_RRSET;
     box.appendChild(summary);
 
-    comparison.groups.forEach((group, index) => {
-        const row = document.createElement('p');
-        const servers = group.servers.map(formatServer).join(', ');
-        row.textContent = `RRset ${index + 1}: [${group.nsNames.join(', ')}] - ${servers}`;
-        box.appendChild(row);
-    });
-
-    if (comparison.missingServers.length > 0) {
-        const list = document.createElement('ul');
-        list.className = 'missing-ns-rrset-list';
-        comparison.missingServers.forEach(server => {
-            const row = document.createElement('li');
-            const serverLabel = formatServer(server);
-            const delegatedZone = parentGlueInfos.find(info => info.server === server.server)?.delegatedZone;
-            row.textContent = isEnglish
-                ? `No delegation NS RRset${delegatedZone ? ` for ${delegatedZone}` : ''} in response from ${serverLabel}.`
-                : `${serverLabel} の応答に${delegatedZone ? `対象ゾーン ${delegatedZone} の` : ''}委任 NS RRset がありません。`;
-            list.appendChild(row);
+    const responded = isEnglish ? 'Responded' : '応答あり';
+    const blocks = comparison.groups.map((group, index) => ({
+        cells: [[String(index + 1)], group.nsNames],
+        servers: group.servers.map(server => ({ server, status: responded, ok: true }))
+    }));
+    comparison.missingServers.forEach(server => {
+        const delegatedZone = parentGlueInfos.find(info => info.server === server.server)?.delegatedZone;
+        blocks.push({
+            cells: [['-'], ['-']],
+            servers: [{
+                server,
+                ok: false,
+                status: isEnglish
+                    ? `No delegation NS RRset${delegatedZone ? ` for ${delegatedZone}` : ''}`
+                    : `${delegatedZone ? `対象ゾーン ${delegatedZone} の` : ''}委任 NS RRset なし`
+            }]
         });
-        box.appendChild(list);
-    }
-
-    if (comparison.unavailableServers.length > 0) {
-        const row = document.createElement('p');
-        const servers = comparison.unavailableServers.map(server =>
-            `${formatServer(server)}${server.error ? `: ${server.error}` : ''}`
-        ).join(', ');
-        row.textContent = isEnglish
-            ? `No response: ${servers}`
-            : `応答を取得できません: ${servers}`;
-        box.appendChild(row);
-    }
+    });
+    blocks.push(...buildUnavailableBlocks(comparison.unavailableServers, 2));
+    if (blocks.length > 0) appendComparisonTable(box, ['RRset', isEnglish ? 'NS names' : 'NS 名'], blocks, false);
 
     target.appendChild(box);
-}
-
-function formatChildComparisonServer(server) {
-    const label = server.serverName ? `${server.serverName} (${server.server})` : server.server;
-    return server.childOnly ? `${label} [${isEnglish ? 'child only' : '子のみ'}]` : label;
 }
 
 function renderChildNsRrsetComparison(comparison, target) {
@@ -1750,11 +1802,23 @@ function renderChildNsRrsetComparison(comparison, target) {
     summary.textContent = summaryText[comparison.status] || summaryText.NO_RRSET;
     box.appendChild(summary);
 
-    comparison.groups.forEach((group, index) => {
-        const row = document.createElement('p');
-        row.textContent = `RRset ${index + 1}: [${group.nsNames.join(', ')}] - ${group.servers.map(formatChildComparisonServer).join(', ')}`;
-        box.appendChild(row);
+    const responded = isEnglish ? 'Responded' : '応答あり';
+    const blocks = comparison.groups.map((group, index) => ({
+        cells: [[String(index + 1)], group.nsNames],
+        servers: group.servers.map(server => ({ server, status: responded, ok: true }))
+    }));
+    comparison.missingServers.forEach(server => {
+        blocks.push({
+            cells: [['-'], ['-']],
+            servers: [{
+                server,
+                ok: false,
+                status: isEnglish ? 'No authoritative NS RRset' : '権威 NS RRset なし'
+            }]
+        });
     });
+    blocks.push(...buildUnavailableBlocks(comparison.unavailableServers, 2));
+    if (blocks.length > 0) appendComparisonTable(box, ['RRset', isEnglish ? 'NS names' : 'NS 名'], blocks, true);
 
     if ((comparison.differingNsNames || []).length > 0) {
         const row = document.createElement('p');
@@ -1789,30 +1853,18 @@ function renderChildNsRrsetComparison(comparison, target) {
         box.appendChild(list);
     }
 
-    if (comparison.missingServers.length > 0) {
-        const list = document.createElement('ul');
-        list.className = 'missing-ns-rrset-list';
-        comparison.missingServers.forEach(server => {
-            const row = document.createElement('li');
-            const serverLabel = formatChildComparisonServer(server);
-            row.textContent = isEnglish
-                ? `No authoritative NS RRset in response from ${serverLabel}.`
-                : `${serverLabel} の応答に権威 NS RRset がありません。`;
-            list.appendChild(row);
-        });
-        box.appendChild(list);
-    }
-
-    if (comparison.unavailableServers.length > 0) {
-        const row = document.createElement('p');
-        const servers = comparison.unavailableServers.map(server =>
-            `${formatChildComparisonServer(server)}${server.error ? `: ${server.error}` : ''}`
-        ).join(', ');
-        row.textContent = `${isEnglish ? 'No response' : '応答を取得できません'}: ${servers}`;
-        box.appendChild(row);
-    }
-
     target.appendChild(box);
+}
+
+// SOA の各項目を 1 行ずつ表示する。
+function formatSoaRecordLines(record) {
+    const missing = isEnglish ? 'unavailable' : '未取得';
+    const value = field => record[field] ?? missing;
+    return [
+        `Owner=${record.owner || missing}`, `MNAME=${record.mname || missing}`, `RNAME=${record.rname || missing}`,
+        `SERIAL=${value('serial')}`, `REFRESH=${value('refresh')}`, `RETRY=${value('retry')}`,
+        `EXPIRE=${value('expire')}`, `MINIMUM=${value('minimum')}`, `TTL=${value('ttl')}`
+    ];
 }
 
 function renderChildSoaComparison(comparison, target) {
@@ -1841,20 +1893,13 @@ function renderChildSoaComparison(comparison, target) {
     summary.textContent = summaryText[comparison.status] || summaryText.INCOMPLETE;
     box.appendChild(summary);
 
-    comparison.groups.forEach((group, index) => {
-        const row = document.createElement('p');
-        row.textContent = `SOA ${index + 1}: ${formatSoaRecordText(group.record)} - ${group.servers.map(formatChildComparisonServer).join(', ')}`;
-        box.appendChild(row);
-    });
-
-    if (comparison.unavailableServers.length > 0) {
-        const row = document.createElement('p');
-        const servers = comparison.unavailableServers.map(server =>
-            `${formatChildComparisonServer(server)}${server.error ? `: ${server.error}` : ''}`
-        ).join(', ');
-        row.textContent = `${isEnglish ? 'SOA unavailable' : 'SOA を取得できません'}: ${servers}`;
-        box.appendChild(row);
-    }
+    const responded = isEnglish ? 'SOA received' : 'SOA 取得済み';
+    const blocks = comparison.groups.map((group, index) => ({
+        cells: [[String(index + 1)], formatSoaRecordLines(group.record)],
+        servers: group.servers.map(server => ({ server, status: responded, ok: true }))
+    }));
+    blocks.push(...buildUnavailableBlocks(comparison.unavailableServers, 2));
+    if (blocks.length > 0) appendComparisonTable(box, ['SOA', isEnglish ? 'SOA data' : 'SOA 内容'], blocks, true);
 
     target.appendChild(box);
 }
