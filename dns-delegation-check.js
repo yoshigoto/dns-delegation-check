@@ -1253,7 +1253,10 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
                     });
                 }
             }
-            if (nsAddressResolutions.length > 0) logEntry.nsAddressResolutions = nsAddressResolutions;
+            if (nsAddressResolutions.length > 0) {
+                logEntry.delegatedZone = delegatedZone;
+                logEntry.nsAddressResolutions = nsAddressResolutions;
+            }
 
             logEntry.fallbackAddressNotes = [];
             const { allowed: allowedServerIPs, blocked: blockedServerIPs, truncated: truncatedServerIPs } = selectServerIPs(nextServerIPs, dependencies);

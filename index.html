@@ -2050,7 +2050,7 @@ function renderGlueInfo(
     glueTitle.className = 'response-subsection-title';
     glueTitle.textContent = isEnglish ? 'ADDITIONAL SECTION (Glue)' : 'ADDITIONAL SECTION（Glue）';
 
-    renderParentChildComparison(infos.length > 0 ? buildNsAddressRows(infos, [...traceLog, ...zoneApexLog], parentNsComparison) : [], target);
+    renderParentChildComparison(infos.length > 0 ? buildNsAddressRows(infos, traceLog, parentNsComparison, zoneApexLog) : [], target);
     target.appendChild(glueTitle);
 
     const note = document.createElement('p');
@@ -2110,8 +2110,9 @@ function renderGlueInfo(
 // 親子の NS 名ごとの照合結果を 1 か所で作る。親子照合表と概要の両方がこの結果を使う。
 // status: MATCH / MISMATCH / MISMATCH_INCOMPLETE / INCOMPLETE / RESOLVED（Glue なしで名前解決できた）/
 //         UNRESOLVED / SKIPPED（名前解決未実施）/ NOT_COMPARED（親の Glue はあるが照合していない）/ NONE
-function buildNsAddressRows(infos, traceLog, parentNsComparison) {
+function buildNsAddressRows(infos, traceLog, parentNsComparison, zoneApexLog = []) {
     const normalize = name => String(name || '').replace(/\.$/, '').toLowerCase();
+    const delegatedZones = new Set(infos.map(info => normalize(info.delegatedZone)).filter(Boolean));
 
     const parentNsCounts = new Map();
     let parentResponseCount = 0;
@@ -2157,14 +2158,13 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison) {
         }
     });
     const aliasesByName = new Map();
-    // glue を採用せず名前解決した NS 名は、解決結果を親の Glue（あれば）と比べる
-    traceLog.forEach(item => (item.nsAddressResolutions || []).forEach(resolution => {
+    const collectResolution = (resolution, compareAddresses) => {
         const { resolvedIps, status } = resolution;
         const name = normalize(resolution.nsName);
         if (status === 'CNAME' && !aliasesByName.has(name)) {
             aliasesByName.set(name, nsResolutionDetail(resolution));
         }
-        if (childByName.has(name) && !childByName.get(name).skipped) return;
+        if (!compareAddresses || (childByName.has(name) && !childByName.get(name).skipped)) return;
         if (resolvedIps === null) {
             childByName.set(name, { ips: new Set(), skipped: true });
             return;
@@ -2179,7 +2179,20 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison) {
                 (glueAddresses.size !== ips.size || [...ips].some(ip => !glueAddresses.has(ip))),
             resolvedByName: true
         });
-    }));
+    };
+    // 途中の委任での名前解決は CNAME の根拠にできるが、対象ゾーンのアドレス照合には使わない。
+    for (const item of traceLog) {
+        const zone = normalize(item.delegatedZone || item.glueInfo?.delegatedZone);
+        for (const resolution of item.nsAddressResolutions || []) {
+            collectResolution(resolution, !zone || delegatedZones.has(zone));
+        }
+    }
+    for (const item of zoneApexLog) {
+        const zone = normalize(item.glueInfo?.delegatedZone);
+        for (const resolution of item.nsAddressResolutions || []) {
+            collectResolution(resolution, delegatedZones.has(zone));
+        }
+    }
 
     return [...parentNsCounts.keys()].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map(name => {
         const glueAddresses = glueByName.get(name);
@@ -2512,7 +2525,7 @@ function buildDualLogView(
     container.innerHTML = '';
     const nsAddressRows = buildNsAddressRows(
         resolveParentGlueInfos(traceLog, parentDelegationUnavailable, zoneApexLog, parentGlueInfos),
-        [...traceLog, ...zoneApexLog], parentNsComparison
+        traceLog, parentNsComparison, zoneApexLog
     );
     buildSummary(
         [...zoneApexLog, ...traceLog], parentDelegationUnavailable, parentNsComparison, childNsComparison,
