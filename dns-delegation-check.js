@@ -21,7 +21,8 @@ import {
     NAMESERVER_NEGATIVE_CACHE_TTL,
     createQueryBudget,
     queryDirectlyUDP,
-    resolveServerIPs
+    resolveServerIPs,
+    resolveServerIPsDetailed
 } from 'dns-self-resolver';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -384,9 +385,10 @@ async function traceChildOnlyServers(zoneApex, traceLog, parentNsComparison, dns
 
     const resolutions = await Promise.all(targetNames.map(nsName =>
         resolveNsAddress(nsName, resolveIPs, resolverDependencies)));
-    for (const { nsName, resolvedIps, status, canonicalName } of resolutions) {
+    for (const { resolvedIps, ...diagnostics } of resolutions) {
+        const { nsName } = diagnostics;
         const ips = [...(resolvedIps || [])].sort();
-        childOnlyNs.push({ nsName, ips, status, ...(canonicalName ? { canonicalName } : {}) });
+        childOnlyNs.push({ ...diagnostics, ips });
         if (ips.length === 0) {
             logs.push(isQueryBudgetExhausted(dependencies)
                 ? unavailableLog(nsName, '', 'QUERY_LIMIT_EXCEEDED',
@@ -591,7 +593,7 @@ async function resolveNsAddress(nsName, resolveIPs, dependencies) {
         if (response.isCached || ttls.some(ttl => !Number.isFinite(ttl) || ttl < 0)) ttlMs = 0;
         else ttlMs = Math.min(ttlMs, ...ttls.map(ttl => ttl * 1000));
     };
-    const resolved = await resolveIPs(nsName, {
+    const options = {
         ...dependencies,
         // アドレスだけのキャッシュは診断の根拠を保持しないため、診断結果をアドレスと一緒に再利用する。
         cacheScope: undefined,
@@ -625,18 +627,25 @@ async function resolveNsAddress(nsName, resolveIPs, dependencies) {
             }
             return response;
         }
-    });
-    const resolvedIps = [...new Set((resolved || []).filter(Boolean))];
+    };
+    const { addresses, circularDependencies } = resolveIPs === resolveServerIPs
+        ? await resolveServerIPsDetailed(nsName, options)
+        : { addresses: await resolveIPs(nsName, options), circularDependencies: [] };
+    const resolvedIps = [...new Set((addresses || []).filter(Boolean))];
     const results = [...evidence.values()];
     const alias = results.find(result => result.status === 'CNAME' && result.target);
     const status = alias ? 'CNAME' : resolvedIps.length > 0 ? 'RESOLVED'
         : results.length === 2 && results.every(result => result.status === 'NODATA') ? 'NODATA'
             : results.length > 0 && results.every(result => result.status === 'NXDOMAIN') ? 'NXDOMAIN'
                 : 'FAILED';
-    const result = { nsName, resolvedIps, status, ...(alias ? { canonicalName: alias.target } : {}) };
+    const result = {
+        nsName, resolvedIps, status,
+        ...(alias ? { canonicalName: alias.target } : {}),
+        ...(circularDependencies.length > 0 ? { circularDependencies } : {})
+    };
     const remainingTtl = ttlMs - (Date.now() - startedAt);
     if (nsAddressCache && remainingTtl > 0 && !signal?.aborted && !isQueryBudgetExhausted(dependencies) &&
-        status !== 'FAILED' && [...families.values()].every(family => family.complete)) {
+        circularDependencies.length === 0 && status !== 'FAILED' && [...families.values()].every(family => family.complete)) {
         setCacheEntry(nsAddressCache, nsName, result, remainingTtl);
     }
     return result;

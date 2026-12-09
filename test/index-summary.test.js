@@ -1212,6 +1212,35 @@ test('ゾーン頂点探索の NS 名前解決の原因を日英で区別して�
     }
 });
 
+test('循環経路とアドレス取得の成否を日英で表示し、照合結果と区別する', () => {
+    const nsName = 'ns.a.test';
+    const circularDependencies = [[{ zone: 'a.test', nsName: 'ns.b.test' }, { zone: 'b.test', nsName }]];
+    for (const [lang, path, failed, succeeded, count] of [
+        ['ja', /a\.test への到達に ns\.b\.test の解決が必要 → b\.test への到達に ns\.a\.test の解決が必要/,
+            /アドレスは取得できませんでした/, /アドレスは取得できました/, /循環依存 1/],
+        ['en', /a\.test requires ns\.b\.test → b\.test requires ns\.a\.test/,
+            /no address was obtained/, /an address was still obtained/, /Circular dependency 1/]
+    ]) {
+        const { context } = loadPage(lang);
+        for (const [resolvedIps, outcome] of [[[], failed], [['192.0.2.1'], succeeded]]) {
+            const resolution = { nsName, circularDependencies, resolvedIps, status: resolvedIps.length ? 'RESOLVED' : 'FAILED' };
+            assert.match(context.nsResolutionDetail(resolution), outcome);
+            const infos = [{ delegatedZone: 'target.test', nsRrset: [nsName], records: [] }];
+            const rows = context.buildNsAddressRows(infos, [], null, [{
+                glueInfo: { delegatedZone: 'test' }, nsAddressResolutions: [resolution]
+            }]);
+            assert.equal(rows[0].status, 'NONE');
+            const target = createElement();
+            context.renderParentChildComparison(rows, target);
+            assert.match(getElementText(target), path);
+            assert.match(getElementText(target), outcome);
+            const summary = context.summarizeNsAddressRows(rows);
+            assert.match(summary.text, count);
+            assert.equal(summary.tone, 'warning');
+        }
+    }
+});
+
 test('途中の委任で解決したアドレスは対象ゾーンの Glue と照合せず CNAME の警告だけ残す', () => {
     const nsName = 'alias.example.net';
     const { context } = loadPage('ja');

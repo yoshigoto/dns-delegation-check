@@ -969,17 +969,35 @@ function buildGlueMatchText(glueMatch) {
         : `⚠️ IP アドレス不一致！【${name}】\r親が保持する子情報: ${list(glueMatch.parentIps)}\r子の IP アドレス: ${list(glueMatch.childIps)}`;
 }
 
-function nsResolutionDetail({ status, canonicalName, resolvedIps }) {
+function nsCircularDependencyDetail({ circularDependencies, resolvedIps }) {
+    if (!circularDependencies?.length) return '';
+    const outcome = resolvedIps?.length
+        ? (isEnglish ? 'an address was still obtained' : 'アドレスは取得できました')
+        : (isEnglish ? 'no address was obtained' : 'アドレスは取得できませんでした');
+    const paths = circularDependencies.map(cycle => cycle.map(({ zone, nsName }) =>
+        isEnglish ? `${zone} requires ${nsName}` : `${zone} への到達に ${nsName} の解決が必要`
+    ).join(' → '));
+    return `${isEnglish ? 'Circular dependency observed' : '循環依存を検出'} (${outcome}): ${paths.join('; ')}`;
+}
+
+function nsAliasDetail({ canonicalName, resolvedIps }) {
+    const outcome = resolvedIps?.length
+        ? resolvedIps.join(', ')
+        : (isEnglish ? 'no address obtained for the target' : '別名の参照先のアドレス未取得');
+    return `CNAME → ${canonicalName} (${outcome})`;
+}
+
+function nsResolutionDetail(resolution) {
+    const { status } = resolution;
+    const cycleDetail = nsCircularDependencyDetail(resolution);
+    const details = [];
     if (status === 'CNAME') {
-        const outcome = resolvedIps?.length
-            ? resolvedIps.join(', ')
-            : (isEnglish ? 'no address obtained for the target' : '別名の参照先のアドレス未取得');
-        return `CNAME → ${canonicalName} (${outcome})`;
+        details.push(nsAliasDetail(resolution));
+    } else if (status === 'NXDOMAIN' || status === 'NODATA' || status === 'FAILED' || status === 'SKIPPED') {
+        details.push(nsAddressStatusLabel(status));
     }
-    if (status === 'NXDOMAIN' || status === 'NODATA' || status === 'FAILED' || status === 'SKIPPED') {
-        return nsAddressStatusLabel(status);
-    }
-    return '';
+    if (cycleDetail) details.push(cycleDetail);
+    return details.join('\n');
 }
 
 function translateAddressSelectionNote(note) {
@@ -2158,11 +2176,15 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison, zoneApexLog = [
         }
     });
     const aliasesByName = new Map();
+    const cyclesByName = new Map();
     const collectResolution = (resolution, compareAddresses) => {
         const { resolvedIps, status } = resolution;
         const name = normalize(resolution.nsName);
         if (status === 'CNAME' && !aliasesByName.has(name)) {
-            aliasesByName.set(name, nsResolutionDetail(resolution));
+            aliasesByName.set(name, nsAliasDetail(resolution));
+        }
+        if (resolution.circularDependencies?.length && !cyclesByName.has(name)) {
+            cyclesByName.set(name, nsCircularDependencyDetail(resolution));
         }
         if (!compareAddresses || (childByName.has(name) && !childByName.get(name).skipped)) return;
         if (resolvedIps === null) {
@@ -2224,6 +2246,7 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison, zoneApexLog = [
             glueInconsistent: glue.some(({ count }) => count < glueServerCount),
             ips: child ? [...child.ips].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })) : [],
             ...(aliasesByName.has(name) ? { aliasDetail: aliasesByName.get(name) } : {}),
+            ...(cyclesByName.has(name) ? { cycleDetail: cyclesByName.get(name) } : {}),
             status
         };
     });
@@ -2252,7 +2275,7 @@ function nsAddressStatusLabel(status) {
 function summarizeNsAddressRows(rows) {
     const counts = {};
     rows.forEach(row => { counts[row.status] = (counts[row.status] || 0) + 1; });
-    const checked = rows.filter(row => row.status !== 'NONE' || row.aliasDetail);
+    const checked = rows.filter(row => row.status !== 'NONE' || row.aliasDetail || row.cycleDetail);
     if (checked.length === 0) return { text: isEnglish ? 'Not checked' : '未確認', tone: 'info' };
     const warnings = ['MISMATCH', 'MISMATCH_INCOMPLETE', 'INCOMPLETE', 'NXDOMAIN', 'NODATA', 'FAILED', 'UNRESOLVED'];
     const parts = ['MATCH', 'RESOLVED', ...warnings, 'SKIPPED', 'NOT_COMPARED']
@@ -2260,7 +2283,9 @@ function summarizeNsAddressRows(rows) {
         .map(status => `${nsAddressStatusLabel(status).replace(/^[✅⚠️]+\s*/u, '')} ${counts[status]}`);
     const aliases = rows.filter(row => row.aliasDetail).length;
     if (aliases > 0) parts.push(`CNAME ${aliases}`);
-    const hasWarning = aliases > 0 || warnings.some(status => counts[status] > 0);
+    const cycles = rows.filter(row => row.cycleDetail).length;
+    if (cycles > 0) parts.push(`${isEnglish ? 'Circular dependency' : '循環依存'} ${cycles}`);
+    const hasWarning = aliases > 0 || cycles > 0 || warnings.some(status => counts[status] > 0);
     const hasConfirmed = counts.MATCH > 0 || counts.RESOLVED > 0;
     return {
         text: `${isEnglish ? `${checked.length} NS: ` : `${checked.length} 件: `}${parts.join(isEnglish ? ', ' : '、')}`,
@@ -2373,7 +2398,8 @@ function renderParentChildComparison(rows, target) {
         if (row.ips.length > 0) appendLines(childCell, row.ips);
         else childCell.textContent = row.status === 'UNRESOLVED' ? (isEnglish ? 'Could not resolve' : '取得できません') : '-';
         const resultCell = document.createElement('td');
-        if (row.aliasDetail) appendLines(resultCell, [nsAddressStatusLabel(row.status), `⚠️ ${row.aliasDetail}`]);
+        const diagnostics = [row.aliasDetail, row.cycleDetail].filter(Boolean);
+        if (diagnostics.length > 0) appendLines(resultCell, [nsAddressStatusLabel(row.status), ...diagnostics.map(detail => `⚠️ ${detail}`)]);
         else resultCell.textContent = nsAddressStatusLabel(row.status);
 
         [nameCell, parentCell, glueCell, childCell, resultCell].forEach(cell => tr.appendChild(cell));

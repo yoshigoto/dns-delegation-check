@@ -72,6 +72,45 @@ test('NS 名の解決で権威否定応答、探索失敗、CNAME の根拠を�
     }
 });
 
+test('委任追跡はゾーン間の循環と代替経路での解決結果を両方保持する', async t => {
+    const root = '192.0.2.1';
+    const child = '192.0.2.20';
+    const alternative = '192.0.2.30';
+    const nsA = 'ns.a.test';
+    const nsB = 'ns.b.test';
+    const nsAlternative = 'alt.a.test';
+    const referral = (zone, names) => ({
+        flags: 0, answers: [],
+        authorities: names.map(data => ({ type: 'NS', name: zone, data }))
+    });
+    for (const useAlternative of [false, true]) {
+        await t.test(useAlternative ? '代替経路あり' : '代替経路なし', async () => {
+            const [parentLog] = await traceDomain('target.test', [root], new Map(), null, 1, [], {}, {
+                rootServers: [root],
+                queryDirectlyUDP: async (name, ip, cache, type) => {
+                    if (ip === root && name === 'target.test') return referral(name, [nsA]);
+                    if (ip === root && name === nsA) return referral('a.test', useAlternative ? [nsB, nsAlternative] : [nsB]);
+                    if (ip === root && name === nsB) return referral('b.test', [nsA]);
+                    if (ip === root && name === nsAlternative) {
+                        return { flags: 1024, answers: type === 'A' ? [{ type, name, data: alternative }] : [] };
+                    }
+                    if (ip === alternative && name === nsA) {
+                        return { flags: 1024, answers: type === 'A' ? [{ type, name, data: child }] : [] };
+                    }
+                    assert.deepEqual([ip, name], [child, 'target.test']);
+                    return { flags: 1024, answers: type === 'NS' ? [{ type, name, data: nsA }] : [] };
+                }
+            });
+            assert.deepEqual(parentLog.nsAddressResolutions, [{
+                nsName: nsA,
+                resolvedIps: useAlternative ? [child] : [],
+                status: useAlternative ? 'RESOLVED' : 'FAILED',
+                circularDependencies: [[{ zone: 'a.test', nsName: nsB }, { zone: 'b.test', nsName: nsA }]]
+            }]);
+        });
+    }
+});
+
 test('固定依存先は非公開のみのNS回答を再利用し診断結果も維持する', async () => {
     let queries = 0;
     const dependencies = {
