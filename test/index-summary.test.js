@@ -1232,6 +1232,13 @@ test('途中の委任で解決したアドレスは対象ゾーンの Glue と�
     const table = target.children.find(element => element.className === 'glue-table');
     assert.match(getElementText(table), /未照合[\s\S]*CNAME → target\.example\.net/);
     assert.match(context.summarizeNsAddressRows([row]).text, /未照合 1、CNAME 1/);
+
+    const [withoutGlue] = context.buildNsAddressRows([{ ...infos[0], records: [] }], traceLog, null, zoneApexLog);
+    assert.equal(withoutGlue.status, 'NONE');
+    assert.deepEqual(
+        { ...context.summarizeNsAddressRows([withoutGlue]) },
+        { text: '1 件: CNAME 1', tone: 'warning' }
+    );
 });
 
 test('別の親サーバーで Glue を採用しても CNAME の警告を保持する', () => {

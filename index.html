@@ -2252,7 +2252,7 @@ function nsAddressStatusLabel(status) {
 function summarizeNsAddressRows(rows) {
     const counts = {};
     rows.forEach(row => { counts[row.status] = (counts[row.status] || 0) + 1; });
-    const checked = rows.filter(row => row.status !== 'NONE');
+    const checked = rows.filter(row => row.status !== 'NONE' || row.aliasDetail);
     if (checked.length === 0) return { text: isEnglish ? 'Not checked' : '未確認', tone: 'info' };
     const warnings = ['MISMATCH', 'MISMATCH_INCOMPLETE', 'INCOMPLETE', 'NXDOMAIN', 'NODATA', 'FAILED', 'UNRESOLVED'];
     const parts = ['MATCH', 'RESOLVED', ...warnings, 'SKIPPED', 'NOT_COMPARED']
