@@ -1376,6 +1376,9 @@ test('親サーバー間の NS 名と Glue アドレスを区別して表示し�
         assert.match(getElementText(notes.children[1]), lang === 'ja' ? /応答した親サーバー数/ : /responding parent servers/);
         assert.match(getElementText(notes.children[2]), lang === 'ja' ? /ADDITIONAL SECTION を取得できた台数/ : /ADDITIONAL data was obtained/);
         assert.match(getElementText(notes.children[3]), lang === 'ja' ? /委任先サーバーの権威応答/ : /authoritative responses from the delegated server/);
+        assert.match(getElementText(notes.children[3]), lang === 'ja'
+            ? /そのレコード種別を比較不能とし、通常の名前解決結果で代用しません/
+            : /that record type cannot be compared; ordinary name resolution is not used as a substitute/);
 
         const empty = createElement();
         context.renderGlueInfo([], empty);

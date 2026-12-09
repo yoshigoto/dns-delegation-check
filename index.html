@@ -2260,14 +2260,14 @@ function renderParentChildComparison(rows, target) {
             ['NS name', 'A name server listed in a parent delegation.'],
             ['In parent NS RRset', 'The number of responding parent servers that returned this NS name / the number of responding parent servers.'],
             ['Glue at the parent (RFC 9499 classification)', 'A/AAAA addresses in parent responses and their classifications. For an address not returned by every comparable server, the count shows servers that returned it / servers that delegated this NS name and whose ADDITIONAL data was obtained.'],
-            ['Resolved IP addresses', 'For NS names whose parent glue was used, addresses confirmed by authoritative responses from the delegated server; otherwise, the result of resolving the NS name.'],
+            ['Resolved IP addresses', 'For NS names whose parent glue was used, addresses confirmed by authoritative responses from the delegated server. If no authoritative response is obtained for A or AAAA, that record type cannot be compared; ordinary name resolution is not used as a substitute. For NS names whose parent glue was not used, this column shows the name resolution result.'],
             ['Result', 'Shows the glue and resolved address comparison, the name resolution result, or whether the check was not performed. This differs from the glue comparison across parent servers.']
         ]
         : [
             ['NS 名', '親の委任に含まれるネームサーバー名です。'],
             ['親の NS RRset', 'この NS 名を返した親サーバー数 / 応答した親サーバー数です。'],
             ['親の Glue（RFC 9499 分類）', '親の応答にある A/AAAA アドレスとその分類です。一部のサーバーだけが返したアドレスには、返した台数 / この NS 名を委任として返し、ADDITIONAL SECTION を取得できた台数を表示します。'],
-            ['解決した IP アドレス', '親の Glue を採用した NS は委任先サーバーの権威応答で確認したアドレス、それ以外は NS 名を名前解決した結果です。'],
+            ['解決した IP アドレス', '親の Glue を採用した NS は、委任先サーバーの権威応答で確認したアドレスを表示します。A または AAAA の権威応答を取得できなかった場合は、そのレコード種別を比較不能とし、通常の名前解決結果で代用しません。親の Glue を採用しなかった NS は、名前解決結果を表示します。'],
             ['判定', '親の Glue と解決した IP アドレスの照合結果、名前解決の結果、または検査の未実施を示します。親サーバー間の Glue 比較とは別の判定です。']
         ];
     const notes = document.createElement('ul');
