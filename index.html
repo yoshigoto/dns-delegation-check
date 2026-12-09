@@ -731,7 +731,7 @@ async function startTrace() {
 
         buildDualLogView(
             zoneApexLog, traceLog, container, parentDelegationUnavailable,
-            data.parentGlueInfos, data.parentNsComparison, data.childNsComparison
+            data.parentGlueInfos, data.parentNsComparison, data.childNsComparison, data.childSoaComparison
         );
 
     } catch (e) {
@@ -799,9 +799,11 @@ function translateDetail(detail, status = '') {
         LAME_DELEGATION_NO_NS_IP_ADDRESS: 'Could not resolve an IP address for the delegated name server; tracing cannot continue.',
         LAME_DELEGATION_NO_IP_ADDRESS: 'Could not resolve the name server IP address.',
         LAME_DELEGATION_NON_PUBLIC_ADDRESS: 'The name server address is not globally routable, so no query was sent.',
+        LAME_DELEGATION_INVALID_NS_NAME: 'The NS record value returned by the child server is in IP address format, which violates the RFC (an NS record must name a host). It was excluded from queries.',
         LAME_DELEGATION_NOT_MATCH: 'The delegation information reported by the parent and child does not match.',
         LAME_DELEGATION_SOA_MISMATCH: 'Authoritative servers returned different SOA data, serial numbers, or TTLs.',
         LAME_DELEGATION_SOA_OWNER_MISMATCH: 'The SOA record owner name does not match the zone name.',
+        ADDRESS_LIMIT_EXCEEDED: 'The limit on additional name servers or addresses was exceeded, so this server was not queried. The comparison is incomplete.',
         SOA_COMPARISON_INCOMPLETE: 'SOA data was incomplete and could not be compared across authoritative servers.',
         COLOCATED_DELEGATION: 'The parent and child zones are hosted by the same authoritative servers, so their delegation data cannot be compared.',
         NETWORK_ERROR: 'A network or DNS response processing error occurred.',
@@ -1103,7 +1105,7 @@ function buildSummary(
             value: childNsComparisonText,
             tone: childNsMismatch || childNsComparisonNeedsReview
                 ? 'warning' : childNsComparison?.status === 'MATCH' ? 'success' : 'info',
-            target: 'panel-trace'
+            target: 'child-ns-soa-comparison'
         },
         {
             label: isEnglish ? 'Parent-child NS RRset consistency' : '親子間の NS RRset 一致',
@@ -1128,7 +1130,7 @@ function buildSummary(
             value: soaComparisonText,
             tone: soaMismatch || soaComparisonIncomplete
                 ? 'warning' : soaComparisonStatuses.has('MATCH') ? 'success' : 'info',
-            target: 'panel-trace'
+            target: 'child-ns-soa-comparison'
         },
         {
             label: isEnglish ? 'Delegation issues' : '委任の異常',
@@ -1149,7 +1151,7 @@ function buildSummary(
 
     const findingStatuses = new Set([
         'NETWORK_ERROR', 'UNEXPECTED_RESPONSE', 'QUERY_LIMIT_EXCEEDED',
-        'ZONE_APEX_LOOKUP_TIMEOUT', 'SOA_COMPARISON_INCOMPLETE'
+        'ZONE_APEX_LOOKUP_TIMEOUT', 'SOA_COMPARISON_INCOMPLETE', 'ADDRESS_LIMIT_EXCEEDED'
     ]);
     const seenFindings = new Set();
     const findings = logData.filter(item => {
@@ -1399,9 +1401,17 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
     const nodesMap = new Map(nodes.map(node => [node.id, node]));
     const rootNodes = [];
     const latestNodeByServer = new Map();
+    // 親の委任にない子のみの NS は、親サーバーの代わりに専用の見出しノードの下へまとめる
+    let childOnlyGroup = null;
 
     nodes.forEach(node => {
-        if (node.parentLogId && nodesMap.has(node.parentLogId)) {
+        if (node.childOnly && node.parent === null) {
+            if (!childOnlyGroup) {
+                childOnlyGroup = { id: 'child-only-ns-group', isGroup: true, children: [] };
+                rootNodes.push(childOnlyGroup);
+            }
+            childOnlyGroup.children.push(node);
+        } else if (node.parentLogId && nodesMap.has(node.parentLogId)) {
             nodesMap.get(node.parentLogId).children.push(node);
         } else if (node.parent === null) {
             rootNodes.push(node);
@@ -1426,7 +1436,7 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
             if (node.status === 'SUCCESS') typeKey = 'SUCCESS';
             if (node.status === 'COLOCATED_DELEGATION') typeKey = 'COLOCATED';
             if (node.status && node.status.startsWith('LAME_DELEGATION')) typeKey = 'LAME';
-            if (node.status === 'SOA_COMPARISON_INCOMPLETE') typeKey = 'WARNING';
+            if (node.status === 'SOA_COMPARISON_INCOMPLETE' || node.status === 'ADDRESS_LIMIT_EXCEEDED') typeKey = 'WARNING';
             if (node.status === 'ERROR' || node.status === 'NETWORK_ERROR' || node.status === 'ADDRESS_RECORD_FOUND' || node.status === 'NO_DELEGATION_FOR_QNAME' || node.status === 'ZONE_APEX_LOOKUP_TIMEOUT' || node.status === 'QUERY_LIMIT_EXCEEDED' || node.status === 'UNEXPECTED_RESPONSE') typeKey = 'ERROR';
             if (isZoneApexLog && (node.status === 'NETWORK_ERROR' || node.status === 'UNEXPECTED_RESPONSE' || node.status === 'NO_DELEGATION_FOR_QNAME')) typeKey = 'WARNING';
 
@@ -1435,6 +1445,26 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
 
             const rowDiv = document.createElement('div');
             rowDiv.className = `server-row ${typeKey}-border ${checkRoot ? 'is-root' : ''}`;
+
+            if (node.isGroup) {
+                const groupRow = document.createElement('div');
+                groupRow.className = 'server-row DELEGATED-border is-root';
+                const groupLabel = document.createElement('span');
+                groupLabel.className = 'server-ip';
+                groupLabel.textContent = isEnglish ? 'NS information held only by the child' : '子のみが保持する NS 情報';
+                const groupDetail = document.createElement('span');
+                groupDetail.className = 'server-detail';
+                groupDetail.textContent = isEnglish
+                    ? 'Name servers that are not in the parent delegation but appear in the NS RRset returned by the child servers.'
+                    : '親の委任にはなく、子の権威サーバーが返す NS RRset にだけ含まれる NS 名のサーバーです。';
+                groupRow.appendChild(groupLabel);
+                groupRow.appendChild(groupDetail);
+                itemBlock.appendChild(groupRow);
+                li.appendChild(itemBlock);
+                li.appendChild(generateHtmlList(node.children, false));
+                ul.appendChild(li);
+                return;
+            }
 
             const serverIp = document.createElement('span');
             serverIp.className = 'server-ip';
@@ -1495,6 +1525,26 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
                         });
                     }));
                 }
+            }
+
+            if (node.status === 'LAME_DELEGATION_INVALID_NS_NAME') {
+                chips.push(createCheckChip(
+                    isEnglish ? 'RFC violation: NS name in IP address format' : 'RFC 違反: IP アドレス形式の NS 名',
+                    false,
+                    isEnglish
+                        ? 'The RDATA of an NS record must be a host name (RFC 1035 section 3.3.11). A name in dotted-decimal form cannot be a valid host name (RFC 1123 section 2.1). This value was not queried or used for comparison; remove it from the child zone or replace it with a host name.'
+                        : 'NS レコードの値にはホスト名を指定する必要があります (RFC 1035 §3.3.11)。ドット区切りの 10 進数形式の名前は、有効なホスト名になりません (RFC 1123 §2.1)。この値は問い合わせず、サーバー比較にも含めていません。子ゾーンから削除するか、ホスト名に置き換えてください。'
+                ));
+            }
+
+            if (node.childOnly) {
+                chips.push(createCheckChip(
+                    isEnglish ? 'NS only in the child' : '子のみが持つ NS',
+                    null,
+                    isEnglish
+                        ? 'This name server is not in the parent delegation. It was found in the NS RRset returned by the child servers and was queried as well.'
+                        : 'この NS 名は親の委任になく、子の権威サーバーが返す NS RRset にだけ含まれるため、追加で問い合わせました。'
+                ));
             }
 
             if (node.glueMatch) {
@@ -1663,6 +1713,187 @@ function renderParentNsRrsetComparison(comparison, target, parentGlueInfos = [])
     }
 
     target.appendChild(box);
+}
+
+function formatChildComparisonServer(server) {
+    const label = server.serverName ? `${server.serverName} (${server.server})` : server.server;
+    return server.childOnly ? `${label} [${isEnglish ? 'child only' : '子のみ'}]` : label;
+}
+
+function renderChildNsRrsetComparison(comparison, target) {
+    const box = document.createElement('div');
+    const hasInvalidNs = (comparison.invalidNsNames || []).length > 0;
+    box.className = `parent-ns-comparison ${comparison.status === 'MATCH' && !hasInvalidNs ? 'match-success' : 'match-fail'}`;
+    const groupCount = comparison.groups.length;
+    const responseCount = `${comparison.respondingServerCount}/${comparison.queriedServerCount}`;
+    const summaryText = {
+        MATCH: isEnglish
+            ? `Authoritative NS RRsets match across child servers (${responseCount} servers responded).`
+            : `子サーバー間の権威 NS RRset は一致しました（${responseCount} 台が応答）。`,
+        MISMATCH: isEnglish
+            ? `Authoritative NS RRsets differ across child servers (${groupCount} distinct sets, ${responseCount} servers responded).`
+            : `子サーバー間で権威 NS RRset が一致しません（${groupCount} 種類、${responseCount} 台が応答）。`,
+        MISMATCH_INCOMPLETE: isEnglish
+            ? 'Different authoritative NS RRsets were found, but some child servers did not respond.'
+            : '異なる権威 NS RRset が見つかりましたが、応答のない子サーバーもあります。',
+        INCOMPLETE: isEnglish
+            ? 'Could not compare all child servers because some did not respond.'
+            : '応答のない子サーバーがあるため、全台の一致を確認できません。',
+        SINGLE_SERVER: isEnglish
+            ? 'Only one child authoritative server was queried; inter-server consistency could not be compared.'
+            : '問い合わせできた子の権威サーバーは1台のため、サーバー間の比較はできません。',
+        NO_RRSET: isEnglish
+            ? 'No authoritative NS RRset was found in the child responses.'
+            : '子サーバーの応答に権威 NS RRset がありませんでした。'
+    };
+    const summary = document.createElement('p');
+    summary.textContent = summaryText[comparison.status] || summaryText.NO_RRSET;
+    box.appendChild(summary);
+
+    comparison.groups.forEach((group, index) => {
+        const row = document.createElement('p');
+        row.textContent = `RRset ${index + 1}: [${group.nsNames.join(', ')}] - ${group.servers.map(formatChildComparisonServer).join(', ')}`;
+        box.appendChild(row);
+    });
+
+    if ((comparison.differingNsNames || []).length > 0) {
+        const row = document.createElement('p');
+        row.textContent = `${isEnglish ? 'NS names that differ between servers' : 'サーバー間で異なる NS 名'}: ${comparison.differingNsNames.join(', ')}`;
+        box.appendChild(row);
+    }
+
+    if ((comparison.invalidNsNames || []).length > 0) {
+        const row = document.createElement('p');
+        row.textContent = `${isEnglish ? 'NS names in IP address format (RFC violation, not queried)' : 'IP アドレス形式の NS 名（RFC 違反のため問い合わせていません）'}: ${comparison.invalidNsNames.join(', ')}`;
+        box.appendChild(row);
+    }
+
+    const childOnlyNs = comparison.childOnlyNs || [];
+    if (childOnlyNs.length > 0) {
+        const title = document.createElement('p');
+        title.textContent = isEnglish
+            ? 'NS names returned only by the child servers (not in the parent delegation); these servers are included in the comparison:'
+            : '親の委任になく、子のサーバーだけが返す NS 名（これらのサーバーも比較対象に含めます）:';
+        box.appendChild(title);
+        const list = document.createElement('ul');
+        list.className = 'missing-ns-rrset-list';
+        childOnlyNs.forEach(item => {
+            const row = document.createElement('li');
+            row.textContent = item.skipped
+                ? `${item.nsName}: ${isEnglish ? 'not queried because the limit on additional NS names was reached' : '追加で問い合わせる NS 名の上限を超えたため問い合わせていません'}`
+                : item.ips.length > 0
+                    ? `${item.nsName}: ${item.ips.join(', ')}`
+                    : `${item.nsName}: ${isEnglish ? 'could not resolve an IP address' : 'IP アドレスを取得できません'}`;
+            list.appendChild(row);
+        });
+        box.appendChild(list);
+    }
+
+    if (comparison.missingServers.length > 0) {
+        const list = document.createElement('ul');
+        list.className = 'missing-ns-rrset-list';
+        comparison.missingServers.forEach(server => {
+            const row = document.createElement('li');
+            const serverLabel = formatChildComparisonServer(server);
+            row.textContent = isEnglish
+                ? `No authoritative NS RRset in response from ${serverLabel}.`
+                : `${serverLabel} の応答に権威 NS RRset がありません。`;
+            list.appendChild(row);
+        });
+        box.appendChild(list);
+    }
+
+    if (comparison.unavailableServers.length > 0) {
+        const row = document.createElement('p');
+        const servers = comparison.unavailableServers.map(server =>
+            `${formatChildComparisonServer(server)}${server.error ? `: ${server.error}` : ''}`
+        ).join(', ');
+        row.textContent = `${isEnglish ? 'No response' : '応答を取得できません'}: ${servers}`;
+        box.appendChild(row);
+    }
+
+    target.appendChild(box);
+}
+
+function renderChildSoaComparison(comparison, target) {
+    const box = document.createElement('div');
+    box.className = `parent-ns-comparison ${comparison.status === 'MATCH' ? 'match-success' : 'match-fail'}`;
+    const groupCount = comparison.groups.length;
+    const responseCount = `${comparison.respondingServerCount}/${comparison.queriedServerCount}`;
+    const summaryText = {
+        MATCH: isEnglish
+            ? `SOA data, serial numbers, and TTLs match across child servers (${responseCount} servers responded).`
+            : `子サーバー間で SOA 内容、シリアル番号、TTL が一致しました（${responseCount} 台が応答）。`,
+        MISMATCH: isEnglish
+            ? `SOA data, serial numbers, or TTLs differ across child servers (${groupCount} distinct SOA records, ${responseCount} servers responded).`
+            : `子サーバー間で SOA 内容、シリアル番号、TTL が一致しません（${groupCount} 種類、${responseCount} 台が応答）。`,
+        MISMATCH_INCOMPLETE: isEnglish
+            ? 'Different SOA data were found, but some child servers did not return complete SOA data.'
+            : '異なる SOA が見つかりましたが、SOA を取得できない子サーバーもあります。',
+        INCOMPLETE: isEnglish
+            ? 'Could not compare SOA data across all child servers because some did not return complete SOA data.'
+            : 'SOA を取得できない子サーバーがあるため、全台の一致を確認できません。',
+        SINGLE_SERVER: isEnglish
+            ? `SOA data could not be compared across child servers because at most one server was checked for SOA (SOA received from ${responseCount} servers).`
+            : `SOA を確認できた子サーバーが1台以下のため、サーバー間の比較はできません（SOA を取得できたのは ${responseCount} 台）。`
+    };
+    const summary = document.createElement('p');
+    summary.textContent = summaryText[comparison.status] || summaryText.INCOMPLETE;
+    box.appendChild(summary);
+
+    comparison.groups.forEach((group, index) => {
+        const row = document.createElement('p');
+        row.textContent = `SOA ${index + 1}: ${formatSoaRecordText(group.record)} - ${group.servers.map(formatChildComparisonServer).join(', ')}`;
+        box.appendChild(row);
+    });
+
+    if (comparison.unavailableServers.length > 0) {
+        const row = document.createElement('p');
+        const servers = comparison.unavailableServers.map(server =>
+            `${formatChildComparisonServer(server)}${server.error ? `: ${server.error}` : ''}`
+        ).join(', ');
+        row.textContent = `${isEnglish ? 'SOA unavailable' : 'SOA を取得できません'}: ${servers}`;
+        box.appendChild(row);
+    }
+
+    target.appendChild(box);
+}
+
+function renderChildComparison(childNsComparison, childSoaComparison, target) {
+    const title = document.createElement('h3');
+    title.className = 'response-subsection-title';
+    title.id = 'child-ns-soa-comparison';
+    title.textContent = isEnglish ? 'NS and SOA comparison across child servers' : '子サーバー間の NS 情報と SOA 情報の比較';
+    target.appendChild(title);
+
+    const note = document.createElement('p');
+    note.className = 'glue-note';
+    note.textContent = isEnglish
+        ? 'Compares the authoritative NS RRset and the SOA record returned by each child authoritative server. NS names that appear only in the child (not in the parent delegation) are resolved and queried as well. NS names are compared ignoring order, case and trailing dots; SOA is compared by all fields including the serial number and TTL.'
+        : '子の各権威サーバーが返した権威 NS RRset と SOA を比較します。親の委任にはなく子のサーバーだけが返す NS 名も、名前解決して問い合わせ対象に加えます。NS 名は順序・大文字小文字・末尾のドットを区別せず、SOA はシリアル番号と TTL を含む全項目を比較します。';
+    target.appendChild(note);
+
+    if (!childNsComparison && !childSoaComparison) {
+        const message = document.createElement('div');
+        message.className = 'empty-log';
+        message.textContent = isEnglish
+            ? 'Could not compare child servers because no child authoritative server was queried.'
+            : '子の権威サーバーへ問い合わせていないため、比較できません。';
+        target.appendChild(message);
+        return;
+    }
+
+    const nsTitle = document.createElement('h4');
+    nsTitle.className = 'response-subsection-title';
+    nsTitle.textContent = isEnglish ? 'Authoritative NS RRset' : '権威 NS RRset';
+    target.appendChild(nsTitle);
+    if (childNsComparison) renderChildNsRrsetComparison(childNsComparison, target);
+
+    const soaTitle = document.createElement('h4');
+    soaTitle.className = 'response-subsection-title';
+    soaTitle.textContent = 'SOA';
+    target.appendChild(soaTitle);
+    if (childSoaComparison) renderChildSoaComparison(childSoaComparison, target);
 }
 
 function resolveParentGlueInfos(traceLog, parentDelegationUnavailable, zoneApexLog, parentGlueInfos) {
@@ -2146,7 +2377,7 @@ function renderZoneApexPath(zoneApexLog, apexName, target) {
 
 function buildDualLogView(
     zoneApexLog, traceLog, container, parentDelegationUnavailable = false,
-    parentGlueInfos, parentNsComparison, childNsComparison
+    parentGlueInfos, parentNsComparison, childNsComparison, childSoaComparison
 ) {
     container.innerHTML = '';
     const nsAddressRows = buildNsAddressRows(
@@ -2240,9 +2471,22 @@ function buildDualLogView(
     );
     gluePanel.appendChild(glueBody);
 
+    const childPanel = document.createElement('div');
+    childPanel.className = 'log-panel';
+    childPanel.id = 'panel-child-response';
+    const childHeader = document.createElement('div');
+    childHeader.className = 'log-panel-header';
+    childHeader.textContent = isEnglish ? 'Child authoritative server responses' : '子の権威サーバー応答';
+    childPanel.appendChild(childHeader);
+    const childBody = document.createElement('div');
+    childBody.className = 'log-panel-body';
+    renderChildComparison(childNsComparison, childSoaComparison, childBody);
+    childPanel.appendChild(childBody);
+
     wrapper.appendChild(zonePanel);
     wrapper.appendChild(tracePanel);
     wrapper.appendChild(gluePanel);
+    wrapper.appendChild(childPanel);
     container.appendChild(wrapper);
 }
 </script>

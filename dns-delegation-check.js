@@ -26,6 +26,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MAX_QUERIES_PER_TRACE = 1000;
 // 1 つの referral から追跡する NS アドレス数の上限。
 const MAX_NS_ADDRESSES_PER_REFERRAL = 32;
+// 親の委任にはなく子の権威サーバーだけが返す NS 名について、追加で問い合わせる NS 名の上限。
+const MAX_CHILD_ONLY_NS_NAMES = 16;
 const MAX_CONCURRENT_TRACES = 8;
 const MAX_CONCURRENT_TRACES_PER_CLIENT = 2;
 const RATE_LIMIT_WINDOW_MS = 60000;
@@ -205,7 +207,10 @@ function summarizeNsRrsets(infos) {
     const unavailableServers = [];
 
     for (const info of infos) {
-        const server = { server: info.server, serverName: info.serverName || '' };
+        const server = {
+            server: info.server, serverName: info.serverName || '',
+            ...(info.childOnly ? { childOnly: true } : {})
+        };
         if (info.nsRrset === null) {
             unavailableServers.push({ ...server, error: info.error || '', detail: info.detail || '' });
         } else if (info.nsRrset.length === 0) {
@@ -237,14 +242,20 @@ function summarizeNsRrsets(infos) {
     };
 }
 
-function summarizeChildNsRrsets(traceLog) {
+function getChildServerLogs(traceLog) {
+    const childServerLogs = traceLog.filter(log => Object.hasOwn(log, 'childNsRrset'));
+    return [...new Map(childServerLogs.map(log => [log.server, log])).values()];
+}
+
+function summarizeChildNsRrsets(traceLog, childOnlyNs = [], invalidNsNames = []) {
     const childServerLogs = traceLog.filter(log => Object.hasOwn(log, 'childNsRrset'));
     if (childServerLogs.length === 0) return null;
-    const uniqueChildServerLogs = [...new Map(childServerLogs.map(log => [log.server, log])).values()];
+    const uniqueChildServerLogs = getChildServerLogs(traceLog);
 
     const comparison = summarizeNsRrsets(uniqueChildServerLogs.map(log => ({
         server: log.server,
         serverName: log.serverName,
+        childOnly: log.childOnly === true,
         nsRrset: log.childNsRrset,
         error: log.childNsRrset === null ? log.status : '',
         detail: log.childNsRrset === null ? log.detail : ''
@@ -256,6 +267,8 @@ function summarizeChildNsRrsets(traceLog) {
                 groups.some(group => !group.has(nsName))));
 
     comparison.differingNsNames = differingNsNames;
+    comparison.childOnlyNs = childOnlyNs;
+    comparison.invalidNsNames = invalidNsNames;
     for (const log of childServerLogs) {
         if (Array.isArray(log.childNsRrset)) {
             log.childNsInfo = {
@@ -267,6 +280,144 @@ function summarizeChildNsRrsets(traceLog) {
     }
 
     return comparison;
+}
+
+function summarizeChildSoa(traceLog) {
+    const logs = getChildServerLogs(traceLog);
+    if (logs.length === 0) return null;
+
+    const groupsByRecord = new Map();
+    const unavailableServers = [];
+    for (const log of logs) {
+        const { soaMatch } = log;
+        const server = {
+            server: log.server, serverName: log.serverName || '',
+            ...(log.childOnly ? { childOnly: true } : {})
+        };
+        if (soaMatch?.record && soaMatch.ownerMatch !== false) {
+            const key = JSON.stringify(soaMatch.record);
+            if (!groupsByRecord.has(key)) groupsByRecord.set(key, { record: soaMatch.record, servers: [] });
+            groupsByRecord.get(key).servers.push(server);
+        } else {
+            unavailableServers.push({
+                ...server,
+                error: soaMatch?.failure?.status || log.status,
+                detail: soaMatch?.failure?.detail || log.detail || ''
+            });
+        }
+    }
+
+    const status = logs.map(log => log.soaMatch?.comparisonStatus).find(Boolean) || 'INCOMPLETE';
+    return {
+        status,
+        queriedServerCount: logs.length,
+        respondingServerCount: logs.length - unavailableServers.length,
+        groups: [...groupsByRecord.values()],
+        unavailableServers
+    };
+}
+
+// NS レコードの値はホスト名でなければならず、IP アドレスと同じ形式の名前は使えない (RFC 1035 §3.3.11, RFC 1123 §2.1)。
+function isIpAddressLikeNsName(nsName) {
+    return /^\d{1,3}(?:\.\d{1,3}){3}$/.test(nsName) || nsName.includes(':');
+}
+
+// 子の権威サーバーが返した NS のうち、親の委任にない NS 名のサーバーにも NS と SOA を問い合わせる。
+// IP アドレス形式の NS 名は RFC 違反なので問い合わせず、委任追跡ログに違反として残す。
+async function traceChildOnlyServers(zoneApex, traceLog, parentNsComparison, dnsResponseCache, dependencies) {
+    const childLogs = getChildServerLogs(traceLog);
+    const parentNsNames = new Set([
+        ...(parentNsComparison?.groups || []).flatMap(group => group.nsNames),
+        ...childLogs.flatMap(log => log.nsMatch?.parentNs || [])
+    ].map(normalizeDnsName));
+    const childNsNames = [...new Set(childLogs
+        .flatMap(log => Array.isArray(log.childNsRrset) ? log.childNsRrset : [])
+        .map(normalizeDnsName))].sort();
+    const invalidNsNames = childNsNames.filter(isIpAddressLikeNsName);
+    const invalidLogs = invalidNsNames.map(nsName => ({
+        server: nsName,
+        parent: null,
+        status: 'LAME_DELEGATION_INVALID_NS_NAME',
+        detail: `子の権威サーバーが返した NS レコードの値 (${nsName}) が IP アドレスの形式です。NS レコードにはホスト名を指定する必要があるため RFC 違反です。問い合わせ対象から除外しました。`,
+        nsMatch: null,
+        glueMatch: null,
+        childOnly: true
+    }));
+    const childOnlyNames = childNsNames
+        .filter(nsName => !parentNsNames.has(nsName) && !invalidNsNames.includes(nsName));
+    if (parentNsNames.size === 0 || childOnlyNames.length === 0) {
+        return { logs: invalidLogs, childOnlyNs: [], invalidNsNames };
+    }
+
+    const resolveIPs = dependencies.resolveServerIPs || resolveServerIPs;
+    const resolverDependencies = createResolverDependencies(dependencies, dnsResponseCache, createQueryFunction(dependencies));
+    const targetNames = childOnlyNames.slice(0, MAX_CHILD_ONLY_NS_NAMES);
+    const logs = [...invalidLogs];
+    const skippedNsNames = childOnlyNames.slice(MAX_CHILD_ONLY_NS_NAMES);
+    const childOnlyNs = skippedNsNames.map(nsName => ({ nsName, ips: [], skipped: true }));
+    const queriedIPs = new Set(childLogs.map(log => log.server));
+    const serverNameMap = {};
+    // 問い合わせできなかった子のみのサーバーは、NS・SOA の比較に含めて不完全として扱う
+    const unavailableLog = (server, serverName, status, detail) => ({
+        server,
+        ...(serverName ? { serverName } : {}),
+        parent: null,
+        status,
+        detail,
+        nsMatch: null,
+        glueMatch: null,
+        soaMatch: { success: false, zone: normalizeDnsName(zoneApex), record: null },
+        childNsRrset: null,
+        childOnly: true
+    });
+
+    for (const nsName of skippedNsNames) {
+        logs.push(unavailableLog(nsName, '', 'ADDRESS_LIMIT_EXCEEDED',
+            `追加で問い合わせる NS 名の上限 (${MAX_CHILD_ONLY_NS_NAMES}) を超えたため、${nsName} には問い合わせていません。`));
+    }
+
+    const resolutions = await Promise.all(targetNames.map(async nsName => ({
+        nsName,
+        ips: isQueryBudgetExhausted(dependencies) ? []
+            : [...new Set(((await resolveIPs(nsName, resolverDependencies)) || []).filter(Boolean))].sort()
+    })));
+    for (const { nsName, ips } of resolutions) {
+        childOnlyNs.push({ nsName, ips });
+        if (ips.length === 0) {
+            logs.push(isQueryBudgetExhausted(dependencies)
+                ? unavailableLog(nsName, '', 'QUERY_LIMIT_EXCEEDED',
+                    `DNS メッセージ送信数の上限に達したため、子のみの NS (${nsName}) の IP アドレスを取得できません。`)
+                : unavailableLog(nsName, '', 'LAME_DELEGATION_NO_NS_IP_ADDRESS',
+                    `子の権威サーバーだけが返す NS レコード (${nsName}) の IP アドレスを取得できないため、問い合わせできません。`));
+        }
+        for (const ip of ips) {
+            if (!queriedIPs.has(ip) && !serverNameMap[ip]) serverNameMap[ip] = nsName;
+        }
+    }
+
+    const { allowed, blocked, truncated } = selectServerIPs(Object.keys(serverNameMap), dependencies);
+    for (const ip of blocked) {
+        logs.push(unavailableLog(ip, serverNameMap[ip], 'LAME_DELEGATION_NON_PUBLIC_ADDRESS',
+            `子の権威サーバーだけが返す NS の IP アドレス (${ip}) はグローバルユニキャストアドレスではないため、問い合わせを行いません。`));
+    }
+    for (const ip of truncated) {
+        logs.push(unavailableLog(ip, serverNameMap[ip], 'ADDRESS_LIMIT_EXCEEDED',
+            `NS の IP アドレスが上限 (${MAX_NS_ADDRESSES_PER_REFERRAL}) を超えたため、${ip} には問い合わせていません。`));
+    }
+    if (isQueryBudgetExhausted(dependencies)) {
+        for (const ip of allowed) {
+            logs.push(unavailableLog(ip, serverNameMap[ip], 'QUERY_LIMIT_EXCEEDED',
+                `DNS メッセージ送信数の上限に達したため、${ip} には問い合わせていません。`));
+        }
+    } else if (allowed.length > 0) {
+        const traced = await traceDomain(zoneApex, allowed, dnsResponseCache, null, 2, [...parentNsNames].sort(), {}, dependencies, serverNameMap, zoneApex, []);
+        for (const log of traced) {
+            if (Object.hasOwn(log, 'childNsRrset')) log.childOnly = true;
+        }
+        logs.push(...traced);
+    }
+
+    return { logs, childOnlyNs: childOnlyNs.sort((a, b) => a.nsName.localeCompare(b.nsName)), invalidNsNames };
 }
 
 function getSoaRecordData(record) {
@@ -1200,6 +1351,19 @@ async function handleTrace(req, res, dnsDependencies) {
             }];
         }
 
+        let childOnlyNs = [];
+        let invalidNsNames = [];
+        if (!zoneApexInfo.timedOut && zoneApexInfo.zoneApex !== '' && !zoneApexInfo.parentDelegationUnavailable) {
+            const childOnly = await traceChildOnlyServers(
+                zoneApexInfo.zoneApex, traceLog, zoneApexInfo.parentNsComparison, dnsResponseCache, traceDependencies
+            );
+            childOnlyNs = childOnly.childOnlyNs;
+            invalidNsNames = childOnly.invalidNsNames;
+            traceLog.push(...childOnly.logs);
+        }
+        // 親サーバーごとに委任先が異なる場合、traceDomain は一部のサーバーだけで SOA を比較するため、全体で比較し直す
+        summarizeSoaResponses(getChildServerLogs(traceLog));
+
         if (traceDependencies.queryBudget.exhausted) {
             traceLog.push({
                 server: '',
@@ -1210,7 +1374,8 @@ async function handleTrace(req, res, dnsDependencies) {
                 glueMatch: null
             });
         }
-        const childNsComparison = summarizeChildNsRrsets(traceLog);
+        const childNsComparison = summarizeChildNsRrsets(traceLog, childOnlyNs, invalidNsNames);
+        const childSoaComparison = summarizeChildSoa(traceLog);
         for (const log of traceLog) delete log.childNsRrset;
 
         res.json({
@@ -1219,6 +1384,7 @@ async function handleTrace(req, res, dnsDependencies) {
             parentGlueInfos: zoneApexInfo.parentGlueInfos || [],
             parentNsComparison: zoneApexInfo.parentNsComparison || null,
             childNsComparison,
+            childSoaComparison,
             zoneApexLog: [...explorationLog],
             traceLog: [...traceLog]
         });
