@@ -1592,6 +1592,15 @@ test('委任追跡はゾーン外 ADDITIONAL アドレスより NS 名の名前�
 });
 
 test('委任先の glue と権威 NS が一致すれば SUCCESS になる', async () => {
+    const nsName = 'ns1.child.example.com';
+    const childServer = '192.0.2.20';
+    const dependencies = createTraceTestDependencies({
+        '192.0.2.10': referralResponse('child.example.com', nsName, childServer),
+        [childServer]: {
+            flags: 1024,
+            answers: [{ type: 'NS', name: 'child.example.com', data: nsName }]
+        }
+    });
     const result = await traceDomain(
         'child.example.com',
         ['192.0.2.10'],
@@ -1600,21 +1609,12 @@ test('委任先の glue と権威 NS が一致すれば SUCCESS になる', asyn
         1,
         [],
         {},
-        createTraceTestDependencies({
-            '192.0.2.10': {
-                flags: 0,
-                answers: [],
-                authorities: [{ type: 'NS', name: 'child.example.com', data: 'ns1.child.example.com' }],
-                additionals: [{ type: 'A', name: 'ns1.child.example.com', data: '192.0.2.20' }]
-            },
-            '192.0.2.20': {
-                flags: 1024,
-                answers: [{ type: 'NS', name: 'child.example.com', data: 'ns1.child.example.com' }],
-                authorities: []
-            }
-        }, {
-            'ns1.child.example.com': ['192.0.2.20']
-        })
+        {
+            ...dependencies,
+            queryDirectlyUDP: async (name, ip, cache, type) => type === 'A' || type === 'AAAA'
+                ? { flags: 1024, answers: type === 'A' ? [{ type, name, data: childServer }] : [] }
+                : dependencies.queryDirectlyUDP(name, ip, cache, type)
+        }
     );
 
     assert.deepEqual(result.map(log => log.status), ['DELEGATED', 'SUCCESS']);
@@ -1625,7 +1625,7 @@ test('委任先の glue と権威 NS が一致すれば SUCCESS になる', asyn
     assert.deepEqual(result[0].fallbackAddressNotes, []);
 });
 
-test('Glue 比較では子ゾーン権威サーバーから得た NS の IP アドレスを再帰的名前解決より優先する', async () => {
+test('Glue 比較には子ゾーンの権威応答を使う', async () => {
     const result = await traceDomain(
         'child.example.com',
         ['192.0.2.20'],
@@ -1660,7 +1660,7 @@ test('Glue 比較では子ゾーン権威サーバーから得た NS の IP ア�
     assert.equal(result[0].glueMatch.success, true);
 });
 
-test('共通APIのA/AAAA取得は並列で実行し重複・別名の回答を除いてGlue比較する', async () => {
+test('A/AAAA の取得は並列で実行し重複・別名の回答を除いて Glue を比較する', async () => {
     const cache = new Map();
     const controller = new AbortController();
     const policy = ip => ip === '192.0.2.20';
@@ -1692,7 +1692,7 @@ test('共通APIのA/AAAA取得は並列で実行し重複・別名の回答を�
                     if (pending.size !== 2) return;
                     for (const [qType, finish] of pending) {
                         const data = qType === 'A' ? '192.0.2.20' : '2001:db8::20';
-                        finish({ answers: [
+                        finish({ flags: 1024, answers: [
                             { name: 'NS1.Child.Example.COM.', type: qType, data },
                             { name, type: qType, data },
                             { name: 'other.example.com', type: qType, data: '192.0.2.99' }
@@ -1708,7 +1708,7 @@ test('共通APIのA/AAAA取得は並列で実行し重複・別名の回答を�
     assert.equal(result[0].glueMatch.success, true);
 });
 
-test('共通APIのA/AAAA取得でも予算超過時は送信せず取得済みの回答を使う', async () => {
+test('A/AAAA の取得でも予算超過時は送信せず比較不完全とする', async () => {
     const budget = { remaining: 2, exhausted: false };
     const calls = [];
     const result = await traceDomain('child.example.com', ['192.0.2.20'], new Map(),
@@ -1727,16 +1727,18 @@ test('共通APIのA/AAAA取得でも予算超過時は送信せず取得済み�
                 calls.push(type);
                 return type === 'NS'
                     ? { flags: 1024, answers: [{ name, type, data: 'ns1.child.example.com' }] }
-                    : { answers: [{ name, type, data: '192.0.2.20' }] };
+                    : { flags: 1024, answers: [{ name, type, data: '192.0.2.20' }] };
             }
         });
     assert.deepEqual(calls, ['NS', 'A']);
     assert.equal(budget.remaining, 0);
     assert.equal(budget.exhausted, true);
-    assert.equal(result[0].glueMatch.success, true);
+    assert.equal(result[0].status, 'GLUE_COMPARISON_INCOMPLETE');
+    assert.deepEqual(result[0].glueMatch.childIps, ['192.0.2.20']);
+    assert.equal(result[0].glueMatch.records[1].error, 'QUERY_LIMIT_EXCEEDED');
 });
 
-test('共通APIへ渡す問い合わせ関数は途中で拒否されたA/AAAA宛先にも送信しない', async () => {
+test('A/AAAA は途中で拒否された宛先にも送信しない', async () => {
     let allowed = true;
     const budget = { remaining: 3, exhausted: false };
     const calls = [];
@@ -1756,58 +1758,45 @@ test('共通APIへ渡す問い合わせ関数は途中で拒否されたA/AAAA�
         });
     assert.deepEqual(calls, ['NS']);
     assert.equal(budget.remaining, 2);
-    assert.equal(result[0].status, 'LAME_DELEGATION_NO_IP_ADDRESS');
+    assert.equal(result[0].status, 'GLUE_COMPARISON_INCOMPLETE');
+    assert.ok(result[0].glueMatch.records.every(record => record.error === 'BLOCKED_ADDRESS'));
 });
 
-test('委任先の IP アドレス不在と Glue の IP アドレス不一致を検出する', async () => {
-    const noChildIP = await traceDomain(
-        'child.example.com',
-        ['192.0.2.20'],
-        new Map(),
-        null,
-        1,
-        [],
-        { 'ns1.child.example.com': ['192.0.2.20'] },
-        createTraceTestDependencies({
-            '192.0.2.20': {
-                flags: 1024,
-                answers: [{ type: 'NS', name: 'child.example.com', data: 'ns1.child.example.com' }],
-                authorities: []
-            }
-        }, { 'ns1.child.example.com': null })
-    );
-    assert.equal(noChildIP[0].status, 'LAME_DELEGATION_NO_IP_ADDRESS');
-    assert.equal(noChildIP[0].glueMatch.success, false);
-
-    const glueMismatch = await traceDomain(
-        'child.example.com',
-        ['192.0.2.10'],
-        new Map(),
-        null,
-        1,
-        [],
-        {},
-        createTraceTestDependencies({
-            '192.0.2.10': {
-                flags: 0,
-                answers: [],
-                authorities: [{ type: 'NS', name: 'child.example.com', data: 'ns1.child.example.com' }],
-                additionals: [{ type: 'A', name: 'ns1.child.example.com', data: '192.0.2.20' }]
-            },
-            '192.0.2.20': {
-                flags: 1024,
-                answers: [{ type: 'NS', name: 'child.example.com', data: 'ns1.child.example.com' }],
-                authorities: []
-            }
-        }, {
-            'ns1.child.example.com': ['192.0.2.21']
-        })
-    );
-    assert.equal(glueMismatch[1].status, 'LAME_DELEGATION_NOT_MATCH');
-    assert.equal(glueMismatch[1].glueMatch.success, false);
-    assert.equal(glueMismatch[1].glueMatch.nsName, 'ns1.child.example.com');
-    assert.ok(glueMismatch[1].glueMatch.parentIps.length > 0);
-    assert.notDeepEqual(glueMismatch[1].glueMatch.childIps, glueMismatch[1].glueMatch.parentIps);
+test('Glue 比較は A/AAAA ごとに権威応答の差分と未確認を区別する', async t => {
+    const zone = 'child.example.com';
+    const nsName = `ns1.${zone}`;
+    const ips = ['192.0.2.20', '2001:db8::20'];
+    const answer = (type, data, flags = 1024) => ({ flags, answers: [{ type, name: nsName, data }] });
+    const timeout = { error: 'TIMEOUT' };
+    const cases = [
+        ['A は一致、AAAA はタイムアウト', answer('A', ips[0]), timeout,
+            'INCOMPLETE', ['MATCH', 'INCOMPLETE'], [ips[0]], 'TIMEOUT'],
+        ['非権威 A を差分としない', answer('A', '192.0.2.21', 0), answer('AAAA', ips[1]),
+            'INCOMPLETE', ['INCOMPLETE', 'MATCH'], [ips[1]], 'NON_AUTHORITATIVE'],
+        ['A の差分と AAAA のタイムアウトを両方保持する', answer('A', '192.0.2.21'), timeout,
+            'MISMATCH_INCOMPLETE', ['MISMATCH', 'INCOMPLETE'], ['192.0.2.21'], 'TIMEOUT'],
+        ['A は一致、AAAA の権威 NODATA は差分', answer('A', ips[0]), { flags: 1024, rcode: 'NOERROR', answers: [] },
+            'MISMATCH', ['MATCH', 'MISMATCH'], [ips[0]], 'NODATA'],
+        ['権威 NXDOMAIN は未応答ではなくアドレスなし', { flags: 1024, rcode: 'NXDOMAIN' },
+            { flags: 1024, rcode: 'NXDOMAIN' }, 'MISMATCH', ['MISMATCH', 'MISMATCH'], [], 'NXDOMAIN'],
+        ['双方の比較ができなければ名前解決で代用しない', timeout, timeout,
+            'INCOMPLETE', ['INCOMPLETE', 'INCOMPLETE'], null, 'TIMEOUT']
+    ];
+    for (const [title, a, aaaa, status, familyStatuses, childIps, reason] of cases) {
+        await t.test(title, async () => {
+            const [log] = await traceDomain(zone, [ips[0]], new Map(), null, 1, [nsName], { [nsName]: ips }, {
+                resolveServerIPs: async () => assert.fail('名前解決結果を権威応答の代わりにしない'),
+                queryDirectlyUDP: async (name, ip, cache, type) => type === 'NS'
+                    ? { flags: 1024, answers: [{ type, name: zone, data: nsName }] }
+                    : type === 'A' ? a : aaaa
+            });
+            assert.equal(log.status, status === 'INCOMPLETE' ? 'GLUE_COMPARISON_INCOMPLETE' : 'LAME_DELEGATION_NOT_MATCH');
+            assert.equal(log.glueMatch.status, status);
+            assert.deepEqual(log.glueMatch.childIps, childIps);
+            assert.deepEqual(log.glueMatch.records.map(record => record.status), familyStatuses);
+            assert.ok(log.glueMatch.records.some(record => (record.error || record.negative) === reason));
+        });
+    }
 });
 test('タイムアウトの診断に再送を含む送信回数を示す', async () => {
     const trace = response => traceDomain('child.example.com', ['192.0.2.20'], new Map(), null, 1, [], {}, {

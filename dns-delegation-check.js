@@ -16,8 +16,7 @@ import {
     isValidReferral,
     createQueryBudget,
     queryDirectlyUDP,
-    resolveServerIPs,
-    resolveRecordFromServer
+    resolveServerIPs
 } from 'dns-self-resolver';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -493,11 +492,30 @@ function buildAddressSelectionNotes(blockedServerIPs, truncatedServerIPs, server
     return notes.length > 0 ? { addressSelectionNotes: notes } : {};
 }
 
-async function resolveAuthoritativeServerIPs(name, serverIp, dnsResponseCache, queryUDP) {
-    const addresses = await resolveRecordFromServer(name, serverIp, ['A', 'AAAA'], dnsResponseCache, {
-        queryDirectlyUDP: queryUDP
-    });
-    return [...new Set(addresses)];
+async function compareAuthoritativeGlue(nsName, serverIp, glueIPs, dnsResponseCache, queryUDP) {
+    const parentIps = [...new Set(glueIPs)].sort();
+    const records = await Promise.all(['A', 'AAAA'].map(async type => {
+        const expected = parentIps.filter(ip => isIPv6(ip) === (type === 'AAAA'));
+        const response = await queryUDP(nsName, serverIp, dnsResponseCache, type);
+        const error = response.error ||
+            (response.rcode && !['NOERROR', 'NXDOMAIN'].includes(response.rcode) ? response.rcode : '') ||
+            ((response.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) === 0 ? 'NON_AUTHORITATIVE' : '');
+        if (error) return { type, parentIps: expected, childIps: null, status: 'INCOMPLETE', error };
+
+        const actual = response.rcode === 'NXDOMAIN' ? [] : [...new Set((response.answers || [])
+            .filter(record => record.type === type && normalizeDnsName(record.name) === nsName)
+            .map(record => record.data))].sort();
+        const matches = actual.length === expected.length && actual.every((ip, index) => ip === expected[index]);
+        const negative = actual.length === 0 ? (response.rcode === 'NXDOMAIN' ? 'NXDOMAIN' : 'NODATA') : null;
+        return { type, parentIps: expected, childIps: actual, status: matches ? 'MATCH' : 'MISMATCH', negative };
+    }));
+    const incomplete = records.some(record => record.status === 'INCOMPLETE');
+    const mismatch = records.some(record => record.status === 'MISMATCH');
+    const status = mismatch ? (incomplete ? 'MISMATCH_INCOMPLETE' : 'MISMATCH') : (incomplete ? 'INCOMPLETE' : 'MATCH');
+    return {
+        nsName, parentIps, records, status, success: status === 'MATCH',
+        childIps: records.every(record => record.childIps === null) ? null : records.flatMap(record => record.childIps || []).sort()
+    };
 }
 
 function getMinimizedQnames(domain) {
@@ -1060,7 +1078,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         }
 
         const pushLogEntry = () => {
-            if (soaFailureStatus && ['SUCCESS', 'DELEGATED', 'LAME_DELEGATION_NO_AUTHORITY_NS'].includes(logEntry.status)) {
+            if (soaFailureStatus && ['SUCCESS', 'DELEGATED', 'LAME_DELEGATION_NO_AUTHORITY_NS', 'GLUE_COMPARISON_INCOMPLETE'].includes(logEntry.status)) {
                 logEntry.status = soaFailureStatus;
                 logEntry.detail = `${logEntry.detail} ${soaFailureDetail}`;
             }
@@ -1113,48 +1131,20 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             const currentNSName = Object.keys(parentGlueMap).find(name => parentGlueMap[name].includes(serverIp));
 
             if (currentNSName) {
-                const authoritativeIPs = await resolveAuthoritativeServerIPs(currentNSName, serverIp, dnsResponseCache, queryUDP);
-                const childIPs = authoritativeIPs.length > 0
-                    ? authoritativeIPs
-                    : await resolveIPs(currentNSName, { ...resolverDependencies, knownAddresses: parentGlueMap });
-                const parentGlueIPs = parentGlueMap[currentNSName] || [];
-
-                if (childIPs) {
-                    if (parentGlueIPs.length > 0) {
-                        const sortedChild = [...childIPs].sort();
-                        const sortedParent = [...parentGlueIPs].sort();
-                        const isGlueMatch = sortedChild.length === sortedParent.length &&
-                                            sortedChild.every((ip, i) => ip === sortedParent[i]);
-
-                        if (isGlueMatch) {
-                            logEntry.glueMatch = {
-                                success: true,
-                                nsName: currentNSName,
-                                parentIps: sortedParent,
-                                childIps: sortedChild
-                            };
-                        } else {
-                            logEntry.glueMatch = {
-                                success: false,
-                                nsName: currentNSName,
-                                parentIps: sortedParent,
-                                childIps: sortedChild
-                            };
-                            logEntry.status = 'LAME_DELEGATION_NOT_MATCH';
-                        }
-                    }
-                } else {
-                    logEntry.glueMatch = { 
-                        success: false, 
-                        nsName: currentNSName,
-                        parentIps: [...parentGlueIPs].sort(),
-                        childIps: null
-                    };
-                    logEntry.status = 'LAME_DELEGATION_NO_IP_ADDRESS';
+                logEntry.glueMatch = await compareAuthoritativeGlue(
+                    currentNSName, serverIp, parentGlueMap[currentNSName], dnsResponseCache, queryUDP
+                );
+                const { status } = logEntry.glueMatch;
+                if (status === 'MISMATCH' || status === 'MISMATCH_INCOMPLETE') {
+                    logEntry.status = 'LAME_DELEGATION_NOT_MATCH';
+                } else if (status === 'INCOMPLETE' && logEntry.status === 'SUCCESS') {
+                    logEntry.status = 'GLUE_COMPARISON_INCOMPLETE';
                 }
             }
 
-            if (logEntry.status !== 'SUCCESS') {
+            if (logEntry.status === 'GLUE_COMPARISON_INCOMPLETE') {
+                logEntry.detail = `委任先から権威 A/AAAA 応答を一部または全部取得できず、Glue の照合は不完全です。${cacheNote}`;
+            } else if (logEntry.status !== 'SUCCESS') {
                 logEntry.detail = `委任元 (親) と委任先 (子) とで情報が一致していません。${cacheNote}`;
             } else {
                 logEntry.detail = `正しく委任できています。${cacheNote}`;
