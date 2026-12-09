@@ -314,6 +314,7 @@ test('POST /api/trace は子の権威サーバーだけが返す NS 名のサー
         assert.deepEqual(body.childNsComparison.childOnlyNs, [{ nsName: 'ns3.example.com', ips: ['4.4.4.4'] }]);
         assert.equal(body.childSoaComparison.status, 'MISMATCH');
         assert.equal(body.childSoaComparison.groups.length, 2);
+        assert.deepEqual(body.childSoaComparison.groups.map(group => group.complete), [true, true]);
         assert.deepEqual(body.childSoaComparison.groups[1].servers, [
             { server: '4.4.4.4', serverName: 'ns3.example.com', childOnly: true }
         ]);

@@ -1903,11 +1903,15 @@ function renderChildSoaComparison(comparison, target) {
     summary.textContent = summaryText[comparison.status] || summaryText.INCOMPLETE;
     box.appendChild(summary);
 
-    const responded = isEnglish ? 'SOA received' : 'SOA 取得済み';
-    const blocks = comparison.groups.map((group, index) => ({
-        cells: [[String(index + 1)], formatSoaRecordLines(group.record)],
-        servers: group.servers.map(server => ({ server, status: responded, ok: true }))
-    }));
+    const received = isEnglish ? 'SOA received' : 'SOA 取得済み';
+    const incomplete = isEnglish ? 'SOA incomplete' : 'SOA 不完全';
+    const blocks = comparison.groups.map((group, index) => {
+        const complete = group.complete !== false;
+        return {
+            cells: [[String(index + 1)], formatSoaRecordLines(group.record)],
+            servers: group.servers.map(server => ({ server, status: complete ? received : incomplete, ok: complete }))
+        };
+    });
     blocks.push(...buildUnavailableBlocks(comparison.unavailableServers, 2));
     if (blocks.length > 0) appendComparisonTable(box, ['SOA', isEnglish ? 'SOA data' : 'SOA 内容'], blocks, true);
 

@@ -296,7 +296,7 @@ function summarizeChildSoa(traceLog) {
         };
         if (soaMatch?.record && soaMatch.ownerMatch !== false) {
             const key = JSON.stringify(soaMatch.record);
-            if (!groupsByRecord.has(key)) groupsByRecord.set(key, { record: soaMatch.record, servers: [] });
+            if (!groupsByRecord.has(key)) groupsByRecord.set(key, { record: soaMatch.record, complete: isSoaMatchComplete(soaMatch), servers: [] });
             groupsByRecord.get(key).servers.push(server);
         } else {
             unavailableServers.push({
@@ -435,17 +435,20 @@ function getSoaRecordData(record) {
     };
 }
 
+// 比較できる SOA は、レコードの全項目が揃っていて、Owner がゾーン名と一致するもの。
+function isSoaMatchComplete({ record, ownerMatch }) {
+    return !!record &&
+        ownerMatch !== false &&
+        ['mname', 'rname', 'serial', 'refresh', 'retry', 'expire', 'minimum', 'ttl']
+            .every(field => record[field] !== null && record[field] !== '');
+}
+
 function summarizeSoaResponses(logs) {
     const soaLogs = logs.filter(log => log.soaMatch?.zone);
     if (soaLogs.length === 0) return;
 
     // Owner 不一致のレコードは表示用に保持しているだけなので、比較対象から除外する
-    const completeLogs = soaLogs.filter(({ soaMatch }) =>
-        soaMatch.record &&
-        soaMatch.ownerMatch !== false &&
-        ['mname', 'rname', 'serial', 'refresh', 'retry', 'expire', 'minimum', 'ttl']
-            .every(field => soaMatch.record[field] !== null && soaMatch.record[field] !== '')
-    );
+    const completeLogs = soaLogs.filter(({ soaMatch }) => isSoaMatchComplete(soaMatch));
     const recordsMismatch = completeLogs.length > 1 && completeLogs.some(({ soaMatch }) =>
         JSON.stringify(soaMatch.record) !== JSON.stringify(completeLogs[0].soaMatch.record)
     );

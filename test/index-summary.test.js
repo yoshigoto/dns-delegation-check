@@ -559,10 +559,16 @@ test('親権威サーバー別の委任 NS RRset と不一致グループを表�
 
     const text = getElementText(target);
     assert.match(text, /委任 NS RRset が一致しません/);
-    assert.match(text, /ns1\.parent\.example \(192\.0\.2\.1\)/);
-    assert.match(text, /ns2\.parent\.example \(192\.0\.2\.2\)/);
-    assert.match(text, /ns2\.child\.example/);
-    assert.match(text, /ns3\.child\.example/);
+    // 比較表ではサーバー名と IP アドレスを別のセルに表示し、RRset ごとに行をまとめる
+    const comparisonTable = collectElements(target).find(element => element.className === 'glue-table comparison-table');
+    const rows = comparisonTable.children[1].children;
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows[0].children.slice(2).map(cell => cell.children[0].textContent),
+        ['ns1.parent.example', '192.0.2.1', '応答あり']);
+    assert.deepEqual(rows[1].children.slice(2).map(cell => cell.children[0].textContent),
+        ['ns2.parent.example', '192.0.2.2', '応答あり']);
+    assert.deepEqual(rows[0].children[1].children.map(div => div.textContent), ['ns1.child.example', 'ns2.child.example']);
+    assert.deepEqual(rows[1].children[1].children.map(div => div.textContent), ['ns1.child.example', 'ns3.child.example']);
     // 内容が同一の親サーバーは 1 つの表にまとめ、RRset は比較結果にだけ表示する
     const sections = collectElements(target).filter(element => element.className === 'glue-server');
     assert.equal(sections.length, 1);
@@ -642,6 +648,14 @@ test('子サーバーの NS と SOA を表で表示し、応答のないサー�
         assert.deepEqual(unresolvedCells, ['ns4.example.com', '-', 'はい', 'LAME_DELEGATION_NO_NS_IP_ADDRESS']);
     }
     assert.match(getElementText(tables[1]), /SERIAL=7/);
+
+    const incompleteTarget = createElement();
+    renderChildComparison(null, {
+        status: 'INCOMPLETE', queriedServerCount: 1, respondingServerCount: 1,
+        groups: [{ record: { ...soa, refresh: null }, complete: false, servers: [ok1] }], unavailableServers: []
+    }, incompleteTarget);
+    const incompleteRow = collectElements(incompleteTarget).find(element => element.className === 'row-warn');
+    assert.match(getElementText(incompleteRow), /SOA 不完全/);
 });
 
 test('空の ADDITIONAL と取得不能を区別し、後続サーバーのレコードも表示する', () => {
