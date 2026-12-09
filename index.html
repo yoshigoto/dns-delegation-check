@@ -817,6 +817,7 @@ function translateDetail(detail, status = '') {
         LAME_DELEGATION_NOT_MATCH: 'The delegation information reported by the parent and child does not match.',
         LAME_DELEGATION_SOA_MISMATCH: 'Authoritative servers returned different SOA data, serial numbers, or TTLs.',
         LAME_DELEGATION_SOA_OWNER_MISMATCH: 'The SOA record owner name does not match the zone name.',
+        GLUE_COMPARISON_INCOMPLETE: 'The delegated server did not provide all authoritative A/AAAA answers needed to compare glue.',
         ADDRESS_LIMIT_EXCEEDED: 'The limit on additional name servers or addresses was exceeded, so this server was not queried. The comparison is incomplete.',
         SOA_COMPARISON_INCOMPLETE: 'SOA data was incomplete and could not be compared across authoritative servers.',
         COLOCATED_DELEGATION: 'The parent and child zones are hosted by the same authoritative servers, so their delegation data cannot be compared.',
@@ -941,6 +942,23 @@ function buildNsMatchText(nsMatch) {
 function buildGlueMatchText(glueMatch) {
     const list = ips => `[${(ips || []).join(', ')}]`;
     const name = glueMatch.nsName;
+    if (glueMatch.records) {
+        const lines = glueMatch.records.map(({ type, status, parentIps, childIps, error, negative }) => {
+            if (status === 'INCOMPLETE') {
+                const reason = error === 'NON_AUTHORITATIVE'
+                    ? (isEnglish ? 'AA=0' : 'AA=0（非権威応答）')
+                    : error === 'TIMEOUT' ? (isEnglish ? 'timeout' : 'タイムアウト') : error;
+                return isEnglish
+                    ? `${type}: could not compare (${reason}); parent glue ${list(parentIps)}`
+                    : `${type}: 比較不能（${reason}）、親の Glue ${list(parentIps)}`;
+            }
+            const child = negative || list(childIps);
+            return isEnglish
+                ? `${type}: ${status === 'MATCH' ? 'match' : 'mismatch'}; parent glue ${list(parentIps)}, authoritative child response ${child}`
+                : `${type}: ${status === 'MATCH' ? '一致' : '不一致'}、親の Glue ${list(parentIps)}、子の権威応答 ${child}`;
+        });
+        return [`[${name}]`, ...lines].join('\r');
+    }
     if (glueMatch.childIps === null) {
         return isEnglish
             ? `⚠️ IP addresses do not match. [${name}]\rCould not obtain the IP address.`
@@ -1064,6 +1082,8 @@ function buildSummary(
     const nsCheck = summarizeMatchChecks(logData, 'nsMatch');
     const glueCheck = summarizeNsAddressRows(nsAddressRows);
     const glueConsistency = summarizeGlueConsistency(nsAddressRows);
+    const glueComparisonIncomplete = logData.some(item =>
+        ['INCOMPLETE', 'MISMATCH_INCOMPLETE'].includes(item.glueMatch?.status));
 
     // 検査自体を最後まで完遂できなかった要因を 1 行にまとめる（0 件の要因は出さない）
     const completenessIssues = [];
@@ -1098,6 +1118,9 @@ function buildSummary(
         completenessIssues.push(isEnglish
             ? `Unexpected DNS responses: ${unexpectedResponses.length}`
             : `予期しない DNS 応答 ${unexpectedResponses.length} 件`);
+    }
+    if (glueComparisonIncomplete) {
+        completenessIssues.push(isEnglish ? 'Glue comparison incomplete' : 'Glue の照合が不完全');
     }
 
     const summaryItems = [
@@ -1165,7 +1188,7 @@ function buildSummary(
 
     const findingStatuses = new Set([
         'NETWORK_ERROR', 'UNEXPECTED_RESPONSE', 'QUERY_LIMIT_EXCEEDED',
-        'ZONE_APEX_LOOKUP_TIMEOUT', 'SOA_COMPARISON_INCOMPLETE', 'ADDRESS_LIMIT_EXCEEDED'
+        'ZONE_APEX_LOOKUP_TIMEOUT', 'SOA_COMPARISON_INCOMPLETE', 'GLUE_COMPARISON_INCOMPLETE', 'ADDRESS_LIMIT_EXCEEDED'
     ]);
     const seenFindings = new Set();
     const findings = logData.filter(item => {
@@ -1267,6 +1290,11 @@ function buildSummary(
             when: isApexDetermined && hasDelegationInconsistency,
             ja: '⚠️  異常検出: 委任に不整合があります',
             en: '⚠️ Issues found: Delegation data does not match.'
+        },
+        {
+            when: isApexDetermined && glueComparisonIncomplete,
+            ja: '⚠️  要確認: Glue の照合が不完全です',
+            en: '⚠️ Review needed: Glue comparison is incomplete.'
         },
         {
             when: isApexDetermined && parentNsComparisonNeedsReview,
@@ -1450,7 +1478,7 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
             if (node.status === 'SUCCESS') typeKey = 'SUCCESS';
             if (node.status === 'COLOCATED_DELEGATION') typeKey = 'COLOCATED';
             if (node.status && node.status.startsWith('LAME_DELEGATION')) typeKey = 'LAME';
-            if (node.status === 'SOA_COMPARISON_INCOMPLETE' || node.status === 'ADDRESS_LIMIT_EXCEEDED') typeKey = 'WARNING';
+            if (['SOA_COMPARISON_INCOMPLETE', 'GLUE_COMPARISON_INCOMPLETE', 'ADDRESS_LIMIT_EXCEEDED'].includes(node.status)) typeKey = 'WARNING';
             if (node.status === 'ERROR' || node.status === 'NETWORK_ERROR' || node.status === 'ADDRESS_RECORD_FOUND' || node.status === 'NO_DELEGATION_FOR_QNAME' || node.status === 'ZONE_APEX_LOOKUP_TIMEOUT' || node.status === 'QUERY_LIMIT_EXCEEDED' || node.status === 'UNEXPECTED_RESPONSE') typeKey = 'ERROR';
             if (isZoneApexLog && (node.status === 'NETWORK_ERROR' || node.status === 'UNEXPECTED_RESPONSE' || node.status === 'NO_DELEGATION_FOR_QNAME')) typeKey = 'WARNING';
 
@@ -2058,7 +2086,7 @@ function renderGlueInfo(
 }
 
 // 親子の NS 名ごとの照合結果を 1 か所で作る。親子照合表と概要の両方がこの結果を使う。
-// status: MATCH（親の Glue と一致）/ MISMATCH / RESOLVED（Glue なしで名前解決できた）/
+// status: MATCH / MISMATCH / MISMATCH_INCOMPLETE / INCOMPLETE / RESOLVED（Glue なしで名前解決できた）/
 //         UNRESOLVED / SKIPPED（名前解決未実施）/ NOT_COMPARED（親の Glue はあるが照合していない）/ NONE
 function buildNsAddressRows(infos, traceLog, parentNsComparison) {
     const normalize = name => String(name || '').replace(/\.$/, '').toLowerCase();
@@ -2099,9 +2127,12 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison) {
         const name = normalize(glueMatch.nsName);
         if (!childByName.has(name)) childByName.set(name, { ips: new Set(), failed: false, unresolved: false });
         const child = childByName.get(name);
-        if (glueMatch.childIps === null) child.unresolved = true;
+        if (glueMatch.childIps === null && !glueMatch.status) child.unresolved = true;
         else (glueMatch.childIps || []).forEach(ip => child.ips.add(ip));
-        if (!glueMatch.success) child.failed = true;
+        if (['INCOMPLETE', 'MISMATCH_INCOMPLETE'].includes(glueMatch.status)) child.incomplete = true;
+        if (['MISMATCH', 'MISMATCH_INCOMPLETE'].includes(glueMatch.status) || (!glueMatch.status && !glueMatch.success)) {
+            child.failed = true;
+        }
     });
     // glue を採用せず名前解決した NS 名は、解決結果を親の Glue（あれば）と比べる
     traceLog.forEach(item => (item.nsAddressResolutions || []).forEach(({ nsName, resolvedIps }) => {
@@ -2134,10 +2165,11 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison) {
             ? (glue.length > 0 ? 'NOT_COMPARED' : 'NONE')
             : child.skipped
                 ? 'SKIPPED'
-                : child.unresolved
-                    ? 'UNRESOLVED'
-                    : child.failed
-                        ? 'MISMATCH'
+                : child.incomplete
+                    ? (child.failed ? 'MISMATCH_INCOMPLETE' : 'INCOMPLETE')
+                    : child.unresolved
+                        ? 'UNRESOLVED'
+                        : child.failed ? 'MISMATCH'
                         : child.resolvedByName && glue.length === 0 ? 'RESOLVED' : 'MATCH';
         // その NS 名を委任として返したサーバーだけを Glue の比較対象にする（NS RRset の差は別の項目で扱う）
         const glueServerCount = infosWithRecords.filter(info =>
@@ -2160,6 +2192,8 @@ function nsAddressStatusLabel(status) {
         MATCH: ['✅', isEnglish ? 'Match' : '一致'],
         RESOLVED: ['✅', isEnglish ? 'Resolved' : '解決できました'],
         MISMATCH: ['⚠️', isEnglish ? 'Mismatch' : '不一致'],
+        MISMATCH_INCOMPLETE: ['⚠️', isEnglish ? 'Mismatch; incomplete' : '不一致・比較不完全'],
+        INCOMPLETE: ['⚠️', isEnglish ? 'Comparison incomplete' : '比較不完全'],
         UNRESOLVED: ['⚠️', isEnglish ? 'Could not resolve' : '解決できません'],
         SKIPPED: ['', isEnglish ? 'Not attempted' : '未実施'],
         NOT_COMPARED: ['', isEnglish ? 'Not compared' : '未照合'],
@@ -2175,10 +2209,10 @@ function summarizeNsAddressRows(rows) {
     rows.forEach(row => { counts[row.status] = (counts[row.status] || 0) + 1; });
     const checked = rows.filter(row => row.status !== 'NONE');
     if (checked.length === 0) return { text: isEnglish ? 'Not checked' : '未確認', tone: 'info' };
-    const parts = ['MATCH', 'RESOLVED', 'MISMATCH', 'UNRESOLVED', 'SKIPPED', 'NOT_COMPARED']
+    const parts = ['MATCH', 'RESOLVED', 'MISMATCH', 'MISMATCH_INCOMPLETE', 'INCOMPLETE', 'UNRESOLVED', 'SKIPPED', 'NOT_COMPARED']
         .filter(status => counts[status] > 0)
         .map(status => `${nsAddressStatusLabel(status).replace(/^[✅⚠️]+\s*/u, '')} ${counts[status]}`);
-    const hasWarning = counts.MISMATCH > 0 || counts.UNRESOLVED > 0;
+    const hasWarning = ['MISMATCH', 'MISMATCH_INCOMPLETE', 'INCOMPLETE', 'UNRESOLVED'].some(status => counts[status] > 0);
     const hasConfirmed = counts.MATCH > 0 || counts.RESOLVED > 0;
     return {
         text: `${isEnglish ? `${checked.length} NS: ` : `${checked.length} 件: `}${parts.join(isEnglish ? ', ' : '、')}`,
@@ -2226,14 +2260,14 @@ function renderParentChildComparison(rows, target) {
             ['NS name', 'A name server listed in a parent delegation.'],
             ['In parent NS RRset', 'The number of responding parent servers that returned this NS name / the number of responding parent servers.'],
             ['Glue at the parent (RFC 9499 classification)', 'A/AAAA addresses in parent responses and their classifications. For an address not returned by every comparable server, the count shows servers that returned it / servers that delegated this NS name and whose ADDITIONAL data was obtained.'],
-            ['Resolved IP addresses', 'For NS names whose parent glue was used, addresses returned by the delegated server itself; otherwise, the result of resolving the NS name.'],
+            ['Resolved IP addresses', 'For NS names whose parent glue was used, addresses confirmed by authoritative responses from the delegated server. If no authoritative response is obtained for A or AAAA, that record type cannot be compared; ordinary name resolution is not used as a substitute. For NS names whose parent glue was not used, this column shows the name resolution result.'],
             ['Result', 'Shows the glue and resolved address comparison, the name resolution result, or whether the check was not performed. This differs from the glue comparison across parent servers.']
         ]
         : [
             ['NS 名', '親の委任に含まれるネームサーバー名です。'],
             ['親の NS RRset', 'この NS 名を返した親サーバー数 / 応答した親サーバー数です。'],
             ['親の Glue（RFC 9499 分類）', '親の応答にある A/AAAA アドレスとその分類です。一部のサーバーだけが返したアドレスには、返した台数 / この NS 名を委任として返し、ADDITIONAL SECTION を取得できた台数を表示します。'],
-            ['解決した IP アドレス', '親の Glue を採用した NS は委任先サーバー自身が返したアドレス、それ以外は NS 名を名前解決した結果です。'],
+            ['解決した IP アドレス', '親の Glue を採用した NS は、委任先サーバーの権威応答で確認したアドレスを表示します。A または AAAA の権威応答を取得できなかった場合は、そのレコード種別を比較不能とし、通常の名前解決結果で代用しません。親の Glue を採用しなかった NS は、名前解決結果を表示します。'],
             ['判定', '親の Glue と解決した IP アドレスの照合結果、名前解決の結果、または検査の未実施を示します。親サーバー間の Glue 比較とは別の判定です。']
         ];
     const notes = document.createElement('ul');

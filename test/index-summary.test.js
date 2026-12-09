@@ -1271,6 +1271,30 @@ test('NS アドレス項目は Glue と解決結果の不一致を警告にし�
     assert.equal(noGlue.text, '1 件: 解決できました 1');
 });
 
+test('Glue の比較不能を不一致と混同せず、判明した差分は日英で表示する', () => {
+    const nsName = 'ns1.example.com';
+    const info = [{ nsRrset: [nsName], records: [] }];
+    for (const [lang, timeoutText, mismatchText, summaryText] of [
+        ['ja', /AAAA: 比較不能（タイムアウト）/, /A: 不一致/, /不一致・比較不完全/],
+        ['en', /AAAA: could not compare \(timeout\)/, /A: mismatch/, /Mismatch; incomplete/]
+    ]) {
+        const { buildGlueMatchText, buildNsAddressRows, summarizeNsAddressRows } = loadPage(lang).context;
+        const glueMatch = {
+            nsName, childIps: ['192.0.2.2'], status: 'MISMATCH_INCOMPLETE', success: false,
+            records: [
+                { type: 'A', status: 'MISMATCH', parentIps: ['192.0.2.1'], childIps: ['192.0.2.2'] },
+                { type: 'AAAA', status: 'INCOMPLETE', parentIps: ['2001:db8::1'], childIps: null, error: 'TIMEOUT' }
+            ]
+        };
+        const detail = buildGlueMatchText(glueMatch);
+        assert.match(detail, timeoutText);
+        assert.match(detail, mismatchText);
+        assert.match(summarizeNsAddressRows(buildNsAddressRows(info, [{ glueMatch }])).text, summaryText);
+        const [incomplete] = buildNsAddressRows(info, [{ glueMatch: { ...glueMatch, status: 'INCOMPLETE' } }]);
+        assert.equal(incomplete.status, 'INCOMPLETE');
+    }
+});
+
 test('親サーバー間の Glue は NS アドレスの内訳とは別に表示する', () => {
     for (const [lang, addressLabel, glueLabel, addressText, glueText] of [
         ['ja', '委任先 NS のアドレス（Glue・名前解決）', '親サーバー間の Glue アドレス',
@@ -1351,7 +1375,10 @@ test('親サーバー間の NS 名と Glue アドレスを区別して表示し�
         assert.deepEqual(notes.children.map(item => item.children[0].textContent), labels.map(label => `${label}: `));
         assert.match(getElementText(notes.children[1]), lang === 'ja' ? /応答した親サーバー数/ : /responding parent servers/);
         assert.match(getElementText(notes.children[2]), lang === 'ja' ? /ADDITIONAL SECTION を取得できた台数/ : /ADDITIONAL data was obtained/);
-        assert.match(getElementText(notes.children[3]), lang === 'ja' ? /委任先サーバー自身/ : /delegated server itself/);
+        assert.match(getElementText(notes.children[3]), lang === 'ja' ? /委任先サーバーの権威応答/ : /authoritative responses from the delegated server/);
+        assert.match(getElementText(notes.children[3]), lang === 'ja'
+            ? /そのレコード種別を比較不能とし、通常の名前解決結果で代用しません/
+            : /that record type cannot be compared; ordinary name resolution is not used as a substitute/);
 
         const empty = createElement();
         context.renderGlueInfo([], empty);

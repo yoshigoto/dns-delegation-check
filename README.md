@@ -22,7 +22,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 
 - 指定したドメインの DNS 委任状態を調査し、親ゾーンと子ゾーンの NS 情報を照合
 - 委任先ごとに対象ゾーンの SOA を問い合わせ、AA フラグと SOA Owner が対象ゾーン名に一致することを確認し、権威サーバー間で SOA 内容・シリアル番号・TTL を比較
-- 親ゾーンの Glue と、NS ホスト名から解決した IP アドレスを比較
+- 採用した in-domain Glue は、委任先から直接取得した権威応答（AA=1）と A・AAAA 別に比較します。タイムアウトや非権威応答は比較不能とし、もう一方で確認できた不一致は別に表示します。権威 NODATA・NXDOMAIN はレコードなしとして比較し、名前解決結果で権威応答を代用しません。
 - 親の権威サーバー間で委任 NS RRset を比較し、各サーバーの RRset と、不在・未応答をサーバー別に表示
 - 子の権威サーバー間でも対象ゾーンの NS RRset と SOA を比較し、「子の権威サーバー応答」パネルの「子サーバー間の NS 情報と SOA 情報の比較」に表示。親の委任になく子のサーバーだけが返す NS 名も名前解決して問い合わせ、比較対象に加えます（最大 16 NS 名）。子の NS レコードの値が IP アドレス形式の場合は RFC 違反として警告し、問い合わせ・比較の対象にはせず、`childNsComparison.invalidNsNames` と委任追跡ログ（`LAME_DELEGATION_INVALID_NS_NAME`）に示します。不一致の NS 名は委任追跡ログでも強調表示
 - 委任の不一致、CNAME / DNAME、タイムアウト、通信エラーなどを診断結果として表示
@@ -52,6 +52,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 | `SUCCESS` | 権威サーバーが応答し、比較対象の委任情報が一致した |
 | `COLOCATED_DELEGATION` | 親子ゾーンが同じ権威サーバーで提供され、親側の委任情報を比較できない |
 | `LAME_DELEGATION_NOT_MATCH` | 親子間で NS 情報または IP アドレスが一致しない |
+| `GLUE_COMPARISON_INCOMPLETE` | A・AAAA の一部または全部で権威応答が得られず、確認できた Glue の差分もない。SOA の不一致が確認された場合はそちらを主ステータスにし、Glue の比較結果は別に表示する |
 | `LAME_DELEGATION_NO_APEX_NS` | 対象ゾーンの NS 問い合わせに権威応答はあったが Answer セクションは空だった（SOA の結果は別に表示） |
 | `LAME_DELEGATION_NO_ZONE` | 紹介応答が応答元自身または追跡済みサーバーを指している |
 | `LAME_DELEGATION_NO_AUTHORITY_SOA` | 委任先が対象ゾーン名の SOA を AA=1 で返さない |
@@ -202,7 +203,7 @@ Content-Type: application/json
 | フィールド | 主なキー |
 | --- | --- |
 | `nsMatch` | `parentNs`、`childNs`（正規化・ソート済みの NS 名）、`cached` |
-| `glueMatch` | `nsName`、`parentIps`、`childIps`（解決できなかった場合は `null`） |
+| `glueMatch` | `nsName`、`parentIps`、`childIps`（比較できた権威 A/AAAA のみ。両方とも比較不能なら `null`）、`status`（`MATCH`、`MISMATCH`、`INCOMPLETE`、`MISMATCH_INCOMPLETE`）、`records`（A/AAAA 別のアドレス、判定、比較不能の `error` または権威否定応答の `negative`） |
 | `soaMatch` | `zone`、SOA Owner の `owner` と `ownerMatch`、`record`（Owner を含む。Owner 不一致の場合も受信した内容を保持し、権威サーバー間の比較には含めない）、`cached`、`comparisonStatus`、`comparedCount`、`totalCount`。SOA を確認できなかった場合は `failure`（`status`、`detail`）と、`authoritative`、`soaPresent` |
 
 親の委任応答（`DELEGATED`）のログには、親の Glue を採用せず名前解決した NS 名について `nsAddressResolutions`（`nsName` と `resolvedIps`）が含まれます。`resolvedIps` は解決した IP アドレスの配列で、解決できなかった場合は空配列、送信数の上限で解決を試みなかった場合は `null` です。
