@@ -208,7 +208,7 @@ test('子権威サーバー間の NS RRset 不一致と比較不足を要点に�
 
     const { buildSummary, summaryPanel } = loadBuildSummary();
     buildSummary(logs, false, null, incomplete);
-    assert.match(getElementText(summaryPanel), /子の権威 NS RRset/);
+    assert.match(getElementText(summaryPanel), /子サーバー間の権威 NS RRset/);
     assert.match(getElementText(summaryPanel), /比較不完全（1\/2 台応答）/);
 });
 
@@ -1001,8 +1001,8 @@ test('概要は調査の完全性を 1 行にまとめ、所見と親子 NS・Gl
 
     const items = summaryPanel.children[2].children;
     const valueOf = label => items.find(item => item.children[0].textContent === label).children[1].textContent;
-    assert.equal(valueOf('親子 NS の一致'), '不一致（1/2 台）');
-    assert.equal(valueOf('NS のアドレス（Glue・名前解決）'), '未確認');
+    assert.equal(valueOf('親子間の NS RRset 一致'), '不一致（1/2 台）');
+    assert.equal(valueOf('委任先 NS のアドレス（Glue・名前解決）'), '未確認');
     assert.equal(valueOf('調査の完全性'), '通信エラー 1 件');
     assert.ok(!items.some(item => item.children[0].textContent === '予期しない DNS 応答'));
     const findings = getElementText(summaryPanel.children[4]);
@@ -1156,7 +1156,7 @@ test('概要の NS アドレス項目は親子照合表の判定と同じ結果�
     ];
     buildDualLogView([{ status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.org。' }], traceLog, target, false, [info]);
 
-    const item = summaryPanel.children[2].children.find(element => element.children[0].textContent === 'NS のアドレス（Glue・名前解決）');
+    const item = summaryPanel.children[2].children.find(element => element.children[0].textContent === '委任先 NS のアドレス（Glue・名前解決）');
     assert.equal(item.children[1].textContent, '4 件: 一致 2、解決できました 1、解決できません 1');
     assert.equal(item.className, 'summary-item warning');
 
@@ -1185,9 +1185,9 @@ test('NS アドレス項目は Glue と解決結果の不一致を警告にし�
 
 test('親サーバー間の Glue は NS アドレスの内訳とは別に表示する', () => {
     for (const [lang, addressLabel, glueLabel, addressText, glueText] of [
-        ['ja', 'NS のアドレス（Glue・名前解決）', '親サーバー間の Glue アドレス',
+        ['ja', '委任先 NS のアドレス（Glue・名前解決）', '親サーバー間の Glue アドレス',
             '2 件: 一致 1、解決できました 1', '不一致 1 件'],
-        ['en', 'NS addresses (glue / resolution)', 'Glue addresses across parent servers',
+        ['en', 'Delegation NS addresses (glue / resolution)', 'Glue addresses across parent servers',
             '2 NS: Match 1, Resolved 1', 'Mismatch: 1 NS']
     ]) {
         const { context, elements } = loadPage(lang);
@@ -1212,11 +1212,13 @@ test('親サーバー間の Glue は NS アドレスの内訳とは別に表示�
 });
 
 test('親サーバー間の NS 名と Glue アドレスを区別して表示し、それぞれの根拠へ移動する', () => {
-    for (const [lang, nsLabel, glueLabel, match, mismatch, nsNote, glueNote] of [
+    for (const [lang, nsLabel, glueLabel, match, mismatch, nsNote, glueNote, summaryNsLabel] of [
         ['ja', '親サーバー間の委任先 NS 名', '親サーバー間の Glue アドレス', '一致', '不一致 1 件',
-            'NS のアドレスや TTL は比較しません', '親サーバー間の Glue 比較とは別の判定です'],
+            'NS のアドレスや TTL は比較しません', '親サーバー間の Glue 比較とは別の判定です',
+            '親サーバー間の委任 NS RRset'],
         ['en', 'Delegated NS names across parent servers', 'Glue addresses across parent servers', 'Match', 'Mismatch: 1 NS',
-            'does not compare the NS addresses or TTLs', 'This differs from the glue comparison across parent servers']
+            'does not compare the NS addresses or TTLs', 'This differs from the glue comparison across parent servers',
+            'Delegated NS RRset across parent servers']
     ]) {
         const { context, elements } = loadPage(lang);
         const name = 'ns.example.org';
@@ -1236,7 +1238,7 @@ test('親サーバー間の NS 名と Glue アドレスを区別して表示し�
             target, false, infos, comparison
         );
         const items = elements.get('summary-panel').children[2].children;
-        const ns = items.find(item => item.children[0].textContent === nsLabel);
+        const ns = items.find(item => item.children[0].textContent === summaryNsLabel);
         const glue = items.find(item => item.children[0].textContent === glueLabel);
         assert.equal(ns.children[1].textContent, match);
         assert.equal(glue.children[1].textContent, mismatch);
