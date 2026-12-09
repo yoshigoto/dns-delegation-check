@@ -1084,8 +1084,8 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
 
         if (isAuthoritative && answers.length === 0) {
             if (currentDepth === 2) logEntry.childNsRrset = [];
-            logEntry.status = 'LAME_DELEGATION_NO_ZONE';
-            logEntry.detail = `AUTHORITYとして指定されていますが、ゾーンを保持していません (NS レコードが存在しません)。${cacheNote}`;
+            logEntry.status = 'LAME_DELEGATION_NO_APEX_NS';
+            logEntry.detail = `対象ゾーンの NS 問い合わせには権威応答 (AA=1) がありましたが、Answer セクションは空でした。${cacheNote}`;
             return pushLogEntry();
         }
 

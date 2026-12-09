@@ -378,6 +378,22 @@ test('POST /api/trace は応答した子権威サーバー間の一致も集計�
     });
 });
 
+test('POST /api/trace は権威 SOA があっても NS の空の権威応答を別に報告する', async t => {
+    const fixture = createDnsFixture({
+        childRrsets: [[], ['ns1.example.com', 'ns2.example.com']]
+    });
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        const log = body.traceLog.find(entry => entry.server === childIP);
+        assert.equal(log.status, 'LAME_DELEGATION_NO_APEX_NS');
+        assert.match(log.detail, /権威応答 \(AA=1\) がありましたが、Answer セクションは空でした/);
+        assert.equal(log.soaMatch.success, true);
+        assert.deepEqual(body.childNsComparison.missingServers, [{
+            server: childIP, serverName: 'ns1.example.com'
+        }]);
+    });
+});
+
 test('POST /api/trace は非権威 NOERROR 応答を応答済み・apex NS なしとして集計する', async t => {
     const rrset = ['ns1.example.com'];
     const fixture = createDnsFixture({
