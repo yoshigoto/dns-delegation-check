@@ -278,6 +278,10 @@
             background: #fff3cd;
             color: #856404;
         }
+        .comparison-table tr td.child-only {
+            background: #f8d7da;
+            color: #842029;
+        }
 
         .indent-list {
             list-style: none;
@@ -1678,9 +1682,10 @@ function appendComparisonTable(box, groupHeaders, blocks, showChildOnly) {
     table.appendChild(head);
 
     const body = document.createElement('tbody');
-    const createCell = (lines, rowSpan = 1) => {
+    const createCell = (lines, rowSpan = 1, childOnly = false) => {
         const cell = document.createElement('td');
         if (rowSpan > 1) cell.rowSpan = rowSpan;
+        if (childOnly) cell.className = 'child-only';
         lines.forEach(line => {
             const div = document.createElement('div');
             div.textContent = line;
@@ -1692,8 +1697,11 @@ function appendComparisonTable(box, groupHeaders, blocks, showChildOnly) {
         block.servers.forEach((entry, index) => {
             const row = document.createElement('tr');
             if (!entry.ok) row.className = 'row-warn';
+            const childOnly = entry.server.childOnly === true;
             if (index === 0) {
-                block.cells.forEach(lines => row.appendChild(createCell(lines, block.servers.length)));
+                // 1 サーバーだけのグループは、共通の列も子のみの色に揃える
+                block.cells.forEach(lines =>
+                    row.appendChild(createCell(lines, block.servers.length, childOnly && block.servers.length === 1)));
             }
             const cells = [
                 [entry.server.serverName || '-'],
@@ -1701,7 +1709,7 @@ function appendComparisonTable(box, groupHeaders, blocks, showChildOnly) {
                 ...(showChildOnly ? [[entry.server.childOnly ? (isEnglish ? 'Yes' : 'はい') : (isEnglish ? 'No' : 'いいえ')]] : []),
                 [entry.status]
             ];
-            cells.forEach(lines => row.appendChild(createCell(lines)));
+            cells.forEach(lines => row.appendChild(createCell(lines, 1, childOnly)));
             body.appendChild(row);
         });
     });

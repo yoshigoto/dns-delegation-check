@@ -631,6 +631,9 @@ test('子サーバーの NS と SOA を表で表示し、応答のないサー�
         assert.equal(rows[0].children[1].rowSpan, 2);
         assert.equal(rows[1].children.length, 4);
         assert.match(getElementText(rows[1]), /ns2\.example\.com.*192\.0\.2\.2.*はい/s);
+        // 子のみのサーバーの列だけが色付き (グループ共通の列は対象外)
+        assert.ok(rows[1].children.every(cell => cell.className === 'child-only'));
+        assert.ok(rows[0].children.every(cell => cell.className !== 'child-only'));
         assert.equal(rows[2].className, 'row-warn');
         assert.match(getElementText(rows[2]), /ns3\.example\.com.*192\.0\.2\.3.*いいえ.*UNEXPECTED_RESPONSE/s);
     }
