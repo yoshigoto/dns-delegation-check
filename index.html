@@ -969,6 +969,19 @@ function buildGlueMatchText(glueMatch) {
         : `⚠️ IP アドレス不一致！【${name}】\r親が保持する子情報: ${list(glueMatch.parentIps)}\r子の IP アドレス: ${list(glueMatch.childIps)}`;
 }
 
+function nsResolutionDetail({ status, canonicalName, resolvedIps }) {
+    if (status === 'CNAME') {
+        const outcome = resolvedIps?.length
+            ? resolvedIps.join(', ')
+            : (isEnglish ? 'no address obtained for the target' : '別名の参照先のアドレス未取得');
+        return `CNAME → ${canonicalName} (${outcome})`;
+    }
+    if (status === 'NXDOMAIN' || status === 'NODATA' || status === 'FAILED' || status === 'SKIPPED') {
+        return nsAddressStatusLabel(status);
+    }
+    return '';
+}
+
 function translateAddressSelectionNote(note) {
     if (!isEnglish || !note) return note;
     const blockedMatch = note.match(/^\[(.+)\] はグローバルユニキャストアドレスではないため、問い合わせを行いません。$/);
@@ -1653,7 +1666,15 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
                 ));
             }
 
-            if (node.nsResolutionWarning && Array.isArray(node.nsResolutionWarning.names) && node.nsResolutionWarning.names.length > 0) {
+            const resolutionNotes = (node.nsAddressResolutions || []).flatMap(resolution => {
+                const detail = nsResolutionDetail(resolution);
+                return detail ? [`${resolution.nsName}: ${detail}`] : [];
+            });
+            if (resolutionNotes.length > 0) {
+                chips.push(createCheckChip(
+                    isEnglish ? 'Name server resolution' : 'NS 名前解決', false, resolutionNotes.join('\n')
+                ));
+            } else if (node.nsResolutionWarning && Array.isArray(node.nsResolutionWarning.names) && node.nsResolutionWarning.names.length > 0) {
                 chips.push(createCheckChip(
                     isEnglish ? 'Name server resolution' : 'NS 名前解決',
                     false,
@@ -1882,9 +1903,10 @@ function renderChildNsRrsetComparison(comparison, target) {
         list.className = 'missing-ns-rrset-list';
         childOnlyNs.forEach(item => {
             const row = document.createElement('li');
+            const resolutionDetail = nsResolutionDetail({ ...item, resolvedIps: item.ips });
             row.textContent = item.skipped
                 ? `${item.nsName}: ${isEnglish ? 'not queried because the limit on additional NS names was reached' : '追加で問い合わせる NS 名の上限を超えたため問い合わせていません'}`
-                : item.ips.length > 0
+                : resolutionDetail ? `${item.nsName}: ${resolutionDetail}` : item.ips.length > 0
                     ? `${item.nsName}: ${item.ips.join(', ')}`
                     : `${item.nsName}: ${isEnglish ? 'could not resolve an IP address' : 'IP アドレスを取得できません'}`;
             list.appendChild(row);
@@ -2028,7 +2050,7 @@ function renderGlueInfo(
     glueTitle.className = 'response-subsection-title';
     glueTitle.textContent = isEnglish ? 'ADDITIONAL SECTION (Glue)' : 'ADDITIONAL SECTION（Glue）';
 
-    renderParentChildComparison(infos.length > 0 ? buildNsAddressRows(infos, traceLog, parentNsComparison) : [], target);
+    renderParentChildComparison(infos.length > 0 ? buildNsAddressRows(infos, traceLog, parentNsComparison, zoneApexLog) : [], target);
     target.appendChild(glueTitle);
 
     const note = document.createElement('p');
@@ -2088,8 +2110,9 @@ function renderGlueInfo(
 // 親子の NS 名ごとの照合結果を 1 か所で作る。親子照合表と概要の両方がこの結果を使う。
 // status: MATCH / MISMATCH / MISMATCH_INCOMPLETE / INCOMPLETE / RESOLVED（Glue なしで名前解決できた）/
 //         UNRESOLVED / SKIPPED（名前解決未実施）/ NOT_COMPARED（親の Glue はあるが照合していない）/ NONE
-function buildNsAddressRows(infos, traceLog, parentNsComparison) {
+function buildNsAddressRows(infos, traceLog, parentNsComparison, zoneApexLog = []) {
     const normalize = name => String(name || '').replace(/\.$/, '').toLowerCase();
+    const delegatedZones = new Set(infos.map(info => normalize(info.delegatedZone)).filter(Boolean));
 
     const parentNsCounts = new Map();
     let parentResponseCount = 0;
@@ -2134,10 +2157,14 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison) {
             child.failed = true;
         }
     });
-    // glue を採用せず名前解決した NS 名は、解決結果を親の Glue（あれば）と比べる
-    traceLog.forEach(item => (item.nsAddressResolutions || []).forEach(({ nsName, resolvedIps }) => {
-        const name = normalize(nsName);
-        if (childByName.has(name) && !childByName.get(name).skipped) return;
+    const aliasesByName = new Map();
+    const collectResolution = (resolution, compareAddresses) => {
+        const { resolvedIps, status } = resolution;
+        const name = normalize(resolution.nsName);
+        if (status === 'CNAME' && !aliasesByName.has(name)) {
+            aliasesByName.set(name, nsResolutionDetail(resolution));
+        }
+        if (!compareAddresses || (childByName.has(name) && !childByName.get(name).skipped)) return;
         if (resolvedIps === null) {
             childByName.set(name, { ips: new Set(), skipped: true });
             return;
@@ -2146,12 +2173,26 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison) {
         const glueAddresses = glueByName.get(name);
         childByName.set(name, {
             ips,
+            failureStatus: ['NXDOMAIN', 'NODATA', 'FAILED'].includes(status) ? status : '',
             unresolved: ips.size === 0,
             failed: ips.size > 0 && !!glueAddresses &&
                 (glueAddresses.size !== ips.size || [...ips].some(ip => !glueAddresses.has(ip))),
             resolvedByName: true
         });
-    }));
+    };
+    // 途中の委任での名前解決は CNAME の根拠にできるが、対象ゾーンのアドレス照合には使わない。
+    for (const item of traceLog) {
+        const zone = normalize(item.delegatedZone || item.glueInfo?.delegatedZone);
+        for (const resolution of item.nsAddressResolutions || []) {
+            collectResolution(resolution, !zone || delegatedZones.has(zone));
+        }
+    }
+    for (const item of zoneApexLog) {
+        const zone = normalize(item.glueInfo?.delegatedZone);
+        for (const resolution of item.nsAddressResolutions || []) {
+            collectResolution(resolution, delegatedZones.has(zone));
+        }
+    }
 
     return [...parentNsCounts.keys()].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map(name => {
         const glueAddresses = glueByName.get(name);
@@ -2168,7 +2209,7 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison) {
                 : child.incomplete
                     ? (child.failed ? 'MISMATCH_INCOMPLETE' : 'INCOMPLETE')
                     : child.unresolved
-                        ? 'UNRESOLVED'
+                        ? (child.failureStatus || 'UNRESOLVED')
                         : child.failed ? 'MISMATCH'
                         : child.resolvedByName && glue.length === 0 ? 'RESOLVED' : 'MATCH';
         // その NS 名を委任として返したサーバーだけを Glue の比較対象にする（NS RRset の差は別の項目で扱う）
@@ -2182,6 +2223,7 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison) {
             glueServerCount,
             glueInconsistent: glue.some(({ count }) => count < glueServerCount),
             ips: child ? [...child.ips].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })) : [],
+            ...(aliasesByName.has(name) ? { aliasDetail: aliasesByName.get(name) } : {}),
             status
         };
     });
@@ -2194,6 +2236,9 @@ function nsAddressStatusLabel(status) {
         MISMATCH: ['⚠️', isEnglish ? 'Mismatch' : '不一致'],
         MISMATCH_INCOMPLETE: ['⚠️', isEnglish ? 'Mismatch; incomplete' : '不一致・比較不完全'],
         INCOMPLETE: ['⚠️', isEnglish ? 'Comparison incomplete' : '比較不完全'],
+        NXDOMAIN: ['⚠️', isEnglish ? 'NXDOMAIN (NS name does not exist)' : 'NXDOMAIN（NS 名が存在しません）'],
+        NODATA: ['⚠️', isEnglish ? 'Authoritative NODATA for both A and AAAA' : 'A・AAAA ともに権威 NODATA'],
+        FAILED: ['⚠️', isEnglish ? 'NS lookup failed' : 'NS 名の探索に失敗'],
         UNRESOLVED: ['⚠️', isEnglish ? 'Could not resolve' : '解決できません'],
         SKIPPED: ['', isEnglish ? 'Not attempted' : '未実施'],
         NOT_COMPARED: ['', isEnglish ? 'Not compared' : '未照合'],
@@ -2207,12 +2252,15 @@ function nsAddressStatusLabel(status) {
 function summarizeNsAddressRows(rows) {
     const counts = {};
     rows.forEach(row => { counts[row.status] = (counts[row.status] || 0) + 1; });
-    const checked = rows.filter(row => row.status !== 'NONE');
+    const checked = rows.filter(row => row.status !== 'NONE' || row.aliasDetail);
     if (checked.length === 0) return { text: isEnglish ? 'Not checked' : '未確認', tone: 'info' };
-    const parts = ['MATCH', 'RESOLVED', 'MISMATCH', 'MISMATCH_INCOMPLETE', 'INCOMPLETE', 'UNRESOLVED', 'SKIPPED', 'NOT_COMPARED']
+    const warnings = ['MISMATCH', 'MISMATCH_INCOMPLETE', 'INCOMPLETE', 'NXDOMAIN', 'NODATA', 'FAILED', 'UNRESOLVED'];
+    const parts = ['MATCH', 'RESOLVED', ...warnings, 'SKIPPED', 'NOT_COMPARED']
         .filter(status => counts[status] > 0)
         .map(status => `${nsAddressStatusLabel(status).replace(/^[✅⚠️]+\s*/u, '')} ${counts[status]}`);
-    const hasWarning = ['MISMATCH', 'MISMATCH_INCOMPLETE', 'INCOMPLETE', 'UNRESOLVED'].some(status => counts[status] > 0);
+    const aliases = rows.filter(row => row.aliasDetail).length;
+    if (aliases > 0) parts.push(`CNAME ${aliases}`);
+    const hasWarning = aliases > 0 || warnings.some(status => counts[status] > 0);
     const hasConfirmed = counts.MATCH > 0 || counts.RESOLVED > 0;
     return {
         text: `${isEnglish ? `${checked.length} NS: ` : `${checked.length} 件: `}${parts.join(isEnglish ? ', ' : '、')}`,
@@ -2325,7 +2373,8 @@ function renderParentChildComparison(rows, target) {
         if (row.ips.length > 0) appendLines(childCell, row.ips);
         else childCell.textContent = row.status === 'UNRESOLVED' ? (isEnglish ? 'Could not resolve' : '取得できません') : '-';
         const resultCell = document.createElement('td');
-        resultCell.textContent = nsAddressStatusLabel(row.status);
+        if (row.aliasDetail) appendLines(resultCell, [nsAddressStatusLabel(row.status), `⚠️ ${row.aliasDetail}`]);
+        else resultCell.textContent = nsAddressStatusLabel(row.status);
 
         [nameCell, parentCell, glueCell, childCell, resultCell].forEach(cell => tr.appendChild(cell));
         body.appendChild(tr);
@@ -2476,7 +2525,7 @@ function buildDualLogView(
     container.innerHTML = '';
     const nsAddressRows = buildNsAddressRows(
         resolveParentGlueInfos(traceLog, parentDelegationUnavailable, zoneApexLog, parentGlueInfos),
-        traceLog, parentNsComparison
+        traceLog, parentNsComparison, zoneApexLog
     );
     buildSummary(
         [...zoneApexLog, ...traceLog], parentDelegationUnavailable, parentNsComparison, childNsComparison,
