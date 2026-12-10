@@ -145,11 +145,15 @@ async function requestTrace(baseUrl, domain = 'example.com') {
         assert.ok(log.parent === null || typeof log.parent === 'string');
         assert.equal(typeof log.status, 'string');
         assert.equal(typeof log.detail, 'string');
-        for (const key of ['nsMatch', 'glueMatch', 'soaMatch']) {
+        for (const key of ['nsMatch', 'soaMatch']) {
             assert.ok(log[key] === undefined || log[key] === null || (
                 typeof log[key]?.success === 'boolean' && log[key]?.msg === undefined
             ), key);
         }
+        assert.ok(log.glueMatches === undefined || log.glueMatches === null || (
+            Array.isArray(log.glueMatches) && log.glueMatches.length > 0 && log.glueMatches.every(glueMatch =>
+                typeof glueMatch?.success === 'boolean' && glueMatch?.msg === undefined)
+        ), 'glueMatches');
     }
     return body;
 }
@@ -172,7 +176,7 @@ test('POST /api/trace は正常な委任を HTTP 200 と所定の JSON で返す
         assert.equal(child.serverName, 'ns.example.com');
         assert.equal(child.parent, parentIP);
         assert.equal(child.nsMatch.success, true);
-        assert.equal(child.glueMatch.success, true);
+        assert.equal(child.glueMatches[0].success, true);
         assert.equal(child.soaMatch.success, true);
         assert.equal(child.soaMatch.owner, 'example.com');
         assert.equal(child.soaMatch.ownerMatch, true);
@@ -180,8 +184,8 @@ test('POST /api/trace は正常な委任を HTTP 200 と所定の JSON で返す
         assert.equal(child.soaMatch.record.ttl, 3600);
         assert.deepEqual(child.nsMatch.parentNs, ['ns.example.com']);
         assert.deepEqual(child.nsMatch.childNs, ['ns.example.com']);
-        assert.equal(child.glueMatch.nsName, 'ns.example.com');
-        assert.deepEqual(child.glueMatch.childIps, child.glueMatch.parentIps);
+        assert.equal(child.glueMatches[0].nsName, 'ns.example.com');
+        assert.deepEqual(child.glueMatches[0].childIps, child.glueMatches[0].parentIps);
         assert.equal(child.soaMatch.zone, 'example.com');
         assert.equal(child.soaMatch.record.serial, 2026120701);
         assert.equal(child.soaMatch.comparisonStatus, 'SINGLE_SERVER');
@@ -263,7 +267,7 @@ test('POST /api/trace は NS 不一致を HTTP エラーではなく検査結果
             'DELEGATED', 'LAME_DELEGATION_NOT_MATCH', 'LAME_DELEGATION_NO_NS_IP_ADDRESS'
         ]);
         assert.equal(body.traceLog[1].nsMatch.success, false);
-        assert.equal(body.traceLog[1].glueMatch.success, true);
+        assert.equal(body.traceLog[1].glueMatches[0].success, true);
     });
 });
 
@@ -276,13 +280,13 @@ test('POST /api/trace は Glue の比較が不完全でも確認済みの SOA �
     });
     await withServer(t, fixture.dependencies, async baseUrl => {
         const body = await requestTrace(baseUrl);
-        const childLogs = body.traceLog.filter(log => log.glueMatch);
+        const childLogs = body.traceLog.filter(log => log.glueMatches);
         assert.equal(childLogs.length, 2);
         assert.equal(body.childSoaComparison.status, 'MISMATCH');
         for (const log of childLogs) {
             assert.equal(log.status, 'LAME_DELEGATION_SOA_MISMATCH');
-            assert.equal(log.glueMatch.status, 'INCOMPLETE');
-            assert.equal(log.glueMatch.records.find(record => record.type === 'AAAA').error, 'TIMEOUT');
+            assert.equal(log.glueMatches[0].status, 'INCOMPLETE');
+            assert.equal(log.glueMatches[0].records.find(record => record.type === 'AAAA').error, 'TIMEOUT');
         }
     });
 });

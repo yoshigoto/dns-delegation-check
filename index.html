@@ -813,7 +813,6 @@ function translateDetail(detail, status = '') {
         LAME_DELEGATION_NO_AUTHORITY_SOA: 'The delegated server did not return the zone SOA with the authoritative-answer flag.',
         LAME_DELEGATION_NO_AUTHORITY_NS: 'The response has no delegation NS records in its AUTHORITY section. Delegation information may be missing.',
         LAME_DELEGATION_NO_NS_IP_ADDRESS: 'Could not resolve an IP address for the delegated name server; tracing cannot continue.',
-        LAME_DELEGATION_NO_IP_ADDRESS: 'Could not resolve the name server IP address.',
         LAME_DELEGATION_NON_PUBLIC_ADDRESS: 'The name server address is not globally routable, so no query was sent.',
         LAME_DELEGATION_INVALID_NS_NAME: 'The NS record value returned by the child server is in IP address format, which violates the RFC (an NS record must name a host). It was excluded from queries.',
         LAME_DELEGATION_NOT_MATCH: 'The delegation information reported by the parent and child does not match.',
@@ -1120,8 +1119,8 @@ function buildSummary(
     const nsCheck = summarizeMatchChecks(logData, 'nsMatch');
     const glueCheck = summarizeNsAddressRows(nsAddressRows);
     const glueConsistency = summarizeGlueConsistency(nsAddressRows);
-    const glueComparisonIncomplete = logData.some(item =>
-        ['INCOMPLETE', 'MISMATCH_INCOMPLETE'].includes(item.glueMatch?.status));
+    const glueComparisonIncomplete = logData.some(item => (item.glueMatches || []).some(glueMatch =>
+        ['INCOMPLETE', 'MISMATCH_INCOMPLETE'].includes(glueMatch.status)));
 
     // 検査自体を最後まで完遂できなかった要因を 1 行にまとめる（0 件の要因は出さない）
     const completenessIssues = [];
@@ -1427,7 +1426,7 @@ function buildSummary(
     summaryPanel.classList.add('visible');
 }
 
-// ログ中の照合結果（nsMatch / glueMatch）を、概要表示用の 1 行にまとめる。
+// ログ中の照合結果（nsMatch）を、概要表示用の 1 行にまとめる。
 function summarizeMatchChecks(logData, key) {
     const checks = logData.filter(item => item[key]);
     if (checks.length === 0) return { text: isEnglish ? 'Not checked' : '未確認', tone: 'info' };
@@ -1627,15 +1626,13 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
                 ));
             }
 
-            if (node.glueMatch) {
-                // 一致した Glue は「親の権威サーバー応答」の照合表に表示するため、不一致のときだけ根拠を出す
-                chips.push(createCheckChip(
-                    isEnglish ? 'Glue vs. child A/AAAA' : 'Glue と子の A/AAAA の照合',
-                    node.glueMatch.success,
-                    node.glueMatch.success ? null : buildGlueMatchText(node.glueMatch),
-                    { suffix: node.glueMatch.nsName || '' }
-                ));
-            }
+            // 一致した Glue は「親の権威サーバー応答」の照合表に表示するため、不一致のときだけ根拠を出す
+            (node.glueMatches || []).forEach(glueMatch => chips.push(createCheckChip(
+                isEnglish ? 'Glue vs. child A/AAAA' : 'Glue と子の A/AAAA の照合',
+                glueMatch.success,
+                glueMatch.success ? null : buildGlueMatchText(glueMatch),
+                { suffix: glueMatch.nsName || '' }
+            )));
 
             if (node.soaMatch) {
                 const serial = node.soaMatch.record?.serial;
@@ -1657,7 +1654,8 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
 
             const hasAddressNotes = (node.fallbackAddressNotes && node.fallbackAddressNotes.length > 0) ||
                 (Array.isArray(node.addressSelectionNotes) && node.addressSelectionNotes.length > 0);
-            const rfc9471NotAdopted = !!node.rfc9471 && node.rfc9471.includes('採用しません');
+            // サーバーの注記は、sibling glue と unrelated のアドレスを「採用せず、名前解決を行います」と示す
+            const rfc9471NotAdopted = !!node.rfc9471 && node.rfc9471.includes('採用せず');
             if (node.rfc9471 || hasAddressNotes) {
                 // 参考情報は 1 つの注記にまとめ、採用されなかった IP アドレスや代替採用があるときだけ開く
                 chips.push(createCheckChip(
@@ -2171,7 +2169,7 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison, zoneApexLog = [
     });
 
     const childByName = new Map();
-    traceLog.filter(item => item.glueMatch && item.glueMatch.nsName).forEach(({ glueMatch }) => {
+    traceLog.flatMap(item => item.glueMatches || []).filter(glueMatch => glueMatch.nsName).forEach(glueMatch => {
         const name = normalize(glueMatch.nsName);
         if (!childByName.has(name)) childByName.set(name, { ips: new Set(), failed: false, unresolved: false });
         const child = childByName.get(name);

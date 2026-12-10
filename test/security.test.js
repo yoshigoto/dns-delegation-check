@@ -332,7 +332,7 @@ test('英語ページは /en/ で配信され、英語の文書言語と同じ C
         assert.match(japaneseHtml, /<html lang="ja">/);
         assert.match(englishHtml, /<html lang="en">/);
         assert.match(englishHtml, /<title>DNS Delegation Checker<\/title>/);
-        assert.match(englishHtml, /Domain name to check/);
+        assert.match(englishHtml, /Domain name or URL to check/);
         assert.equal(
             englishResponse.headers.get('content-security-policy'),
             japaneseResponse.headers.get('content-security-policy')

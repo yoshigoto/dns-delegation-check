@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { summarizeRfc9471Referral } from '../dns-delegation-check.js';
 
 function createElement() {
     return {
@@ -800,6 +801,14 @@ test('domain クエリは localStorage より優先される', async () => {
     assert.equal(localStorageValues.get('dns-delegation-check-domain'), 'query.example.com');
 });
 
+// 画面はサーバーが返す日本語の注記で不採用を判定するため、注記はサーバーの関数で作る
+const referralNsRecords = ['ns1.example.com', 'ns.sibling.com', 'ns.example.net']
+    .map(data => ({ type: 'NS', name: 'example.com', data }));
+const inDomainGlue = { type: 'A', name: 'ns1.example.com', data: '192.0.2.1' };
+const siblingGlue = { type: 'A', name: 'ns.sibling.com', data: '192.0.2.2' };
+const unrelatedAddress = { type: 'A', name: 'ns.example.net', data: '192.0.2.3' };
+const referralNote = additionals => summarizeRfc9471Referral(referralNsRecords, additionals, '', 'com');
+
 test('ADDITIONAL の IP アドレス採用を委任ログの専用ボックスにだけ表示する', () => {
     const { renderLogTree } = loadPageWithSearch();
     const target = createElement();
@@ -813,7 +822,7 @@ test('ADDITIONAL の IP アドレス採用を委任ログの専用ボックス�
         {
             server: '192.0.2.3', parent: null, status: 'DELEGATED',
             detail: 'AUTHORITY SECTION に NS レコード。',
-            rfc9471: 'RFC 9499 で Unrelated と分類されるアドレスは採用しません。',
+            rfc9471: referralNote([unrelatedAddress]),
             fallbackAddressNotes: []
         }
     ], target);
@@ -832,6 +841,23 @@ test('ADDITIONAL の IP アドレス採用を委任ログの専用ボックス�
     assert.equal(elements.filter(element => element.className === 'rfc9471-box match-fail').length, 1);
     assert.match(elements.find(element => element.className === 'rfc9471-box match-fail').innerText, /RFC 9471 \/ RFC 9499 確認結果/);
     assert.ok(elements.filter(element => element.className === 'server-detail').every(element => !element.textContent.includes('ADDITIONAL SECTION')));
+});
+
+test('サーバーの注記が sibling glue や unrelated のアドレスを採用しなかったことを示すときは、警告として開く', () => {
+    const { renderLogTree } = loadPageWithSearch();
+    const target = createElement();
+    renderLogTree([[inDomainGlue], [inDomainGlue, siblingGlue], [inDomainGlue, unrelatedAddress]]
+        .map((additionals, index) => ({
+            server: `192.0.2.${10 + index}`, parent: null, status: 'DELEGATED',
+            detail: 'AUTHORITY SECTION に NS レコード。', rfc9471: referralNote(additionals)
+        })), target);
+
+    const chips = collectElements(target).filter(element => element.className === 'check-chip note-info');
+    assert.deepEqual(chips.map(chip => [chip.open === true, chip.children[1].children[0].className]), [
+        [false, 'rfc9471-box match-success'],
+        [true, 'rfc9471-box match-fail'],
+        [true, 'rfc9471-box match-fail']
+    ]);
 });
 
 test('委任追跡ログで他の子権威サーバーと異なる NS 名を強調する', () => {
@@ -1041,7 +1067,7 @@ test('サーバーごとの検査結果はチップで表示し、成功は根�
         {
             server: '192.0.2.1', parent: null, status: 'SUCCESS',
             nsMatch: { success: true, parentNs: ['ns1.example.com'], childNs: ['ns1.example.com'] },
-            glueMatch: { success: false, nsName: 'ns1.example.com', parentIps: ['192.0.2.1'], childIps: ['192.0.2.9'] },
+            glueMatches: [{ success: false, nsName: 'ns1.example.com', parentIps: ['192.0.2.1'], childIps: ['192.0.2.9'] }],
             soaMatch: { success: true, zone: 'example.com', record: { serial: 42 }, comparisonStatus: 'MATCH', comparedCount: 1, totalCount: 1 },
             childNsInfo
         },
@@ -1077,8 +1103,8 @@ test('親の権威サーバー応答に NS 名ごとの親子照合表を表示�
         missingServers: [], unavailableServers: []
     };
     const traceLog = [
-        { server: 'C1', glueMatch: { success: true, nsName: 'ns1.example.com', parentIps: ['192.0.2.1'], childIps: ['192.0.2.1'] } },
-        { server: 'C2', glueMatch: { success: false, nsName: 'ns2.example.com', parentIps: ['192.0.2.2'], childIps: ['192.0.2.20'] } }
+        { server: 'C1', glueMatches: [{ success: true, nsName: 'ns1.example.com', parentIps: ['192.0.2.1'], childIps: ['192.0.2.1'] }] },
+        { server: 'C2', glueMatches: [{ success: false, nsName: 'ns2.example.com', parentIps: ['192.0.2.2'], childIps: ['192.0.2.20'] }] }
     ];
     renderGlueInfo(traceLog, target, false, [], infos, comparison);
 
@@ -1103,7 +1129,7 @@ test('英語の Glue チップでは照合対象、概要では IP アドレス�
     const target = createElement();
     context.renderLogTree([{
         server: '192.0.2.1', parent: null, status: 'SUCCESS',
-        glueMatch: { success: true, nsName: 'ns.example.com' }
+        glueMatches: [{ success: true, nsName: 'ns.example.com' }]
     }], target);
     assert.match(getElementText(target), /Glue vs\. child A\/AAAA ns\.example\.com/);
 
@@ -1116,8 +1142,8 @@ test('概要は調査に影響した要因を 1 行にまとめ、所見と親�
     buildSummary([
         { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
         { server: '192.0.2.1', status: 'NETWORK_ERROR', detail: 'エラー: TIMEOUT' },
-        { server: '192.0.2.2', status: 'LAME_DELEGATION_NOT_MATCH', detail: '不一致です。', nsMatch: { success: false }, glueMatch: { success: true } },
-        { server: '192.0.2.3', status: 'SUCCESS', nsMatch: { success: true }, glueMatch: { success: true } }
+        { server: '192.0.2.2', status: 'LAME_DELEGATION_NOT_MATCH', detail: '不一致です。', nsMatch: { success: false }, glueMatches: [{ success: true }] },
+        { server: '192.0.2.3', status: 'SUCCESS', nsMatch: { success: true }, glueMatches: [{ success: true }] }
     ]);
 
     const items = summaryPanel.children[2].children;
@@ -1343,7 +1369,7 @@ test('別の親サーバーで Glue を採用しても CNAME の警告を保持�
     const { context } = loadPage('ja');
     const infos = [{ nsRrset: [nsName], records: [{ name: nsName, type: 'A', data: '192.0.2.1' }] }];
     const [row] = context.buildNsAddressRows(infos, [
-        { glueMatch: { nsName, status: 'MATCH', success: true, childIps: ['192.0.2.1'] } },
+        { glueMatches: [{ nsName, status: 'MATCH', success: true, childIps: ['192.0.2.1'] }] },
         { nsAddressResolutions: [{ nsName, status: 'CNAME', canonicalName: 'target.example.net', resolvedIps: ['192.0.2.2'] }] }
     ]);
     assert.equal(row.status, 'MATCH');
@@ -1409,7 +1435,7 @@ test('概要の NS アドレス項目は親子照合表の判定と同じ結果�
         },
         {
             server: '192.0.2.5', parent: 'P1', status: 'SUCCESS',
-            glueMatch: { success: true, nsName: 'ns.glue.example.org', parentIps: ['192.0.2.5'], childIps: ['192.0.2.5'] }
+            glueMatches: [{ success: true, nsName: 'ns.glue.example.org', parentIps: ['192.0.2.5'], childIps: ['192.0.2.5'] }]
         }
     ];
     buildDualLogView([{ status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.org。' }], traceLog, target, false, [info]);
@@ -1457,17 +1483,40 @@ test('Glue の比較不能を不一致と混同せず、判明した差分は日
             ]
         };
         const target = createElement();
-        renderLogTree([{ server: '192.0.2.2', parent: null, status: 'GLUE_COMPARISON_INCOMPLETE', glueMatch }], target);
+        renderLogTree([{ server: '192.0.2.2', parent: null, status: 'GLUE_COMPARISON_INCOMPLETE', glueMatches: [glueMatch] }], target);
         const chip = collectElements(target).find(element => element.className === 'check-chip match-fail');
         assert.equal(chip.children[0].textContent, `⚠️ ${chipLabel} ${nsName}`);
         const detail = chip.children[1].innerText;
         assert.ok(!detail.includes(nsName));
         assert.match(detail, timeoutText);
         assert.match(detail, mismatchText);
-        assert.match(summarizeNsAddressRows(buildNsAddressRows(info, [{ glueMatch }])).text, summaryText);
-        const [incomplete] = buildNsAddressRows(info, [{ glueMatch: { ...glueMatch, status: 'INCOMPLETE' } }]);
+        assert.match(summarizeNsAddressRows(buildNsAddressRows(info, [{ glueMatches: [glueMatch] }])).text, summaryText);
+        const [incomplete] = buildNsAddressRows(info, [{ glueMatches: [{ ...glueMatch, status: 'INCOMPLETE' }] }]);
         assert.equal(incomplete.status, 'INCOMPLETE');
     }
+});
+
+test('同じアドレスを Glue に持つ NS 名ごとの照合結果を、照合表とチップに表示する', () => {
+    const { renderLogTree, buildNsAddressRows } = loadPageWithSearch();
+    const nsNames = ['ns1.example.com', 'ns2.example.com'];
+    const glueMatches = [
+        { nsName: nsNames[0], parentIps: ['192.0.2.1'], childIps: ['192.0.2.1'], status: 'MATCH', success: true },
+        { nsName: nsNames[1], parentIps: ['192.0.2.1'], childIps: ['192.0.2.99'], status: 'MISMATCH', success: false }
+    ];
+    const log = { server: '192.0.2.1', parent: null, status: 'LAME_DELEGATION_NOT_MATCH', glueMatches };
+    const info = { nsRrset: nsNames, records: nsNames.map(name => ({ name, type: 'A', data: '192.0.2.1', classification: 'in-domain' })) };
+
+    assert.deepEqual(Array.from(buildNsAddressRows([info], [log], null), row => [row.name, row.status]), [
+        [nsNames[0], 'MATCH'],
+        [nsNames[1], 'MISMATCH']
+    ]);
+    const target = createElement();
+    renderLogTree([log], target);
+    const chips = collectElements(target).filter(element => element.className.startsWith('check-chip'));
+    assert.deepEqual(chips.map(chip => (chip.children[0] || chip).textContent), [
+        `✅ Glue と子の A/AAAA の照合 ${nsNames[0]}`,
+        `⚠️ Glue と子の A/AAAA の照合 ${nsNames[1]}`
+    ]);
 });
 
 test('非権威応答や DNS エラーを Glue の比較不能の理由として日英で表示する', () => {
