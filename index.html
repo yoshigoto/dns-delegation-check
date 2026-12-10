@@ -1083,11 +1083,13 @@ function buildSummary(
                     ? `Mismatch (${childNsComparison.groups.length} sets, ${childResponseCount} responded)`
                     : `不一致（${childNsComparison.groups.length} 種類、${childResponseCount} 台応答）`)
                 : childNsComparison.status === 'MISMATCH_INCOMPLETE'
-                    ? (isEnglish ? `Mismatch; no response from some servers (${childResponseCount})` : `不一致・一部応答なし（${childResponseCount} 台応答）`)
+                    ? (isEnglish
+                        ? `Mismatch; some servers had no comparable NS response (${childResponseCount} comparable)`
+                        : `不一致・一部で比較可能な NS 応答なし（${childResponseCount} 台で取得）`)
                     : childNsComparison.status === 'INCOMPLETE'
                         ? (isEnglish
-                            ? `Incomplete (reason: some servers did not respond; ${childResponseCount} responded)`
-                            : `比較不完全（理由：一部応答なし、${childResponseCount} 台応答）`)
+                            ? `Incomplete (reason: some servers had no comparable NS response; ${childResponseCount} comparable)`
+                            : `比較不完全（理由：一部で比較可能な NS 応答なし、${childResponseCount} 台で取得）`)
                         : childNsComparison.status === 'SINGLE_SERVER'
                             ? (isEnglish ? `One server (${childResponseCount} responded)` : `1 台のみ応答（${childResponseCount}）`)
                             : (isEnglish ? `No NS RRset (${childResponseCount} responded)` : `NS RRset なし（${childResponseCount} 台応答）`);
@@ -1865,11 +1867,11 @@ function renderChildNsRrsetComparison(comparison, target) {
             ? `Authoritative NS RRsets differ across child servers (${groupCount} distinct sets, ${responseCount} servers responded).`
             : `子サーバー間で権威 NS RRset が一致しません（${groupCount} 種類、${responseCount} 台が応答）。`,
         MISMATCH_INCOMPLETE: isEnglish
-            ? 'Different authoritative NS RRsets were found, but some child servers did not respond.'
-            : '異なる権威 NS RRset が見つかりましたが、応答のない子サーバーもあります。',
+            ? 'Different authoritative NS RRsets were found, but comparable NS responses were unavailable from some child servers.'
+            : '異なる権威 NS RRset が見つかりましたが、一部の子サーバーからは比較可能な NS 応答を取得できませんでした。',
         INCOMPLETE: isEnglish
-            ? 'Could not compare all child servers because some did not respond.'
-            : '応答のない子サーバーがあるため、全台の一致を確認できません。',
+            ? 'Could not compare all child servers because comparable NS responses were unavailable from some of them.'
+            : '一部の子サーバーから比較可能な NS 応答を取得できなかったため、全台の一致を確認できません。',
         SINGLE_SERVER: isEnglish
             ? 'Only one child authoritative server was queried; inter-server consistency could not be compared.'
             : '問い合わせできた子の権威サーバーは1台のため、サーバー間の比較はできません。',

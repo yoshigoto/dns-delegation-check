@@ -200,21 +200,34 @@ test('子権威サーバー間の NS RRset 不一致と比較不足を要点に�
         status: 'INCOMPLETE',
         queriedServerCount: 2,
         respondingServerCount: 1,
-        groups: [{ nsNames: [] }]
+        groups: [{ nsNames: ['ns1.example.com'], servers: [{ server: '192.0.2.1' }] }],
+        missingServers: [],
+        unavailableServers: [{ server: '192.0.2.2', error: 'UNEXPECTED_RESPONSE', detail: 'rcode: REFUSED' }]
     };
 
     assert.match(renderVerdict(logs, false, null, mismatch), /子の権威サーバー間で NS RRset が一致しません/);
     assert.match(renderVerdict(logs, false, null, incomplete), /子の権威サーバー全台で NS RRset が一致するか確認できませんでした/);
 
-    const { buildSummary, summaryPanel } = loadBuildSummary();
-    buildSummary(logs, false, null, incomplete);
-    assert.match(getElementText(summaryPanel), /子サーバー間の権威 NS RRset/);
-    assert.match(getElementText(summaryPanel), /比較不完全（理由：一部応答なし、1\/2 台応答）/);
-
-    const { context, elements } = loadPage('en');
-    context.buildSummary(logs, false, null, incomplete);
-    assert.match(getElementText(elements.get('summary-panel')),
-        /Incomplete \(reason: some servers did not respond; 1\/2 responded\)/);
+    const partialMismatch = {
+        ...incomplete,
+        status: 'MISMATCH_INCOMPLETE',
+        queriedServerCount: 3,
+        respondingServerCount: 2,
+        groups: [...incomplete.groups, { nsNames: ['ns2.example.com'], servers: [{ server: '192.0.2.3' }] }]
+    };
+    for (const [comparison, lang, summaryText, detailText] of [
+        [incomplete, 'ja', /比較不完全（理由：一部で比較可能な NS 応答なし、1\/2 台で取得）/, /比較可能な NS 応答を取得できなかったため/],
+        [incomplete, 'en', /Incomplete \(reason: some servers had no comparable NS response; 1\/2 comparable\)/, /comparable NS responses were unavailable/],
+        [partialMismatch, 'ja', /不一致・一部で比較可能な NS 応答なし（2\/3 台で取得）/, /比較可能な NS 応答を取得できませんでした/],
+        [partialMismatch, 'en', /Mismatch; some servers had no comparable NS response \(2\/3 comparable\)/, /comparable NS responses were unavailable/]
+    ]) {
+        const { context, elements } = loadPage(lang);
+        context.buildSummary(logs, false, null, comparison);
+        assert.match(getElementText(elements.get('summary-panel')), summaryText);
+        const target = createElement();
+        context.renderChildNsRrsetComparison(comparison, target);
+        assert.match(getElementText(target), detailText);
+    }
 });
 
 test('SOA の比較不完全の詳細に比較できない理由を日英で表示する', () => {
