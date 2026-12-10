@@ -1842,3 +1842,76 @@ test('SOA が全サーバーで一致するときは最初の 1 件だけ展開�
     assert.equal(mismatching.length, 3);
     assert.ok(mismatching.every(chip => chip.open === true && chip.children.length === 2));
 });
+
+test('委任先 NS の冗長性を、NS 名の数・アドレスの共有・ネットワーク・IPv4/IPv6 の有無で判定し、要点に表示する', () => {
+    const { context, elements } = loadPage('ja');
+    const row = (name, ips, glue = []) => ({ name, ips, glue: glue.map(address => ({ address })) });
+    const check = rows => {
+        const result = context.summarizeNsRedundancy(rows);
+        return [result.tone, result.text];
+    };
+
+    assert.deepEqual(check([
+        row('ns1.example.com', ['192.0.2.1', '2001:db8::1']),
+        row('ns2.example.net', [], ['198.51.100.1', '2001:db8:1::1'])
+    ]), ['success', '問題なし（NS 名 2、アドレス 4（IPv4 2・IPv6 2）、ネットワーク 4）']);
+    assert.deepEqual(check([row('ns1.example.com', ['192.0.2.1'])]),
+        ['warning', 'NS 名が 1 つだけです、すべてのアドレスが同じネットワーク（192.0.2.0/24）にあります、IPv6 のアドレスがありません']);
+    // 圧縮表記の IPv6 も /48 で同じネットワークとみなす
+    assert.deepEqual(check([row('ns1.example.com', ['2001:db8::1']), row('ns2.example.com', ['2001:db8:0:1::1'])]),
+        ['warning', 'すべてのアドレスが同じネットワーク（2001:db8:0::/48）にあります、IPv4 のアドレスがありません']);
+    assert.equal(check([row('ns1.example.com', ['192.0.2.1']), row('ns2.example.com', ['192.0.2.1'])])[1],
+        'ns1.example.com、ns2.example.com が同じアドレス 192.0.2.1 を使っています、すべてのアドレスが同じネットワーク（192.0.2.0/24）にあります、IPv6 のアドレスがありません');
+
+    context.buildSummary([{ status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' }], false, null, null,
+        [row('ns1.example.com', ['192.0.2.1'])]);
+    const item = elements.get('summary-panel').children[2].children.find(element => element.children[0].textContent === 'NS の冗長性');
+    assert.equal(item.className, 'summary-item warning');
+    assert.match(item.children[1].textContent, /^NS 名が 1 つだけです/);
+});
+
+test('TCP で応答しない委任先を、ログのチップ・所見・要点に表示する', () => {
+    const { context, elements } = loadPage('ja');
+    const logs = [
+        { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
+        { server: '192.0.2.20', serverName: 'ns1.example.com', parent: null, status: 'SUCCESS', tcpCheck: { success: false, error: 'TIMEOUT' } },
+        { server: '192.0.2.21', serverName: 'ns2.example.com', parent: null, status: 'SUCCESS', tcpCheck: { success: true } }
+    ];
+    const target = createElement();
+    context.renderLogTree(logs.slice(1), target);
+    const chips = collectElements(target).filter(element => element.className.startsWith('check-chip'));
+    assert.deepEqual(chips.map(chip => (chip.children[0] || chip).textContent), ['⚠️ TCP で応答なし', '✅ TCP で応答']);
+    assert.match(chips[0].children[1].innerText, /理由：タイムアウト/);
+
+    context.buildSummary(logs);
+    const panel = elements.get('summary-panel');
+    const item = panel.children[2].children.find(element => element.children[0].textContent === 'TCP での応答');
+    assert.deepEqual([item.children[1].textContent, item.className], ['応答なし 1/2 台', 'summary-item warning']);
+    assert.match(getElementText(panel), /TCP_NOT_RESPONDING[\s\S]*192\.0\.2\.20 \(ns1\.example\.com\): TCP での SOA の問い合わせに応答がありません（TIMEOUT）。/);
+});
+
+test('アドレスも Glue もない NS 名がある場合は、冗長性の確認が不完全であることを要点と詳細に示す', () => {
+    const { context } = loadPage('ja');
+    const rows = [
+        { name: 'ns1.example.com', ips: ['192.0.2.1', '2001:db8::1'], glue: [] },
+        { name: 'ns2.example.com', ips: [], glue: [] }
+    ];
+    const result = context.summarizeNsRedundancy(rows);
+    assert.deepEqual([result.tone, result.text], ['warning', '確認不完全（アドレスを確認できない NS 名: ns2.example.com）']);
+
+    const target = createElement();
+    context.renderNsRedundancy(rows, target);
+    const text = getElementText(target);
+    assert.match(text, /⚠️ 確認不完全（アドレスを確認できない NS 名: ns2\.example\.com）/);
+    assert.doesNotMatch(text, /冗長性の問題は見つかりませんでした/);
+});
+
+test('A・AAAA の一部を確認できなかった NS 名がある場合も、冗長性の確認を不完全とし、アドレス種別などを断定しない', () => {
+    const { context } = loadPage('ja');
+    // AAAA の権威応答がタイムアウトし、IPv4 だけを取得できた NS 名 (親には IPv6 の Glue がある)
+    const result = context.summarizeNsRedundancy([
+        { name: 'ns1.example.com', ips: ['192.0.2.1'], glue: [{ address: '192.0.2.1' }, { address: '2001:db8::1' }], status: 'INCOMPLETE' },
+        { name: 'ns2.example.com', ips: ['192.0.2.2'], glue: [], status: 'RESOLVED' }
+    ]);
+    assert.deepEqual([result.tone, result.text], ['warning', '確認不完全（アドレスを確認できない NS 名: ns1.example.com）']);
+});
