@@ -21,6 +21,7 @@ import {
     NAMESERVER_NEGATIVE_CACHE_TTL,
     createQueryBudget,
     queryDirectlyUDP,
+    queryDirectlyTCP,
     resolveServerIPs,
     resolveServerIPsDetailed
 } from 'dns-self-resolver';
@@ -53,7 +54,9 @@ const CONTENT_SECURITY_POLICY = [
     "frame-ancestors 'none'"
 ].join('; ');
 
-function createApp({ queryDirectlyUDP: queryUDP = queryDirectlyUDP, resolveServerIPs: resolveIPs = resolveServerIPs } = {}) {
+function createApp({
+    queryDirectlyUDP: queryUDP = queryDirectlyUDP, queryDirectlyTCP: queryTCP, resolveServerIPs: resolveIPs = resolveServerIPs
+} = {}) {
     const app = express();
     app.disable('x-powered-by');
     // nginx 等のローカルリバースプロキシ経由の X-Forwarded-For のみ信頼する。
@@ -80,7 +83,8 @@ function createApp({ queryDirectlyUDP: queryUDP = queryDirectlyUDP, resolveServe
         res.type('html').send(html);
     });
     const dnsDependencies = {
-        queryDirectlyUDP: queryUDP, resolveServerIPs: resolveIPs, nsAddressCache: createDnsResponseCache()
+        queryDirectlyUDP: queryUDP, resolveServerIPs: resolveIPs, nsAddressCache: createDnsResponseCache(),
+        ...(queryTCP ? { queryDirectlyTCP: queryTCP } : {})
     };
     app.post('/api/trace', (req, res) => handleTrace(req, res, dnsDependencies));
 
@@ -540,8 +544,10 @@ function getServerAddressPolicy(dependencies) {
     return dependencies.queryDirectlyUDP ? () => true : isPublicServerIP;
 }
 
-function createQueryFunction(dependencies) {
-    const query = dependencies.queryDirectlyUDP || queryDirectlyUDP;
+function createQueryFunction(dependencies, transport = 'udp') {
+    const query = transport === 'tcp'
+        ? dependencies.queryDirectlyTCP || queryDirectlyTCP
+        : dependencies.queryDirectlyUDP || queryDirectlyUDP;
     const isAllowedServerIP = getServerAddressPolicy(dependencies);
     const budget = dependencies.queryBudget;
     return (name, serverIp, cache, qType, options) => {
@@ -1079,6 +1085,10 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
 async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, currentDepth = 1, expectedNSList = [], parentGlueMap = {}, dependencies = {}, serverNameMap = {}, currentZone = '', visitedServerIPs = []) {
     const resolveIPs = dependencies.resolveServerIPs || resolveServerIPs;
     const queryUDP = createQueryFunction(dependencies);
+    // TCP での応答確認は、TCP の問い合わせ関数を差し替えた場合か、実通信の場合だけ行う
+    // (UDP だけを差し替えたテストなどで、実ネットワークへ送らないようにする)。
+    const queryTCP = dependencies.queryDirectlyTCP || usesDefaultTransport(dependencies)
+        ? createQueryFunction(dependencies, 'tcp') : null;
     // 検査内で取得した NS・A/AAAA 応答は保持して再利用する。照合だけの項目も、最初に表示した応答と同じ応答で照合する
     // (TTL 切れによる再送や、その間の応答の変化・タイムアウトで結果が食い違わないようにする)。
     const traceResponses = dependencies.traceResponses;
@@ -1167,6 +1177,13 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         }
 
         if (isChildServer) logEntry.childNsRrset = [];
+        // 委任先が TCP でも応答するかを、SOA の問い合わせと並行して確認する (RFC 7766、RFC 9210)。
+        // 応答キャッシュのキーは UDP と TCP を区別しないため、UDP の応答を再利用しないよう専用のキャッシュを使う。
+        const tcpCheck = isChildServer && queryTCP
+            ? queryTCP(normalizeDnsName(currentZone || domain), serverIp, new Map(), 'SOA').then(response =>
+                ['QUERY_LIMIT_EXCEEDED', 'ABORTED'].includes(response.error) ? null
+                    : response.error ? { success: false, error: response.error } : { success: true })
+            : null;
 
         let soaFailureStatus = null;
         let soaFailureDetail = '';
@@ -1235,6 +1252,11 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
                 logEntry.soaMatch.cached = !!soaRes.isCached;
                 if (soaFailureStatus) logEntry.soaMatch.failure = { status: soaFailureStatus, detail: soaFailureDetail };
             }
+        }
+
+        if (tcpCheck) {
+            const tcpResult = await tcpCheck;
+            if (tcpResult) logEntry.tcpCheck = tcpResult;
         }
 
         const pushLogEntry = () => {

@@ -1931,3 +1931,35 @@ test('タイムアウトの診断に再送を含む送信回数を示す', async
     const single = await trace({ error: 'TIMEOUT' });
     assert.equal(single[0].detail, 'サーバーから応答がありません。');
 });
+
+test('委任先が TCP でも応答するかを、専用のキャッシュを使った SOA の問い合わせで確認する', async t => {
+    const zone = 'child.example.com';
+    const udp = async (name, ip, cache, type) => ({
+        rcode: 'NOERROR', flags: 1024, answers: type === 'NS' ? [{ type, name: zone, data: `ns1.${zone}` }] : []
+    });
+    const cases = [
+        ['TCP で応答', 2, async () => ({ rcode: 'NOERROR', flags: 1024, answers: [] }), { success: true }],
+        ['TCP でタイムアウト', 2, async () => ({ error: 'TIMEOUT' }), { success: false, error: 'TIMEOUT' }],
+        ['送信数の上限では判定しない', 2, async () => ({ error: 'QUERY_LIMIT_EXCEEDED' }), undefined],
+        ['UDP だけを差し替えた場合は確認しない', 2, null, undefined],
+        ['親サーバーでは確認しない', 1, async () => assert.fail('親サーバーには TCP で問い合わせない'), undefined]
+    ];
+    for (const [title, depth, tcp, expected] of cases) {
+        await t.test(title, async () => {
+            const cache = new Map();
+            const tcpQueries = [];
+            const [log] = await traceDomain(zone, ['192.0.2.20'], cache, null, depth, [], {}, {
+                resolveServerIPs: async () => null,
+                queryDirectlyUDP: udp,
+                ...(tcp ? {
+                    queryDirectlyTCP: async (name, ip, tcpCache, type) => {
+                        tcpQueries.push([name, type, tcpCache === cache]);
+                        return tcp();
+                    }
+                } : {})
+            }, {}, zone);
+            assert.deepEqual(log.tcpCheck, expected);
+            if (expected) assert.deepEqual(tcpQueries, [[zone, 'SOA', false]]);
+        });
+    }
+});

@@ -1869,3 +1869,23 @@ test('委任先 NS の冗長性を、NS 名の数・アドレスの共有・ネ�
     assert.equal(item.className, 'summary-item warning');
     assert.match(item.children[1].textContent, /^NS 名が 1 つだけです/);
 });
+
+test('TCP で応答しない委任先を、ログのチップ・所見・要点に表示する', () => {
+    const { context, elements } = loadPage('ja');
+    const logs = [
+        { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
+        { server: '192.0.2.20', serverName: 'ns1.example.com', parent: null, status: 'SUCCESS', tcpCheck: { success: false, error: 'TIMEOUT' } },
+        { server: '192.0.2.21', serverName: 'ns2.example.com', parent: null, status: 'SUCCESS', tcpCheck: { success: true } }
+    ];
+    const target = createElement();
+    context.renderLogTree(logs.slice(1), target);
+    const chips = collectElements(target).filter(element => element.className.startsWith('check-chip'));
+    assert.deepEqual(chips.map(chip => (chip.children[0] || chip).textContent), ['⚠️ TCP で応答なし', '✅ TCP で応答']);
+    assert.match(chips[0].children[1].innerText, /理由：タイムアウト/);
+
+    context.buildSummary(logs);
+    const panel = elements.get('summary-panel');
+    const item = panel.children[2].children.find(element => element.children[0].textContent === 'TCP での応答');
+    assert.deepEqual([item.children[1].textContent, item.className], ['応答なし 1/2 台', 'summary-item warning']);
+    assert.match(getElementText(panel), /TCP_NOT_RESPONDING[\s\S]*192\.0\.2\.20 \(ns1\.example\.com\): TCP での SOA の問い合わせに応答がありません（TIMEOUT）。/);
+});

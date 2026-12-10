@@ -821,6 +821,7 @@ function translateDetail(detail, status = '') {
         GLUE_COMPARISON_INCOMPLETE: 'The delegated server did not provide all authoritative A/AAAA answers needed to compare glue.',
         ADDRESS_LIMIT_EXCEEDED: 'The limit on additional name servers or addresses was exceeded, so this server was not queried. The comparison is incomplete.',
         EDNS_NOT_SUPPORTED: 'The server returned FORMERR to a query with EDNS, so the query was retried without EDNS.',
+        TCP_NOT_RESPONDING: 'The server did not answer an SOA query over TCP.',
         SOA_COMPARISON_INCOMPLETE: 'SOA data was incomplete and could not be compared across authoritative servers.',
         COLOCATED_DELEGATION: 'The parent and child zones are hosted by the same authoritative servers, so their delegation data cannot be compared.',
         NETWORK_ERROR: 'A network or DNS response processing error occurred.',
@@ -1020,6 +1021,13 @@ function ednsFallbackDetail() {
         : 'EDNS（RFC 6891）付きの問い合わせに FORMERR を返したため、EDNS なしで再試行しました。EDNS に対応していない権威サーバーは、UDP で 512 バイトを超える応答や DNSSEC の情報を返せないため、名前解決が遅くなったり失敗したりすることがあります。サーバーのソフトウェアや、途中の機器（ファイアウォールなど）の設定を確認してください。';
 }
 
+function tcpFailureDetail(error) {
+    const reason = error === 'TIMEOUT' ? (isEnglish ? 'timeout' : 'タイムアウト') : error;
+    return isEnglish
+        ? `The server did not answer an SOA query over TCP (reason: ${reason}). RFC 7766 and RFC 9210 require DNS servers to support TCP. Without TCP, resolution can fail when a response is too large for UDP, for example with DNSSEC. Check the server and any firewalls that block TCP port 53.`
+        : `TCP での SOA の問い合わせに応答がありません（理由：${reason}）。RFC 7766 と RFC 9210 は DNS サーバーに TCP への対応を求めています。TCP に応答しないと、DNSSEC などで応答が大きくなり UDP で返せない場合に、名前解決が失敗します。サーバーの設定や、TCP の 53 番ポートを遮断するファイアウォールを確認してください。`;
+}
+
 function nsResolutionDetail(resolution) {
     const { status } = resolution;
     const cycleDetail = nsCircularDependencyDetail(resolution);
@@ -1160,6 +1168,9 @@ function buildSummary(
         .forEach(resolution => unregisteredNsDomains.set(resolution.nsName, resolution));
     const lameDelegations = new Map(logData.filter(item => item.lameDelegation).map(item => [item.server, item]));
     const hijackRiskCount = unregisteredNsDomains.size + lameDelegations.size;
+    // TCP での応答確認は、委任先ごとに 1 台として数える
+    const tcpResults = new Map(logData.filter(item => item.tcpCheck).map(item => [item.server, item]));
+    const tcpFailures = [...tcpResults.values()].filter(item => !item.tcpCheck.success);
     const nsRedundancy = summarizeNsRedundancy(nsAddressRows);
 
     // 検査自体を最後まで完遂できなかった要因を 1 行にまとめる（0 件の要因は出さない）
@@ -1253,6 +1264,16 @@ function buildSummary(
             target: 'child-ns-soa-comparison'
         },
         {
+            label: isEnglish ? 'Responses over TCP' : 'TCP での応答',
+            value: tcpResults.size === 0
+                ? (isEnglish ? 'Not checked' : '未確認')
+                : tcpFailures.length > 0
+                    ? (isEnglish ? `No response from ${tcpFailures.length}/${tcpResults.size} servers` : `応答なし ${tcpFailures.length}/${tcpResults.size} 台`)
+                    : (isEnglish ? `All responded (${tcpResults.size} servers)` : `すべて応答（${tcpResults.size} 台）`),
+            tone: tcpFailures.length > 0 ? 'warning' : tcpResults.size > 0 ? 'success' : 'info',
+            target: 'panel-trace'
+        },
+        {
             label: isEnglish ? 'Delegation issues' : '委任の異常',
             value: failureEntries.length > 0
                 ? (isEnglish ? `${failureEntries.length} issue(s)` : `${failureEntries.length} 件の委任異常`)
@@ -1302,6 +1323,11 @@ function buildSummary(
     new Map(logData.filter(item => item.ednsFallback).map(item => [item.server, item])).forEach(item => findings.push({
         status: 'EDNS_NOT_SUPPORTED', server: item.server, serverName: item.serverName,
         detail: 'EDNS 付きの問い合わせに FORMERR を返したため、EDNS なしで再試行しました。'
+    }));
+    // TCP で応答しなかったサーバーも、ステータスとは別に所見として示す
+    tcpFailures.forEach(item => findings.push({
+        status: 'TCP_NOT_RESPONDING', server: item.server, serverName: item.serverName,
+        detail: `TCP での SOA の問い合わせに応答がありません（${item.tcpCheck.error}）。`
     }));
 
     // 判定バナーは、優先度順の規則のうち最初に当てはまるものを使う。どれにも当てはまらなければ正常。
@@ -1681,6 +1707,12 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
 
             if (node.ednsFallback) {
                 chips.push(createCheckChip(isEnglish ? 'EDNS not supported' : 'EDNS 非対応', false, ednsFallbackDetail()));
+            }
+
+            if (node.tcpCheck) {
+                chips.push(node.tcpCheck.success
+                    ? createCheckChip(isEnglish ? 'Responds over TCP' : 'TCP で応答', true, null)
+                    : createCheckChip(isEnglish ? 'No response over TCP' : 'TCP で応答なし', false, tcpFailureDetail(node.tcpCheck.error)));
             }
 
             if (node.nsMatch) {
