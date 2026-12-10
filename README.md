@@ -89,7 +89,7 @@ nvm use
 
 リポジトリのルートで依存パッケージをインストールし、サーバーを起動します。
 
-DNS の名前解決ライブラリ `dns-self-resolver` は、詳細な NS 名前解決 API `resolveServerIPsDetailed` を利用できる Git タグ `v1.11.0` に固定しています。実通信では `cacheScope` を指定し、検査をまたいで NS アドレスキャッシュを共有します。送信予算、referral 分類と `in-domain-only` 方針、および非公開アドレスのみの最終回答を TTL 内は再問い合わせせず診断に利用する動作も維持しています。
+DNS の名前解決ライブラリ `dns-self-resolver` は、詳細な NS 名前解決 API `resolveServerIPsDetailed` を利用できる Git タグ `v1.11.0` に固定しています。実通信では `cacheScope` を指定し、ライブラリの NS アドレスキャッシュを検査をまたいで共有します。このキャッシュは、探索の起点となる `a.root-servers.net` のアドレス解決で使います。委任先 NS 名の解決には `resolveServerIPsDetailed` を使い、循環依存の経路を確認するため、ライブラリの NS アドレスキャッシュは使いません。その解決結果は、CNAME などの診断情報と一緒にアプリ側のキャッシュに保存し、TTL の範囲内で別の検査にも再利用します（循環依存を観測した結果は保存しません）。送信予算、referral 分類と `in-domain-only` 方針、および非公開アドレスのみの最終回答を TTL 内は再問い合わせせず診断に利用する動作も維持しています。
 
 `getZoneApex` 本体はアプリに残し、referral の名前関係の判定と NS ごとのアドレス候補の生成だけ共通 API を利用します。ゾーン探索は問い合わせ名に一致する委任 NS（`queryNamePolicy: 'exact'`）、診断追跡は親子関係のある NS（`related`）を採用し、どちらも `requireBelowServerZone: false` で既存の診断範囲を維持します。`in-domain-only`、A/AAAA の複数候補、glue のない NS の個別自己解決、宛先拒否・循環の診断は変更していません。ルート・入れ子の NS 自己解決は引き続きライブラリ既定の厳密な referral 判定を使います。
 
