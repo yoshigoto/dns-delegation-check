@@ -216,7 +216,7 @@ Content-Type: application/json
 
 NS 名の解決で循環依存を観測した場合は、`nsAddressResolutions` または `childNsComparison.childOnlyNs` に `circularDependencies`（経路ごとの `{ zone, nsName }` の配列）を追加します。画面には経路と、アドレスを取得できたかどうかを表示します。観測した経路だけが対象で、Glue や先に成功した候補があれば循環は観測されないことがあります。循環を観測した結果は、経路を次回の検査で確認し直すため、検査間ではキャッシュしません。
 
-ゾーン頂点探索ログ `zoneApexLog` の各項目には、そのとき調べていた名前 `qname` が含まれます（`ZONE_APEX_FOUND` では確定したゾーン頂点）。画面は、これを使って探索の流れを名前ごとにまとめます。
+ゾーン頂点探索ログ `zoneApexLog` の各項目には、そのとき調べていた名前 `qname` が含まれます（`ZONE_APEX_FOUND` では確定したゾーン頂点。探索全体のタイムアウトを示す `ZONE_APEX_LOOKUP_TIMEOUT` では `null`）。画面は、これを使って探索の流れを名前ごとにまとめます。
 
 | HTTP ステータス | 発生条件 |
 | --- | --- |

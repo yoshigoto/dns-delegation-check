@@ -1367,6 +1367,7 @@ async function handleTrace(req, res, dnsDependencies) {
                             parent: null,
                             status: 'ZONE_APEX_LOOKUP_TIMEOUT',
                             detail: 'ゾーン頂点の探索が 30 秒以内に完了しませんでした。DNS サーバーの応答状況を確認してください。',
+                            qname: null,
                             nsMatch: null,
                             glueMatch: null
                         }]
