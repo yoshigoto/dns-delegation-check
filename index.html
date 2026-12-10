@@ -2476,8 +2476,10 @@ function summarizeNsRedundancy(rows) {
             issues.push(isEnglish ? `${names.join(', ')} share the address ${address}` : `${names.join('、')} が同じアドレス ${address} を使っています`);
         }
     });
-    // アドレスも Glue もない NS 名があると、その NS 名のネットワークやアドレス種別は分からないため、確認は不完全になる
-    const unknownNames = rows.filter(row => row.ips.length === 0 && row.glue.length === 0).map(row => row.name);
+    // アドレスも Glue もない NS 名や、A・AAAA の一部を権威応答で確認できなかった NS 名 (照合が不完全) があると、
+    // 未取得のアドレスのネットワークやアドレス種別は分からないため、確認は不完全になる
+    const unknownNames = rows.filter(row => (row.ips.length === 0 && row.glue.length === 0) ||
+        ['INCOMPLETE', 'MISMATCH_INCOMPLETE'].includes(row.status)).map(row => row.name);
     if (unknownNames.length === 0) {
         if (addresses.length > 0 && networks.length < 2) {
             issues.push(isEnglish ? `All addresses are in the same network (${networks[0]})` : `すべてのアドレスが同じネットワーク（${networks[0]}）にあります`);
@@ -2487,8 +2489,8 @@ function summarizeNsRedundancy(rows) {
     }
     const incompleteNote = unknownNames.length > 0
         ? (isEnglish
-            ? `Incomplete: no address is known for ${unknownNames.join(', ')}`
-            : `確認不完全（アドレス不明の NS 名: ${unknownNames.join('、')}）`)
+            ? `Incomplete: some or all addresses are unknown for ${unknownNames.join(', ')}`
+            : `確認不完全（アドレスを確認できない NS 名: ${unknownNames.join('、')}）`)
         : '';
     const counts = isEnglish
         ? `${rows.length} NS names, ${addresses.length} addresses (IPv4 ${ipv4Count}, IPv6 ${ipv6Count}), ${networks.length} networks`

@@ -1897,11 +1897,21 @@ test('アドレスも Glue もない NS 名がある場合は、冗長性の確�
         { name: 'ns2.example.com', ips: [], glue: [] }
     ];
     const result = context.summarizeNsRedundancy(rows);
-    assert.deepEqual([result.tone, result.text], ['warning', '確認不完全（アドレス不明の NS 名: ns2.example.com）']);
+    assert.deepEqual([result.tone, result.text], ['warning', '確認不完全（アドレスを確認できない NS 名: ns2.example.com）']);
 
     const target = createElement();
     context.renderNsRedundancy(rows, target);
     const text = getElementText(target);
-    assert.match(text, /⚠️ 確認不完全（アドレス不明の NS 名: ns2\.example\.com）/);
+    assert.match(text, /⚠️ 確認不完全（アドレスを確認できない NS 名: ns2\.example\.com）/);
     assert.doesNotMatch(text, /冗長性の問題は見つかりませんでした/);
+});
+
+test('A・AAAA の一部を確認できなかった NS 名がある場合も、冗長性の確認を不完全とし、アドレス種別などを断定しない', () => {
+    const { context } = loadPage('ja');
+    // AAAA の権威応答がタイムアウトし、IPv4 だけを取得できた NS 名 (親には IPv6 の Glue がある)
+    const result = context.summarizeNsRedundancy([
+        { name: 'ns1.example.com', ips: ['192.0.2.1'], glue: [{ address: '192.0.2.1' }, { address: '2001:db8::1' }], status: 'INCOMPLETE' },
+        { name: 'ns2.example.com', ips: ['192.0.2.2'], glue: [], status: 'RESOLVED' }
+    ]);
+    assert.deepEqual([result.tone, result.text], ['warning', '確認不完全（アドレスを確認できない NS 名: ns1.example.com）']);
 });
