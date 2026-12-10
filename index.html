@@ -941,11 +941,6 @@ function buildNsMatchText(nsMatch) {
     return lines.join('\r');
 }
 
-// Glue の照合結果は NS 名ごとに glueMatches に入る（glueMatch は先頭の要素）。glueMatch だけのログ項目も扱う。
-function getGlueMatches(item) {
-    return Array.isArray(item?.glueMatches) ? item.glueMatches : item?.glueMatch ? [item.glueMatch] : [];
-}
-
 function buildGlueMatchText(glueMatch) {
     const list = ips => `[${(ips || []).join(', ')}]`;
     if (glueMatch.records) {
@@ -1124,7 +1119,7 @@ function buildSummary(
     const nsCheck = summarizeMatchChecks(logData, 'nsMatch');
     const glueCheck = summarizeNsAddressRows(nsAddressRows);
     const glueConsistency = summarizeGlueConsistency(nsAddressRows);
-    const glueComparisonIncomplete = logData.some(item => getGlueMatches(item).some(glueMatch =>
+    const glueComparisonIncomplete = logData.some(item => (item.glueMatches || []).some(glueMatch =>
         ['INCOMPLETE', 'MISMATCH_INCOMPLETE'].includes(glueMatch.status)));
 
     // 検査自体を最後まで完遂できなかった要因を 1 行にまとめる（0 件の要因は出さない）
@@ -1431,7 +1426,7 @@ function buildSummary(
     summaryPanel.classList.add('visible');
 }
 
-// ログ中の照合結果（nsMatch / glueMatch）を、概要表示用の 1 行にまとめる。
+// ログ中の照合結果（nsMatch）を、概要表示用の 1 行にまとめる。
 function summarizeMatchChecks(logData, key) {
     const checks = logData.filter(item => item[key]);
     if (checks.length === 0) return { text: isEnglish ? 'Not checked' : '未確認', tone: 'info' };
@@ -1632,7 +1627,7 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
             }
 
             // 一致した Glue は「親の権威サーバー応答」の照合表に表示するため、不一致のときだけ根拠を出す
-            getGlueMatches(node).forEach(glueMatch => chips.push(createCheckChip(
+            (node.glueMatches || []).forEach(glueMatch => chips.push(createCheckChip(
                 isEnglish ? 'Glue vs. child A/AAAA' : 'Glue と子の A/AAAA の照合',
                 glueMatch.success,
                 glueMatch.success ? null : buildGlueMatchText(glueMatch),
@@ -2174,7 +2169,7 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison, zoneApexLog = [
     });
 
     const childByName = new Map();
-    traceLog.flatMap(getGlueMatches).filter(glueMatch => glueMatch.nsName).forEach(glueMatch => {
+    traceLog.flatMap(item => item.glueMatches || []).filter(glueMatch => glueMatch.nsName).forEach(glueMatch => {
         const name = normalize(glueMatch.nsName);
         if (!childByName.has(name)) childByName.set(name, { ips: new Set(), failed: false, unresolved: false });
         const child = childByName.get(name);

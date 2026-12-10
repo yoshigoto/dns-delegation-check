@@ -1067,7 +1067,7 @@ test('サーバーごとの検査結果はチップで表示し、成功は根�
         {
             server: '192.0.2.1', parent: null, status: 'SUCCESS',
             nsMatch: { success: true, parentNs: ['ns1.example.com'], childNs: ['ns1.example.com'] },
-            glueMatch: { success: false, nsName: 'ns1.example.com', parentIps: ['192.0.2.1'], childIps: ['192.0.2.9'] },
+            glueMatches: [{ success: false, nsName: 'ns1.example.com', parentIps: ['192.0.2.1'], childIps: ['192.0.2.9'] }],
             soaMatch: { success: true, zone: 'example.com', record: { serial: 42 }, comparisonStatus: 'MATCH', comparedCount: 1, totalCount: 1 },
             childNsInfo
         },
@@ -1103,8 +1103,8 @@ test('親の権威サーバー応答に NS 名ごとの親子照合表を表示�
         missingServers: [], unavailableServers: []
     };
     const traceLog = [
-        { server: 'C1', glueMatch: { success: true, nsName: 'ns1.example.com', parentIps: ['192.0.2.1'], childIps: ['192.0.2.1'] } },
-        { server: 'C2', glueMatch: { success: false, nsName: 'ns2.example.com', parentIps: ['192.0.2.2'], childIps: ['192.0.2.20'] } }
+        { server: 'C1', glueMatches: [{ success: true, nsName: 'ns1.example.com', parentIps: ['192.0.2.1'], childIps: ['192.0.2.1'] }] },
+        { server: 'C2', glueMatches: [{ success: false, nsName: 'ns2.example.com', parentIps: ['192.0.2.2'], childIps: ['192.0.2.20'] }] }
     ];
     renderGlueInfo(traceLog, target, false, [], infos, comparison);
 
@@ -1129,7 +1129,7 @@ test('英語の Glue チップでは照合対象、概要では IP アドレス�
     const target = createElement();
     context.renderLogTree([{
         server: '192.0.2.1', parent: null, status: 'SUCCESS',
-        glueMatch: { success: true, nsName: 'ns.example.com' }
+        glueMatches: [{ success: true, nsName: 'ns.example.com' }]
     }], target);
     assert.match(getElementText(target), /Glue vs\. child A\/AAAA ns\.example\.com/);
 
@@ -1142,8 +1142,8 @@ test('概要は調査に影響した要因を 1 行にまとめ、所見と親�
     buildSummary([
         { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
         { server: '192.0.2.1', status: 'NETWORK_ERROR', detail: 'エラー: TIMEOUT' },
-        { server: '192.0.2.2', status: 'LAME_DELEGATION_NOT_MATCH', detail: '不一致です。', nsMatch: { success: false }, glueMatch: { success: true } },
-        { server: '192.0.2.3', status: 'SUCCESS', nsMatch: { success: true }, glueMatch: { success: true } }
+        { server: '192.0.2.2', status: 'LAME_DELEGATION_NOT_MATCH', detail: '不一致です。', nsMatch: { success: false }, glueMatches: [{ success: true }] },
+        { server: '192.0.2.3', status: 'SUCCESS', nsMatch: { success: true }, glueMatches: [{ success: true }] }
     ]);
 
     const items = summaryPanel.children[2].children;
@@ -1369,7 +1369,7 @@ test('別の親サーバーで Glue を採用しても CNAME の警告を保持�
     const { context } = loadPage('ja');
     const infos = [{ nsRrset: [nsName], records: [{ name: nsName, type: 'A', data: '192.0.2.1' }] }];
     const [row] = context.buildNsAddressRows(infos, [
-        { glueMatch: { nsName, status: 'MATCH', success: true, childIps: ['192.0.2.1'] } },
+        { glueMatches: [{ nsName, status: 'MATCH', success: true, childIps: ['192.0.2.1'] }] },
         { nsAddressResolutions: [{ nsName, status: 'CNAME', canonicalName: 'target.example.net', resolvedIps: ['192.0.2.2'] }] }
     ]);
     assert.equal(row.status, 'MATCH');
@@ -1435,7 +1435,7 @@ test('概要の NS アドレス項目は親子照合表の判定と同じ結果�
         },
         {
             server: '192.0.2.5', parent: 'P1', status: 'SUCCESS',
-            glueMatch: { success: true, nsName: 'ns.glue.example.org', parentIps: ['192.0.2.5'], childIps: ['192.0.2.5'] }
+            glueMatches: [{ success: true, nsName: 'ns.glue.example.org', parentIps: ['192.0.2.5'], childIps: ['192.0.2.5'] }]
         }
     ];
     buildDualLogView([{ status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.org。' }], traceLog, target, false, [info]);
@@ -1483,15 +1483,15 @@ test('Glue の比較不能を不一致と混同せず、判明した差分は日
             ]
         };
         const target = createElement();
-        renderLogTree([{ server: '192.0.2.2', parent: null, status: 'GLUE_COMPARISON_INCOMPLETE', glueMatch }], target);
+        renderLogTree([{ server: '192.0.2.2', parent: null, status: 'GLUE_COMPARISON_INCOMPLETE', glueMatches: [glueMatch] }], target);
         const chip = collectElements(target).find(element => element.className === 'check-chip match-fail');
         assert.equal(chip.children[0].textContent, `⚠️ ${chipLabel} ${nsName}`);
         const detail = chip.children[1].innerText;
         assert.ok(!detail.includes(nsName));
         assert.match(detail, timeoutText);
         assert.match(detail, mismatchText);
-        assert.match(summarizeNsAddressRows(buildNsAddressRows(info, [{ glueMatch }])).text, summaryText);
-        const [incomplete] = buildNsAddressRows(info, [{ glueMatch: { ...glueMatch, status: 'INCOMPLETE' } }]);
+        assert.match(summarizeNsAddressRows(buildNsAddressRows(info, [{ glueMatches: [glueMatch] }])).text, summaryText);
+        const [incomplete] = buildNsAddressRows(info, [{ glueMatches: [{ ...glueMatch, status: 'INCOMPLETE' }] }]);
         assert.equal(incomplete.status, 'INCOMPLETE');
     }
 });
@@ -1503,7 +1503,7 @@ test('同じアドレスを Glue に持つ NS 名ごとの照合結果を、照�
         { nsName: nsNames[0], parentIps: ['192.0.2.1'], childIps: ['192.0.2.1'], status: 'MATCH', success: true },
         { nsName: nsNames[1], parentIps: ['192.0.2.1'], childIps: ['192.0.2.99'], status: 'MISMATCH', success: false }
     ];
-    const log = { server: '192.0.2.1', parent: null, status: 'LAME_DELEGATION_NOT_MATCH', glueMatch: glueMatches[0], glueMatches };
+    const log = { server: '192.0.2.1', parent: null, status: 'LAME_DELEGATION_NOT_MATCH', glueMatches };
     const info = { nsRrset: nsNames, records: nsNames.map(name => ({ name, type: 'A', data: '192.0.2.1', classification: 'in-domain' })) };
 
     assert.deepEqual(Array.from(buildNsAddressRows([info], [log], null), row => [row.name, row.status]), [

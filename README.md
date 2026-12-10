@@ -199,13 +199,12 @@ Content-Type: application/json
 }
 ```
 
-ログの各項目に含まれる照合結果 `nsMatch`、`glueMatch`（`glueMatches` の各要素も同じ形式）、`soaMatch` は、`success` と、画面表示に使う構造化フィールドで構成されます。画面は日本語・英語とも、これらのフィールドから表示文を組み立てます。
+ログの各項目に含まれる照合結果 `nsMatch`、`glueMatches` の各要素、`soaMatch` は、`success` と、画面表示に使う構造化フィールドで構成されます。画面は日本語・英語とも、これらのフィールドから表示文を組み立てます。
 
 | フィールド | 主なキー |
 | --- | --- |
 | `nsMatch` | `parentNs`、`childNs`（正規化・ソート済みの NS 名）、`cached` |
-| `glueMatch` | `nsName`、`parentIps`、`childIps`（比較できた権威 A/AAAA のみ。両方とも比較不能なら `null`）、`status`（`MATCH`、`MISMATCH`、`INCOMPLETE`、`MISMATCH_INCOMPLETE`）、`records`（A/AAAA 別のアドレス、判定、比較不能の `error` または権威否定応答の `negative`） |
-| `glueMatches` | そのサーバーのアドレスを Glue に持つ NS 名ごとの照合結果の配列（委任の NS の順）。同じアドレスを複数の NS 名が Glue に持つ場合も、すべての NS 名を含みます。`glueMatch` は先頭の要素です |
+| `glueMatches` | そのサーバーのアドレスを Glue に持つ NS 名ごとの照合結果の配列（委任の NS の順。同じアドレスを複数の NS 名が Glue に持つ場合も、すべての NS 名を含む）。各要素は `nsName`、`parentIps`、`childIps`（比較できた権威 A/AAAA のみ。両方とも比較不能なら `null`）、`status`（`MATCH`、`MISMATCH`、`INCOMPLETE`、`MISMATCH_INCOMPLETE`）、`records`（A/AAAA 別のアドレス、判定、比較不能の `error` または権威否定応答の `negative`） |
 | `soaMatch` | `zone`、SOA Owner の `owner` と `ownerMatch`、`record`（Owner を含む。Owner 不一致の場合も受信した内容を保持し、権威サーバー間の比較には含めない）、`cached`、`comparisonStatus`、`comparedCount`、`totalCount`。SOA を問い合わせて確認できなかった場合は `failure`（`status`、`detail`）。NOERROR 応答を受信して確認できなかった場合（AA=0、SOA なし、Owner 不一致）は `authoritative`、`soaPresent` も含む（タイムアウトや NOERROR 以外の応答では含まない） |
 
 親の Glue を採用せず名前解決した NS 名について、ゾーン頂点探索と委任追跡のログには `nsAddressResolutions`（`nsName`、`resolvedIps`、`status`、CNAME の場合は `canonicalName`）が含まれます。アドレス照合表とログでは、権威 `NXDOMAIN`、A・AAAA ともに権威 `NODATA`、その他の探索失敗（`FAILED`）、別名（`CNAME`）を区別します。別名は参照先を表示し、取得できたアドレスを使う既存の追跡動作は維持します。`resolvedIps` は解決した IP アドレスの配列で、未取得なら空配列、送信数の上限で未実施（`SKIPPED`）なら `null` です。

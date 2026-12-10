@@ -347,7 +347,7 @@ async function traceChildOnlyServers(zoneApex, traceLog, parentNsComparison, dns
         status: 'LAME_DELEGATION_INVALID_NS_NAME',
         detail: `子の権威サーバーが返した NS レコードの値 (${nsName}) が IP アドレスの形式です。NS レコードにはホスト名を指定する必要があるため RFC 違反です。問い合わせ対象から除外しました。`,
         nsMatch: null,
-        glueMatch: null,
+        glueMatches: null,
         childOnly: true
     }));
     const childOnlyNames = childNsNames
@@ -372,7 +372,7 @@ async function traceChildOnlyServers(zoneApex, traceLog, parentNsComparison, dns
         status,
         detail,
         nsMatch: null,
-        glueMatch: null,
+        glueMatches: null,
         soaMatch: { success: false, zone: normalizeDnsName(zoneApex), record: null },
         childNsRrset: null,
         childOnly: true
@@ -700,7 +700,7 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
             detail,
             qname: currentQname,
             nsMatch: null,
-            glueMatch: null,
+            glueMatches: null,
             ...extra
         };
         explorationLogs.push(logEntry);
@@ -1022,7 +1022,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             status: 'LAME_DELEGATION_MAX_DEPTH',
             detail: `委任チェーンが上限 (${10}) に達したため、以降の追跡を打ち切りました。`,
             nsMatch: null,
-            glueMatch: null
+            glueMatches: null
         });
         return results;
     }
@@ -1037,7 +1037,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             status: 'Querying',
             detail: '',
             nsMatch: null,
-            glueMatch: null,
+            glueMatches: null,
             soaMatch: null,
             ...(currentDepth === 2 ? { childNsRrset: null } : {})
         };
@@ -1211,8 +1211,6 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
                 logEntry.glueMatches = await Promise.all(glueNsNames.map(nsName => compareAuthoritativeGlue(
                     nsName, serverIp, parentGlueMap[nsName], dnsResponseCache, queryUDP
                 )));
-                // 従来の形式との互換のため、先頭の照合結果を glueMatch にも残す。
-                logEntry.glueMatch = logEntry.glueMatches[0];
                 const glueStatuses = logEntry.glueMatches.map(({ status }) => status);
                 if (glueStatuses.includes('MISMATCH') || glueStatuses.includes('MISMATCH_INCOMPLETE')) {
                     logEntry.status = 'LAME_DELEGATION_NOT_MATCH';
@@ -1281,7 +1279,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
                     status: 'LAME_DELEGATION_NON_PUBLIC_ADDRESS',
                     detail: `委任先 NS の IP アドレス (${blockedServerIp}) はグローバルユニキャストアドレスではないため、問い合わせを行いません。`,
                     nsMatch: null,
-                    glueMatch: null
+                    glueMatches: null
                 });
             }
             nextServerIPs = allowedServerIPs;
@@ -1369,7 +1367,7 @@ async function handleTrace(req, res, dnsDependencies) {
                             detail: 'ゾーン頂点の探索が 30 秒以内に完了しませんでした。DNS サーバーの応答状況を確認してください。',
                             qname: null,
                             nsMatch: null,
-                            glueMatch: null
+                            glueMatches: null
                         }]
                     });
                 }, 30000);
@@ -1396,7 +1394,7 @@ async function handleTrace(req, res, dnsDependencies) {
                 status: 'COLOCATED_DELEGATION',
                 detail: `${zoneApexInfo.zoneApex} は親ゾーンと同じ権威サーバーで提供されています。親側 referral を取得できないため、親子の NS 情報は比較できません。${dsConfirmation}`,
                 nsMatch: null,
-                glueMatch: null
+                glueMatches: null
             }];
         }
 
@@ -1420,7 +1418,7 @@ async function handleTrace(req, res, dnsDependencies) {
                 status: 'QUERY_LIMIT_EXCEEDED',
                 detail: `DNS メッセージ送信数が上限 (${MAX_QUERIES_PER_TRACE}) に達したため、検査を途中で打ち切りました。結果は不完全です。`,
                 nsMatch: null,
-                glueMatch: null
+                glueMatches: null
             });
         }
         const childNsComparison = summarizeChildNsRrsets(traceLog, childOnlyNs, invalidNsNames);

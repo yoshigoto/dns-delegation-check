@@ -1621,7 +1621,7 @@ test('委任先の glue と権威 NS が一致すれば SUCCESS になる', asyn
     assert.equal(result[1].server, '192.0.2.20');
     assert.equal(result[1].serverName, 'ns1.child.example.com');
     assert.equal(result[1].nsMatch.success, true);
-    assert.equal(result[1].glueMatch.success, true);
+    assert.equal(result[1].glueMatches[0].success, true);
     assert.deepEqual(result[0].fallbackAddressNotes, []);
 });
 
@@ -1657,7 +1657,7 @@ test('Glue 比較には子ゾーンの権威応答を使う', async () => {
     );
 
     assert.equal(result[0].status, 'SUCCESS');
-    assert.equal(result[0].glueMatch.success, true);
+    assert.equal(result[0].glueMatches[0].success, true);
 });
 
 test('A/AAAA の取得は並列で実行し重複・別名の回答を除いて Glue を比較する', async () => {
@@ -1705,7 +1705,7 @@ test('A/AAAA の取得は並列で実行し重複・別名の回答を除いて 
     assert.equal(budget.remaining, 0);
     assert.equal(budget.exhausted, false);
     assert.equal(result[0].status, 'SUCCESS');
-    assert.equal(result[0].glueMatch.success, true);
+    assert.equal(result[0].glueMatches[0].success, true);
 });
 
 test('A/AAAA の取得でも予算超過時は送信せず比較不完全とする', async () => {
@@ -1734,8 +1734,8 @@ test('A/AAAA の取得でも予算超過時は送信せず比較不完全とす�
     assert.equal(budget.remaining, 0);
     assert.equal(budget.exhausted, true);
     assert.equal(result[0].status, 'GLUE_COMPARISON_INCOMPLETE');
-    assert.deepEqual(result[0].glueMatch.childIps, ['192.0.2.20']);
-    assert.equal(result[0].glueMatch.records[1].error, 'QUERY_LIMIT_EXCEEDED');
+    assert.deepEqual(result[0].glueMatches[0].childIps, ['192.0.2.20']);
+    assert.equal(result[0].glueMatches[0].records[1].error, 'QUERY_LIMIT_EXCEEDED');
 });
 
 test('A/AAAA は途中で拒否された宛先にも送信しない', async () => {
@@ -1759,7 +1759,7 @@ test('A/AAAA は途中で拒否された宛先にも送信しない', async () =
     assert.deepEqual(calls, ['NS']);
     assert.equal(budget.remaining, 2);
     assert.equal(result[0].status, 'GLUE_COMPARISON_INCOMPLETE');
-    assert.ok(result[0].glueMatch.records.every(record => record.error === 'BLOCKED_ADDRESS'));
+    assert.ok(result[0].glueMatches[0].records.every(record => record.error === 'BLOCKED_ADDRESS'));
 });
 
 test('Glue 比較は A/AAAA ごとに権威応答の差分と未確認を区別する', async t => {
@@ -1791,10 +1791,10 @@ test('Glue 比較は A/AAAA ごとに権威応答の差分と未確認を区別�
                     : type === 'A' ? a : aaaa
             });
             assert.equal(log.status, status === 'INCOMPLETE' ? 'GLUE_COMPARISON_INCOMPLETE' : 'LAME_DELEGATION_NOT_MATCH');
-            assert.equal(log.glueMatch.status, status);
-            assert.deepEqual(log.glueMatch.childIps, childIps);
-            assert.deepEqual(log.glueMatch.records.map(record => record.status), familyStatuses);
-            assert.ok(log.glueMatch.records.some(record => (record.error || record.negative) === reason));
+            assert.equal(log.glueMatches[0].status, status);
+            assert.deepEqual(log.glueMatches[0].childIps, childIps);
+            assert.deepEqual(log.glueMatches[0].records.map(record => record.status), familyStatuses);
+            assert.ok(log.glueMatches[0].records.some(record => (record.error || record.negative) === reason));
         });
     }
 });
@@ -1819,7 +1819,6 @@ test('同じアドレスを Glue に持つ NS 名は、それぞれ委任先の�
         [nsNames[0], 'MATCH'],
         [nsNames[1], 'MISMATCH']
     ]);
-    assert.equal(log.glueMatch, log.glueMatches[0]);
 });
 test('タイムアウトの診断に再送を含む送信回数を示す', async () => {
     const trace = response => traceDomain('child.example.com', ['192.0.2.20'], new Map(), null, 1, [], {}, {

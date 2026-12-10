@@ -327,7 +327,7 @@ test('委任追跡の共有予算は実UDP/TCP送信を数え、残り0でも応
                 resolveServerIPs: async () => assert.fail('キャッシュした直接取得を優先する')
             });
         assert.equal(result[0].status, 'SUCCESS');
-        assert.equal(result[0].glueMatch.success, true);
+        assert.equal(result[0].glueMatches[0].success, true);
         assert.equal(emptyBudget.exhausted, false);
         assert.equal(queries.length, completedSends);
     });
