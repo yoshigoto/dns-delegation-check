@@ -669,8 +669,15 @@ function selectServerIPs(ips, dependencies) {
     };
 }
 
-// 委任追跡で使う内容 (NS 名と in-domain glue) が同じ親サーバーは、1 台だけ追跡すれば足りる。
-// 委任を最初に返したサーバーを先頭にして、内容ごとに 1 台ずつ選ぶ。
+// 委任追跡で使う委任の内容 (NS 名と in-domain glue)。内容が同じ委任は、1 回だけ追跡すれば足りる。
+function getReferralKey(nsNames, glueRecords) {
+    return JSON.stringify([
+        [...new Set(nsNames.map(normalizeDnsName))].sort(),
+        [...new Set(glueRecords.map(record => `${normalizeDnsName(record.name)} ${record.data}`))].sort()
+    ]);
+}
+
+// 委任を最初に返したサーバーを先頭にして、委任の内容ごとに 1 台ずつ親サーバーを選ぶ。
 function selectReferralRepresentatives(parentGlueInfos, firstServerIp) {
     const infos = [
         parentGlueInfos.find(info => info.server === firstServerIp),
@@ -679,10 +686,7 @@ function selectReferralRepresentatives(parentGlueInfos, firstServerIp) {
     const representatives = new Map();
     for (const info of infos) {
         if (info.error || !info.nsRrset?.length) continue;
-        const inDomainGlue = info.records
-            .filter(record => record.classification === 'in-domain')
-            .map(record => `${normalizeDnsName(record.name)} ${record.data}`);
-        const key = JSON.stringify([info.nsRrset, [...new Set(inDomainGlue)].sort()]);
+        const key = getReferralKey(info.nsRrset, info.records.filter(record => record.classification === 'in-domain'));
         if (!representatives.has(key)) representatives.set(key, info.server);
     }
     return representatives.size > 0 ? [...representatives.values()] : [firstServerIp];
@@ -758,6 +762,7 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
         let delegation = null;
         let decisiveResponse = false;
         const authoritativeResponses = [];
+        const referralResponses = [];
         const serverResponses = await Promise.all(currentServerIPs.map(async (serverIp) => ({
             serverIp,
             res: await queryUDP(qname, serverIp, dnsResponseCache, 'NS')
@@ -787,8 +792,10 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
                 r.name, currentZone, qname, { queryNamePolicy: 'exact', requireBelowServerZone: false }
             ));
             if (validNsRecords.length > 0) {
+                const referralResponse = { nsRecords: validNsRecords, additionals: res.additionals || [], serverIp, nextZone: qname };
+                referralResponses.push(referralResponse);
                 if (!decisiveResponse) {
-                    delegation = { nsRecords: validNsRecords, additionals: res.additionals || [], serverIp, nextZone: qname };
+                    delegation = referralResponse;
                     decisiveResponse = true;
                 }
                 continue;
@@ -875,33 +882,63 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
             continue;
         }
 
-        const referral = getReferralNameserverCandidates(
-            delegation.nsRecords, delegation.additionals, delegation.nextZone,
-            { gluePolicy: REFERRAL_GLUE_POLICY, serverZone: currentZone }
-        );
-        const nextNsNames = referral.candidates.map(candidate => candidate.nsName);
-        const inBailiwickGlueRecords = referral.addressRecords;
-        const inBailiwickGlueNames = new Set(inBailiwickGlueRecords.map(record => normalizeDnsName(record.name)));
-        const glueIPs = inBailiwickGlueRecords.map(record => record.data);
-        const nextServerNameMap = {};
-        glueIPs.forEach(serverIp => {
-            const glueRecord = inBailiwickGlueRecords.find(record => record.data === serverIp);
-            if (glueRecord && !nextServerNameMap[serverIp]) nextServerNameMap[serverIp] = normalizeDnsName(glueRecord.name);
-        });
-        // in-bailiwick glue が無い NS 名は、他の NS 名が glue を持っていても個別に名前解決を試みる。
-        const nsNamesNeedingResolution = nextNsNames.filter(nsName => !inBailiwickGlueNames.has(nsName));
-        const resolvedIPsByName = await Promise.all(nsNamesNeedingResolution.map(nsName =>
-            resolveNsAddress(nsName, resolveIPs, resolverDependencies)));
-        resolvedIPsByName.forEach(({ nsName, resolvedIps }) => {
-            (resolvedIps || []).forEach(serverIp => {
-                if (!nextServerNameMap[serverIp]) nextServerNameMap[serverIp] = nsName;
+        const prepareReferral = referralResponse => {
+            const referral = getReferralNameserverCandidates(
+                referralResponse.nsRecords, referralResponse.additionals, referralResponse.nextZone,
+                { gluePolicy: REFERRAL_GLUE_POLICY, serverZone: currentZone }
+            );
+            const nextNsNames = referral.candidates.map(candidate => candidate.nsName);
+            return { referral, nextNsNames, key: getReferralKey(nextNsNames, referral.addressRecords) };
+        };
+        // 委任先の問い合わせ先を、in-domain glue と NS 名の名前解決から求める。
+        const followReferral = async ({ referral, nextNsNames }) => {
+            const inBailiwickGlueRecords = referral.addressRecords;
+            const inBailiwickGlueNames = new Set(inBailiwickGlueRecords.map(record => normalizeDnsName(record.name)));
+            const glueIPs = inBailiwickGlueRecords.map(record => record.data);
+            const nextServerNameMap = {};
+            glueIPs.forEach(serverIp => {
+                const glueRecord = inBailiwickGlueRecords.find(record => record.data === serverIp);
+                if (glueRecord && !nextServerNameMap[serverIp]) nextServerNameMap[serverIp] = normalizeDnsName(glueRecord.name);
             });
-        });
-        const candidateServerIPs = [...new Set([...glueIPs, ...resolvedIPsByName.flatMap(({ resolvedIps }) => resolvedIps || [])])];
-        const { allowed: nextServerIPs, blocked: blockedServerIPs, truncated: truncatedServerIPs } = selectServerIPs(candidateServerIPs, dependencies);
-        const unresolvedNsNames = resolvedIPsByName
-            .filter(({ resolvedIps }) => !resolvedIps?.length)
-            .map(({ nsName }) => nsName);
+            // in-bailiwick glue が無い NS 名は、他の NS 名が glue を持っていても個別に名前解決を試みる。
+            const nsNamesNeedingResolution = nextNsNames.filter(nsName => !inBailiwickGlueNames.has(nsName));
+            const resolvedIPsByName = await Promise.all(nsNamesNeedingResolution.map(nsName =>
+                resolveNsAddress(nsName, resolveIPs, resolverDependencies)));
+            resolvedIPsByName.forEach(({ nsName, resolvedIps }) => {
+                (resolvedIps || []).forEach(serverIp => {
+                    if (!nextServerNameMap[serverIp]) nextServerNameMap[serverIp] = nsName;
+                });
+            });
+            const candidateServerIPs = [...new Set([...glueIPs, ...resolvedIPsByName.flatMap(({ resolvedIps }) => resolvedIps || [])])];
+            const { allowed, blocked, truncated } = selectServerIPs(candidateServerIPs, dependencies);
+            return {
+                nextNsNames, glueIPs, nextServerNameMap, resolvedIPsByName,
+                nextServerIPs: allowed, blockedServerIPs: blocked, truncatedServerIPs: truncated,
+                unresolvedNsNames: resolvedIPsByName.filter(({ resolvedIps }) => !resolvedIps?.length).map(({ nsName }) => nsName)
+            };
+        };
+
+        const firstReferral = prepareReferral(delegation);
+        let followed = await followReferral(firstReferral);
+        if (followed.nextServerIPs.length === 0) {
+            // 最初の委任では問い合わせ先を得られない場合は、内容の異なるほかの親サーバーの委任をたどる。
+            const triedKeys = new Set([firstReferral.key]);
+            for (const referralResponse of referralResponses) {
+                const prepared = prepareReferral(referralResponse);
+                if (triedKeys.has(prepared.key)) continue;
+                triedKeys.add(prepared.key);
+                const alternative = await followReferral(prepared);
+                if (alternative.nextServerIPs.length > 0) {
+                    delegation = referralResponse;
+                    followed = alternative;
+                    break;
+                }
+            }
+        }
+        const {
+            nextNsNames, glueIPs, nextServerNameMap, resolvedIPsByName,
+            nextServerIPs, blockedServerIPs, truncatedServerIPs, unresolvedNsNames
+        } = followed;
 
         parentGlueInfos = serverResponses.map(({ serverIp, res }) => {
             const serverName = currentServerNameMap[serverIp] || currentNs;
