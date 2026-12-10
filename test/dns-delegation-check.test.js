@@ -1798,6 +1798,29 @@ test('Glue 比較は A/AAAA ごとに権威応答の差分と未確認を区別�
         });
     }
 });
+
+test('同じアドレスを Glue に持つ NS 名は、それぞれ委任先の権威応答と照合する', async () => {
+    const zone = 'child.example.com';
+    const serverIp = '192.0.2.20';
+    const nsNames = [`ns1.${zone}`, `ns2.${zone}`];
+    const [log] = await traceDomain(zone, [serverIp], new Map(), null, 1, nsNames,
+        Object.fromEntries(nsNames.map(nsName => [nsName, [serverIp]])), {
+            resolveServerIPs: async () => assert.fail('名前解決結果を権威応答の代わりにしない'),
+            queryDirectlyUDP: async (name, ip, cache, type) => {
+                if (type === 'NS') return { flags: 1024, answers: nsNames.map(data => ({ type, name: zone, data })) };
+                // 子の権威データでは ns2 だけが親の Glue と異なるアドレスを持つ
+                const data = name === nsNames[0] ? serverIp : '192.0.2.99';
+                return { flags: 1024, rcode: 'NOERROR', answers: type === 'A' ? [{ type, name, data }] : [] };
+            }
+        });
+
+    assert.equal(log.status, 'LAME_DELEGATION_NOT_MATCH');
+    assert.deepEqual(log.glueMatches.map(({ nsName, status }) => [nsName, status]), [
+        [nsNames[0], 'MATCH'],
+        [nsNames[1], 'MISMATCH']
+    ]);
+    assert.equal(log.glueMatch, log.glueMatches[0]);
+});
 test('タイムアウトの診断に再送を含む送信回数を示す', async () => {
     const trace = response => traceDomain('child.example.com', ['192.0.2.20'], new Map(), null, 1, [], {}, {
         resolveServerIPs: async () => null,

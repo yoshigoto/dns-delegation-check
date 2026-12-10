@@ -1496,6 +1496,29 @@ test('Glue の比較不能を不一致と混同せず、判明した差分は日
     }
 });
 
+test('同じアドレスを Glue に持つ NS 名ごとの照合結果を、照合表とチップに表示する', () => {
+    const { renderLogTree, buildNsAddressRows } = loadPageWithSearch();
+    const nsNames = ['ns1.example.com', 'ns2.example.com'];
+    const glueMatches = [
+        { nsName: nsNames[0], parentIps: ['192.0.2.1'], childIps: ['192.0.2.1'], status: 'MATCH', success: true },
+        { nsName: nsNames[1], parentIps: ['192.0.2.1'], childIps: ['192.0.2.99'], status: 'MISMATCH', success: false }
+    ];
+    const log = { server: '192.0.2.1', parent: null, status: 'LAME_DELEGATION_NOT_MATCH', glueMatch: glueMatches[0], glueMatches };
+    const info = { nsRrset: nsNames, records: nsNames.map(name => ({ name, type: 'A', data: '192.0.2.1', classification: 'in-domain' })) };
+
+    assert.deepEqual(Array.from(buildNsAddressRows([info], [log], null), row => [row.name, row.status]), [
+        [nsNames[0], 'MATCH'],
+        [nsNames[1], 'MISMATCH']
+    ]);
+    const target = createElement();
+    renderLogTree([log], target);
+    const chips = collectElements(target).filter(element => element.className.startsWith('check-chip'));
+    assert.deepEqual(chips.map(chip => (chip.children[0] || chip).textContent), [
+        `✅ Glue と子の A/AAAA の照合 ${nsNames[0]}`,
+        `⚠️ Glue と子の A/AAAA の照合 ${nsNames[1]}`
+    ]);
+});
+
 test('非権威応答や DNS エラーを Glue の比較不能の理由として日英で表示する', () => {
     for (const [lang, nonAuthoritativeText, refusedText] of [
         ['ja', /A: 比較不能（理由：非権威応答 \(AA=0\)）/, /AAAA: 比較不能（理由：REFUSED）/],

@@ -942,6 +942,11 @@ function buildNsMatchText(nsMatch) {
     return lines.join('\r');
 }
 
+// Glue の照合結果は NS 名ごとに glueMatches に入る（glueMatch は先頭の要素）。glueMatch だけのログ項目も扱う。
+function getGlueMatches(item) {
+    return Array.isArray(item?.glueMatches) ? item.glueMatches : item?.glueMatch ? [item.glueMatch] : [];
+}
+
 function buildGlueMatchText(glueMatch) {
     const list = ips => `[${(ips || []).join(', ')}]`;
     if (glueMatch.records) {
@@ -1120,8 +1125,8 @@ function buildSummary(
     const nsCheck = summarizeMatchChecks(logData, 'nsMatch');
     const glueCheck = summarizeNsAddressRows(nsAddressRows);
     const glueConsistency = summarizeGlueConsistency(nsAddressRows);
-    const glueComparisonIncomplete = logData.some(item =>
-        ['INCOMPLETE', 'MISMATCH_INCOMPLETE'].includes(item.glueMatch?.status));
+    const glueComparisonIncomplete = logData.some(item => getGlueMatches(item).some(glueMatch =>
+        ['INCOMPLETE', 'MISMATCH_INCOMPLETE'].includes(glueMatch.status)));
 
     // 検査自体を最後まで完遂できなかった要因を 1 行にまとめる（0 件の要因は出さない）
     const completenessIssues = [];
@@ -1627,15 +1632,13 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
                 ));
             }
 
-            if (node.glueMatch) {
-                // 一致した Glue は「親の権威サーバー応答」の照合表に表示するため、不一致のときだけ根拠を出す
-                chips.push(createCheckChip(
-                    isEnglish ? 'Glue vs. child A/AAAA' : 'Glue と子の A/AAAA の照合',
-                    node.glueMatch.success,
-                    node.glueMatch.success ? null : buildGlueMatchText(node.glueMatch),
-                    { suffix: node.glueMatch.nsName || '' }
-                ));
-            }
+            // 一致した Glue は「親の権威サーバー応答」の照合表に表示するため、不一致のときだけ根拠を出す
+            getGlueMatches(node).forEach(glueMatch => chips.push(createCheckChip(
+                isEnglish ? 'Glue vs. child A/AAAA' : 'Glue と子の A/AAAA の照合',
+                glueMatch.success,
+                glueMatch.success ? null : buildGlueMatchText(glueMatch),
+                { suffix: glueMatch.nsName || '' }
+            )));
 
             if (node.soaMatch) {
                 const serial = node.soaMatch.record?.serial;
@@ -2172,7 +2175,7 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison, zoneApexLog = [
     });
 
     const childByName = new Map();
-    traceLog.filter(item => item.glueMatch && item.glueMatch.nsName).forEach(({ glueMatch }) => {
+    traceLog.flatMap(getGlueMatches).filter(glueMatch => glueMatch.nsName).forEach(glueMatch => {
         const name = normalize(glueMatch.nsName);
         if (!childByName.has(name)) childByName.set(name, { ips: new Set(), failed: false, unresolved: false });
         const child = childByName.get(name);

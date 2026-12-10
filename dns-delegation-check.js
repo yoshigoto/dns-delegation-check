@@ -1204,16 +1204,19 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
                 if (!isMatch) logEntry.status = 'LAME_DELEGATION_NOT_MATCH';
             }
 
-            const currentNSName = Object.keys(parentGlueMap).find(name => parentGlueMap[name].includes(serverIp));
+            // 同じアドレスを複数の NS 名が Glue に持つ場合は、NS 名ごとに照合する。
+            const glueNsNames = Object.keys(parentGlueMap).filter(name => parentGlueMap[name].includes(serverIp));
 
-            if (currentNSName) {
-                logEntry.glueMatch = await compareAuthoritativeGlue(
-                    currentNSName, serverIp, parentGlueMap[currentNSName], dnsResponseCache, queryUDP
-                );
-                const { status } = logEntry.glueMatch;
-                if (status === 'MISMATCH' || status === 'MISMATCH_INCOMPLETE') {
+            if (glueNsNames.length > 0) {
+                logEntry.glueMatches = await Promise.all(glueNsNames.map(nsName => compareAuthoritativeGlue(
+                    nsName, serverIp, parentGlueMap[nsName], dnsResponseCache, queryUDP
+                )));
+                // 従来の形式との互換のため、先頭の照合結果を glueMatch にも残す。
+                logEntry.glueMatch = logEntry.glueMatches[0];
+                const glueStatuses = logEntry.glueMatches.map(({ status }) => status);
+                if (glueStatuses.includes('MISMATCH') || glueStatuses.includes('MISMATCH_INCOMPLETE')) {
                     logEntry.status = 'LAME_DELEGATION_NOT_MATCH';
-                } else if (status === 'INCOMPLETE' && logEntry.status === 'SUCCESS') {
+                } else if (glueStatuses.includes('INCOMPLETE') && logEntry.status === 'SUCCESS') {
                     logEntry.status = 'GLUE_COMPARISON_INCOMPLETE';
                 }
             }
