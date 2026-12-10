@@ -200,16 +200,44 @@ test('子権威サーバー間の NS RRset 不一致と比較不足を要点に�
         status: 'INCOMPLETE',
         queriedServerCount: 2,
         respondingServerCount: 1,
-        groups: [{ nsNames: [] }]
+        groups: [{ nsNames: ['ns1.example.com'], servers: [{ server: '192.0.2.1' }] }],
+        missingServers: [],
+        unavailableServers: [{ server: '192.0.2.2', error: 'UNEXPECTED_RESPONSE', detail: 'rcode: REFUSED' }]
     };
 
     assert.match(renderVerdict(logs, false, null, mismatch), /子の権威サーバー間で NS RRset が一致しません/);
     assert.match(renderVerdict(logs, false, null, incomplete), /子の権威サーバー全台で NS RRset が一致するか確認できませんでした/);
 
-    const { buildSummary, summaryPanel } = loadBuildSummary();
-    buildSummary(logs, false, null, incomplete);
-    assert.match(getElementText(summaryPanel), /子サーバー間の権威 NS RRset/);
-    assert.match(getElementText(summaryPanel), /比較不完全（1\/2 台応答）/);
+    const partialMismatch = {
+        ...incomplete,
+        status: 'MISMATCH_INCOMPLETE',
+        queriedServerCount: 3,
+        respondingServerCount: 2,
+        groups: [...incomplete.groups, { nsNames: ['ns2.example.com'], servers: [{ server: '192.0.2.3' }] }]
+    };
+    for (const [comparison, lang, summaryText, detailText] of [
+        [incomplete, 'ja', /比較不完全（理由：一部で比較可能な NS 応答なし、1\/2 台で取得）/, /比較可能な NS 応答を取得できなかったため/],
+        [incomplete, 'en', /Incomplete \(reason: some servers had no comparable NS response; 1\/2 comparable\)/, /comparable NS responses were unavailable/],
+        [partialMismatch, 'ja', /不一致・一部で比較可能な NS 応答なし（2\/3 台で取得）/, /比較可能な NS 応答を取得できませんでした/],
+        [partialMismatch, 'en', /Mismatch; some servers had no comparable NS response \(2\/3 comparable\)/, /comparable NS responses were unavailable/]
+    ]) {
+        const { context, elements } = loadPage(lang);
+        context.buildSummary(logs, false, null, comparison);
+        assert.match(getElementText(elements.get('summary-panel')), summaryText);
+        const target = createElement();
+        context.renderChildNsRrsetComparison(comparison, target);
+        assert.match(getElementText(target), detailText);
+    }
+});
+
+test('SOA の比較不完全の詳細に比較できない理由を日英で表示する', () => {
+    const soaMatch = { zone: 'example.com', comparisonStatus: 'INCOMPLETE', comparedCount: 1, totalCount: 3 };
+    for (const [lang, expected] of [
+        ['ja', /権威サーバー全台で比較できません。理由：比較可能な応答は 1\/3 台のみ。/],
+        ['en', /could not be compared across all authoritative servers\. Reason: Only 1 of 3 servers returned comparable SOA data\./]
+    ]) {
+        assert.match(loadPage(lang).context.buildSoaMatchText(soaMatch), expected);
+    }
 });
 
 test('SOA 比較の不一致と比較不足を要点に反映する', () => {
@@ -1023,6 +1051,7 @@ test('サーバーごとの検査結果はチップで表示し、成功は根�
     assert.equal(byText('✅ 親子 NS').className, 'check-chip static match-success');
     const glueChip = byText('⚠️ Glue・IP アドレス ns1.example.com');
     assert.equal(glueChip.open, true);
+    assert.ok(!glueChip.children[1].innerText.includes('ns1.example.com'));
     assert.match(glueChip.children[1].innerText, /親が保持する子情報: \[192\.0\.2\.1\][\s\S]*子の IP アドレス: \[192\.0\.2\.9\]/);
     assert.ok(byText('✅ SOA・AA serial 42'));
     assert.match(getElementText(chips.find(chip => chip.className === 'check-chip static match-success' && getElementText(chip).includes('NS RRset'))), /上と同一/);
@@ -1410,11 +1439,11 @@ test('NS アドレス項目は Glue と解決結果の不一致を警告にし�
 test('Glue の比較不能を不一致と混同せず、判明した差分は日英で表示する', () => {
     const nsName = 'ns1.example.com';
     const info = [{ nsRrset: [nsName], records: [] }];
-    for (const [lang, timeoutText, mismatchText, summaryText] of [
-        ['ja', /AAAA: 比較不能（タイムアウト）/, /A: 不一致/, /不一致・比較不完全/],
-        ['en', /AAAA: could not compare \(timeout\)/, /A: mismatch/, /Mismatch; incomplete/]
+    for (const [lang, chipLabel, timeoutText, mismatchText, summaryText] of [
+        ['ja', 'Glue・IP アドレス', /AAAA: 比較不能（理由：タイムアウト）/, /A: 不一致/, /不一致・比較不完全/],
+        ['en', 'Glue / IP address', /AAAA: could not compare \(reason: timeout\)/, /A: mismatch/, /Mismatch; incomplete/]
     ]) {
-        const { buildGlueMatchText, buildNsAddressRows, summarizeNsAddressRows } = loadPage(lang).context;
+        const { renderLogTree, buildNsAddressRows, summarizeNsAddressRows } = loadPage(lang).context;
         const glueMatch = {
             nsName, childIps: ['192.0.2.2'], status: 'MISMATCH_INCOMPLETE', success: false,
             records: [
@@ -1422,12 +1451,31 @@ test('Glue の比較不能を不一致と混同せず、判明した差分は日
                 { type: 'AAAA', status: 'INCOMPLETE', parentIps: ['2001:db8::1'], childIps: null, error: 'TIMEOUT' }
             ]
         };
-        const detail = buildGlueMatchText(glueMatch);
+        const target = createElement();
+        renderLogTree([{ server: '192.0.2.2', parent: null, status: 'GLUE_COMPARISON_INCOMPLETE', glueMatch }], target);
+        const chip = collectElements(target).find(element => element.className === 'check-chip match-fail');
+        assert.equal(chip.children[0].textContent, `⚠️ ${chipLabel} ${nsName}`);
+        const detail = chip.children[1].innerText;
+        assert.ok(!detail.includes(nsName));
         assert.match(detail, timeoutText);
         assert.match(detail, mismatchText);
         assert.match(summarizeNsAddressRows(buildNsAddressRows(info, [{ glueMatch }])).text, summaryText);
         const [incomplete] = buildNsAddressRows(info, [{ glueMatch: { ...glueMatch, status: 'INCOMPLETE' } }]);
         assert.equal(incomplete.status, 'INCOMPLETE');
+    }
+});
+
+test('非権威応答や DNS エラーを Glue の比較不能の理由として日英で表示する', () => {
+    for (const [lang, nonAuthoritativeText, refusedText] of [
+        ['ja', /A: 比較不能（理由：非権威応答 \(AA=0\)）/, /AAAA: 比較不能（理由：REFUSED）/],
+        ['en', /A: could not compare \(reason: non-authoritative response \(AA=0\)\)/, /AAAA: could not compare \(reason: REFUSED\)/]
+    ]) {
+        const detail = loadPage(lang).context.buildGlueMatchText({ records: [
+            { type: 'A', status: 'INCOMPLETE', error: 'NON_AUTHORITATIVE' },
+            { type: 'AAAA', status: 'INCOMPLETE', error: 'REFUSED' }
+        ] });
+        assert.match(detail, nonAuthoritativeText);
+        assert.match(detail, refusedText);
     }
 });
 

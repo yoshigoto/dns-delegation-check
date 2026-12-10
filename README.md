@@ -22,7 +22,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 
 - 指定したドメインの DNS 委任状態を調査し、親ゾーンと子ゾーンの NS 情報を照合
 - 委任先ごとに対象ゾーンの SOA を問い合わせ、AA フラグと SOA Owner が対象ゾーン名に一致することを確認し、権威サーバー間で SOA 内容・シリアル番号・TTL を比較
-- 採用した in-domain Glue は、委任先から直接取得した権威応答（AA=1）と A・AAAA 別に比較します。タイムアウトや非権威応答は比較不能とし、もう一方で確認できた不一致は別に表示します。権威 NODATA・NXDOMAIN はレコードなしとして比較し、名前解決結果で権威応答を代用しません。
+- 採用した in-domain Glue は、委任先から直接取得した権威応答（AA=1）と A・AAAA 別に比較します。タイムアウトや非権威応答は比較不能とし、その理由と、もう一方で確認できた不一致を別々に表示します。権威 NODATA・NXDOMAIN はレコードなしとして比較し、名前解決結果で権威応答を代用しません。
 - 親の権威サーバー間で委任 NS RRset を比較し、各サーバーの RRset と、不在・未応答をサーバー別に表示
 - 子の権威サーバー間でも対象ゾーンの NS RRset と SOA を比較し、「子の権威サーバー応答」パネルの「子サーバー間の NS 情報と SOA 情報の比較」に表示。親の委任になく子のサーバーだけが返す NS 名も名前解決して問い合わせ、比較対象に加えます（最大 16 NS 名）。子の NS レコードの値が IP アドレス形式の場合は RFC 違反として警告し、問い合わせ・比較の対象にはせず、`childNsComparison.invalidNsNames` と委任追跡ログ（`LAME_DELEGATION_INVALID_NS_NAME`）に示します。不一致の NS 名は委任追跡ログでも強調表示
 - 委任の不一致、CNAME / DNAME、タイムアウト、通信エラーなどを診断結果として表示
@@ -90,7 +90,7 @@ nvm use
 
 リポジトリのルートで依存パッケージをインストールし、サーバーを起動します。
 
-DNS の名前解決ライブラリ `dns-self-resolver` は、ルートヒントの更新・ルートサーバーの無作為選択・NS アドレスキャッシュの修正・`cacheScope` を含む UDP 再送と NXDOMAIN 応答のキャッシュを追加した Git タグ `v1.9.0` に固定しています。実通信では `cacheScope` を指定し、検査をまたいで NS アドレスキャッシュを共有します。送信予算、referral 分類と `in-domain-only` 方針、および非公開アドレスのみの最終回答を TTL 内は再問い合わせせず診断に利用する動作も維持しています。
+DNS の名前解決ライブラリ `dns-self-resolver` は、詳細な NS 名前解決 API `resolveServerIPsDetailed` を利用できる Git タグ `v1.11.0` に固定しています。実通信では `cacheScope` を指定し、検査をまたいで NS アドレスキャッシュを共有します。送信予算、referral 分類と `in-domain-only` 方針、および非公開アドレスのみの最終回答を TTL 内は再問い合わせせず診断に利用する動作も維持しています。
 
 `getZoneApex` 本体はアプリに残し、referral の名前関係の判定と NS ごとのアドレス候補の生成だけ共通 API を利用します。ゾーン探索は問い合わせ名に一致する委任 NS（`queryNamePolicy: 'exact'`）、診断追跡は親子関係のある NS（`related`）を採用し、どちらも `requireBelowServerZone: false` で既存の診断範囲を維持します。`in-domain-only`、A/AAAA の複数候補、glue のない NS の個別自己解決、宛先拒否・循環の診断は変更していません。ルート・入れ子の NS 自己解決は引き続きライブラリ既定の厳密な referral 判定を使います。
 
@@ -98,6 +98,8 @@ DNS の名前解決ライブラリ `dns-self-resolver` は、ルートヒント�
 npm ci
 npm start
 ```
+
+VS Code でデバッグを開始する場合も、事前に `npm ci` を実行してください。ブランチ切り替えや更新後に `resolveServerIPsDetailed` がエクスポートされていないというエラーが出た場合は、`npm ci` でロックファイルに記録された依存関係を入れ直してください。
 
 WSL2 を使う場合は、リポジトリを Windows 側ではなく Linux ファイルシステム上に配置し、Ubuntu のターミナルからコマンドを実行してください。
 

@@ -917,8 +917,8 @@ function buildSoaMatchText(soaMatch) {
             : 'ℹ️ SOA 内容、シリアル番号、TTL の比較対象は1台です。');
     } else if (status === 'INCOMPLETE') {
         lines.push(isEnglish
-            ? `⚠️ SOA data, serial numbers, and TTLs could not be compared across authoritative servers (only ${compared} of ${total} complete).`
-            : `⚠️ SOA 内容、シリアル番号、TTL を権威サーバー間で比較できません (比較可能な応答 ${compared}/${total} 台)。`);
+            ? `⚠️ SOA data, serial numbers, and TTLs could not be compared across all authoritative servers. Reason: Only ${compared} of ${total} servers returned comparable SOA data.`
+            : `⚠️ SOA 内容、シリアル番号、TTL を権威サーバー全台で比較できません。理由：比較可能な応答は ${compared}/${total} 台のみ。`);
     }
     return lines.join('\n');
 }
@@ -941,32 +941,31 @@ function buildNsMatchText(nsMatch) {
 
 function buildGlueMatchText(glueMatch) {
     const list = ips => `[${(ips || []).join(', ')}]`;
-    const name = glueMatch.nsName;
     if (glueMatch.records) {
         const lines = glueMatch.records.map(({ type, status, parentIps, childIps, error, negative }) => {
             if (status === 'INCOMPLETE') {
                 const reason = error === 'NON_AUTHORITATIVE'
-                    ? (isEnglish ? 'AA=0' : 'AA=0（非権威応答）')
+                    ? (isEnglish ? 'non-authoritative response (AA=0)' : '非権威応答 (AA=0)')
                     : error === 'TIMEOUT' ? (isEnglish ? 'timeout' : 'タイムアウト') : error;
                 return isEnglish
-                    ? `${type}: could not compare (${reason}); parent glue ${list(parentIps)}`
-                    : `${type}: 比較不能（${reason}）、親の Glue ${list(parentIps)}`;
+                    ? `${type}: could not compare (reason: ${reason}); parent glue ${list(parentIps)}`
+                    : `${type}: 比較不能（理由：${reason}）、親の Glue ${list(parentIps)}`;
             }
             const child = negative || list(childIps);
             return isEnglish
                 ? `${type}: ${status === 'MATCH' ? 'match' : 'mismatch'}; parent glue ${list(parentIps)}, authoritative child response ${child}`
                 : `${type}: ${status === 'MATCH' ? '一致' : '不一致'}、親の Glue ${list(parentIps)}、子の権威応答 ${child}`;
         });
-        return [`[${name}]`, ...lines].join('\r');
+        return lines.join('\r');
     }
     if (glueMatch.childIps === null) {
         return isEnglish
-            ? `⚠️ IP addresses do not match. [${name}]\rCould not obtain the IP address.`
-            : `⚠️ IP アドレス不一致！【${name}】IP アドレスを得られませんでした。`;
+            ? '⚠️ IP addresses do not match.\rCould not obtain the IP address.'
+            : '⚠️ IP アドレス不一致！\rIP アドレスを得られませんでした。';
     }
     return isEnglish
-        ? `⚠️ IP addresses do not match. [${name}]\rChild address data at the parent: ${list(glueMatch.parentIps)}\rIP addresses at the child: ${list(glueMatch.childIps)}`
-        : `⚠️ IP アドレス不一致！【${name}】\r親が保持する子情報: ${list(glueMatch.parentIps)}\r子の IP アドレス: ${list(glueMatch.childIps)}`;
+        ? `⚠️ IP addresses do not match.\rChild address data at the parent: ${list(glueMatch.parentIps)}\rIP addresses at the child: ${list(glueMatch.childIps)}`
+        : `⚠️ IP アドレス不一致！\r親が保持する子情報: ${list(glueMatch.parentIps)}\r子の IP アドレス: ${list(glueMatch.childIps)}`;
 }
 
 function nsCircularDependencyDetail({ circularDependencies, resolvedIps }) {
@@ -1084,9 +1083,13 @@ function buildSummary(
                     ? `Mismatch (${childNsComparison.groups.length} sets, ${childResponseCount} responded)`
                     : `不一致（${childNsComparison.groups.length} 種類、${childResponseCount} 台応答）`)
                 : childNsComparison.status === 'MISMATCH_INCOMPLETE'
-                    ? (isEnglish ? `Mismatch; no response from some servers (${childResponseCount})` : `不一致・一部応答なし（${childResponseCount} 台応答）`)
+                    ? (isEnglish
+                        ? `Mismatch; some servers had no comparable NS response (${childResponseCount} comparable)`
+                        : `不一致・一部で比較可能な NS 応答なし（${childResponseCount} 台で取得）`)
                     : childNsComparison.status === 'INCOMPLETE'
-                        ? (isEnglish ? `Incomplete (${childResponseCount} responded)` : `比較不完全（${childResponseCount} 台応答）`)
+                        ? (isEnglish
+                            ? `Incomplete (reason: some servers had no comparable NS response; ${childResponseCount} comparable)`
+                            : `比較不完全（理由：一部で比較可能な NS 応答なし、${childResponseCount} 台で取得）`)
                         : childNsComparison.status === 'SINGLE_SERVER'
                             ? (isEnglish ? `One server (${childResponseCount} responded)` : `1 台のみ応答（${childResponseCount}）`)
                             : (isEnglish ? `No NS RRset (${childResponseCount} responded)` : `NS RRset なし（${childResponseCount} 台応答）`);
@@ -1864,11 +1867,11 @@ function renderChildNsRrsetComparison(comparison, target) {
             ? `Authoritative NS RRsets differ across child servers (${groupCount} distinct sets, ${responseCount} servers responded).`
             : `子サーバー間で権威 NS RRset が一致しません（${groupCount} 種類、${responseCount} 台が応答）。`,
         MISMATCH_INCOMPLETE: isEnglish
-            ? 'Different authoritative NS RRsets were found, but some child servers did not respond.'
-            : '異なる権威 NS RRset が見つかりましたが、応答のない子サーバーもあります。',
+            ? 'Different authoritative NS RRsets were found, but comparable NS responses were unavailable from some child servers.'
+            : '異なる権威 NS RRset が見つかりましたが、一部の子サーバーからは比較可能な NS 応答を取得できませんでした。',
         INCOMPLETE: isEnglish
-            ? 'Could not compare all child servers because some did not respond.'
-            : '応答のない子サーバーがあるため、全台の一致を確認できません。',
+            ? 'Could not compare all child servers because comparable NS responses were unavailable from some of them.'
+            : '一部の子サーバーから比較可能な NS 応答を取得できなかったため、全台の一致を確認できません。',
         SINGLE_SERVER: isEnglish
             ? 'Only one child authoritative server was queried; inter-server consistency could not be compared.'
             : '問い合わせできた子の権威サーバーは1台のため、サーバー間の比較はできません。',
