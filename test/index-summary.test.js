@@ -1023,6 +1023,7 @@ test('サーバーごとの検査結果はチップで表示し、成功は根�
     assert.equal(byText('✅ 親子 NS').className, 'check-chip static match-success');
     const glueChip = byText('⚠️ Glue・IP アドレス ns1.example.com');
     assert.equal(glueChip.open, true);
+    assert.ok(!glueChip.children[1].innerText.includes('ns1.example.com'));
     assert.match(glueChip.children[1].innerText, /親が保持する子情報: \[192\.0\.2\.1\][\s\S]*子の IP アドレス: \[192\.0\.2\.9\]/);
     assert.ok(byText('✅ SOA・AA serial 42'));
     assert.match(getElementText(chips.find(chip => chip.className === 'check-chip static match-success' && getElementText(chip).includes('NS RRset'))), /上と同一/);
@@ -1410,11 +1411,11 @@ test('NS アドレス項目は Glue と解決結果の不一致を警告にし�
 test('Glue の比較不能を不一致と混同せず、判明した差分は日英で表示する', () => {
     const nsName = 'ns1.example.com';
     const info = [{ nsRrset: [nsName], records: [] }];
-    for (const [lang, timeoutText, mismatchText, summaryText] of [
-        ['ja', /AAAA: 比較不能（タイムアウト）/, /A: 不一致/, /不一致・比較不完全/],
-        ['en', /AAAA: could not compare \(timeout\)/, /A: mismatch/, /Mismatch; incomplete/]
+    for (const [lang, chipLabel, timeoutText, mismatchText, summaryText] of [
+        ['ja', 'Glue・IP アドレス', /AAAA: 比較不能（タイムアウト）/, /A: 不一致/, /不一致・比較不完全/],
+        ['en', 'Glue / IP address', /AAAA: could not compare \(timeout\)/, /A: mismatch/, /Mismatch; incomplete/]
     ]) {
-        const { buildGlueMatchText, buildNsAddressRows, summarizeNsAddressRows } = loadPage(lang).context;
+        const { renderLogTree, buildNsAddressRows, summarizeNsAddressRows } = loadPage(lang).context;
         const glueMatch = {
             nsName, childIps: ['192.0.2.2'], status: 'MISMATCH_INCOMPLETE', success: false,
             records: [
@@ -1422,7 +1423,12 @@ test('Glue の比較不能を不一致と混同せず、判明した差分は日
                 { type: 'AAAA', status: 'INCOMPLETE', parentIps: ['2001:db8::1'], childIps: null, error: 'TIMEOUT' }
             ]
         };
-        const detail = buildGlueMatchText(glueMatch);
+        const target = createElement();
+        renderLogTree([{ server: '192.0.2.2', parent: null, status: 'GLUE_COMPARISON_INCOMPLETE', glueMatch }], target);
+        const chip = collectElements(target).find(element => element.className === 'check-chip match-fail');
+        assert.equal(chip.children[0].textContent, `⚠️ ${chipLabel} ${nsName}`);
+        const detail = chip.children[1].innerText;
+        assert.ok(!detail.includes(nsName));
         assert.match(detail, timeoutText);
         assert.match(detail, mismatchText);
         assert.match(summarizeNsAddressRows(buildNsAddressRows(info, [{ glueMatch }])).text, summaryText);

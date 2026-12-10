@@ -941,7 +941,6 @@ function buildNsMatchText(nsMatch) {
 
 function buildGlueMatchText(glueMatch) {
     const list = ips => `[${(ips || []).join(', ')}]`;
-    const name = glueMatch.nsName;
     if (glueMatch.records) {
         const lines = glueMatch.records.map(({ type, status, parentIps, childIps, error, negative }) => {
             if (status === 'INCOMPLETE') {
@@ -957,16 +956,16 @@ function buildGlueMatchText(glueMatch) {
                 ? `${type}: ${status === 'MATCH' ? 'match' : 'mismatch'}; parent glue ${list(parentIps)}, authoritative child response ${child}`
                 : `${type}: ${status === 'MATCH' ? '一致' : '不一致'}、親の Glue ${list(parentIps)}、子の権威応答 ${child}`;
         });
-        return [`[${name}]`, ...lines].join('\r');
+        return lines.join('\r');
     }
     if (glueMatch.childIps === null) {
         return isEnglish
-            ? `⚠️ IP addresses do not match. [${name}]\rCould not obtain the IP address.`
-            : `⚠️ IP アドレス不一致！【${name}】IP アドレスを得られませんでした。`;
+            ? '⚠️ IP addresses do not match.\rCould not obtain the IP address.'
+            : '⚠️ IP アドレス不一致！\rIP アドレスを得られませんでした。';
     }
     return isEnglish
-        ? `⚠️ IP addresses do not match. [${name}]\rChild address data at the parent: ${list(glueMatch.parentIps)}\rIP addresses at the child: ${list(glueMatch.childIps)}`
-        : `⚠️ IP アドレス不一致！【${name}】\r親が保持する子情報: ${list(glueMatch.parentIps)}\r子の IP アドレス: ${list(glueMatch.childIps)}`;
+        ? `⚠️ IP addresses do not match.\rChild address data at the parent: ${list(glueMatch.parentIps)}\rIP addresses at the child: ${list(glueMatch.childIps)}`
+        : `⚠️ IP アドレス不一致！\r親が保持する子情報: ${list(glueMatch.parentIps)}\r子の IP アドレス: ${list(glueMatch.childIps)}`;
 }
 
 function nsCircularDependencyDetail({ circularDependencies, resolvedIps }) {
