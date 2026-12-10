@@ -209,7 +209,22 @@ test('子権威サーバー間の NS RRset 不一致と比較不足を要点に�
     const { buildSummary, summaryPanel } = loadBuildSummary();
     buildSummary(logs, false, null, incomplete);
     assert.match(getElementText(summaryPanel), /子サーバー間の権威 NS RRset/);
-    assert.match(getElementText(summaryPanel), /比較不完全（1\/2 台応答）/);
+    assert.match(getElementText(summaryPanel), /比較不完全（理由：一部応答なし、1\/2 台応答）/);
+
+    const { context, elements } = loadPage('en');
+    context.buildSummary(logs, false, null, incomplete);
+    assert.match(getElementText(elements.get('summary-panel')),
+        /Incomplete \(reason: some servers did not respond; 1\/2 responded\)/);
+});
+
+test('SOA の比較不完全の詳細に比較できない理由を日英で表示する', () => {
+    const soaMatch = { zone: 'example.com', comparisonStatus: 'INCOMPLETE', comparedCount: 1, totalCount: 3 };
+    for (const [lang, expected] of [
+        ['ja', /権威サーバー全台で比較できません。理由：比較可能な応答は 1\/3 台のみ。/],
+        ['en', /could not be compared across all authoritative servers\. Reason: Only 1 of 3 servers returned comparable SOA data\./]
+    ]) {
+        assert.match(loadPage(lang).context.buildSoaMatchText(soaMatch), expected);
+    }
 });
 
 test('SOA 比較の不一致と比較不足を要点に反映する', () => {
@@ -1412,8 +1427,8 @@ test('Glue の比較不能を不一致と混同せず、判明した差分は日
     const nsName = 'ns1.example.com';
     const info = [{ nsRrset: [nsName], records: [] }];
     for (const [lang, chipLabel, timeoutText, mismatchText, summaryText] of [
-        ['ja', 'Glue・IP アドレス', /AAAA: 比較不能（タイムアウト）/, /A: 不一致/, /不一致・比較不完全/],
-        ['en', 'Glue / IP address', /AAAA: could not compare \(timeout\)/, /A: mismatch/, /Mismatch; incomplete/]
+        ['ja', 'Glue・IP アドレス', /AAAA: 比較不能（理由：タイムアウト）/, /A: 不一致/, /不一致・比較不完全/],
+        ['en', 'Glue / IP address', /AAAA: could not compare \(reason: timeout\)/, /A: mismatch/, /Mismatch; incomplete/]
     ]) {
         const { renderLogTree, buildNsAddressRows, summarizeNsAddressRows } = loadPage(lang).context;
         const glueMatch = {
@@ -1434,6 +1449,20 @@ test('Glue の比較不能を不一致と混同せず、判明した差分は日
         assert.match(summarizeNsAddressRows(buildNsAddressRows(info, [{ glueMatch }])).text, summaryText);
         const [incomplete] = buildNsAddressRows(info, [{ glueMatch: { ...glueMatch, status: 'INCOMPLETE' } }]);
         assert.equal(incomplete.status, 'INCOMPLETE');
+    }
+});
+
+test('非権威応答や DNS エラーを Glue の比較不能の理由として日英で表示する', () => {
+    for (const [lang, nonAuthoritativeText, refusedText] of [
+        ['ja', /A: 比較不能（理由：非権威応答 \(AA=0\)）/, /AAAA: 比較不能（理由：REFUSED）/],
+        ['en', /A: could not compare \(reason: non-authoritative response \(AA=0\)\)/, /AAAA: could not compare \(reason: REFUSED\)/]
+    ]) {
+        const detail = loadPage(lang).context.buildGlueMatchText({ records: [
+            { type: 'A', status: 'INCOMPLETE', error: 'NON_AUTHORITATIVE' },
+            { type: 'AAAA', status: 'INCOMPLETE', error: 'REFUSED' }
+        ] });
+        assert.match(detail, nonAuthoritativeText);
+        assert.match(detail, refusedText);
     }
 });
 

@@ -917,8 +917,8 @@ function buildSoaMatchText(soaMatch) {
             : 'ℹ️ SOA 内容、シリアル番号、TTL の比較対象は1台です。');
     } else if (status === 'INCOMPLETE') {
         lines.push(isEnglish
-            ? `⚠️ SOA data, serial numbers, and TTLs could not be compared across authoritative servers (only ${compared} of ${total} complete).`
-            : `⚠️ SOA 内容、シリアル番号、TTL を権威サーバー間で比較できません (比較可能な応答 ${compared}/${total} 台)。`);
+            ? `⚠️ SOA data, serial numbers, and TTLs could not be compared across all authoritative servers. Reason: Only ${compared} of ${total} servers returned comparable SOA data.`
+            : `⚠️ SOA 内容、シリアル番号、TTL を権威サーバー全台で比較できません。理由：比較可能な応答は ${compared}/${total} 台のみ。`);
     }
     return lines.join('\n');
 }
@@ -945,11 +945,11 @@ function buildGlueMatchText(glueMatch) {
         const lines = glueMatch.records.map(({ type, status, parentIps, childIps, error, negative }) => {
             if (status === 'INCOMPLETE') {
                 const reason = error === 'NON_AUTHORITATIVE'
-                    ? (isEnglish ? 'AA=0' : 'AA=0（非権威応答）')
+                    ? (isEnglish ? 'non-authoritative response (AA=0)' : '非権威応答 (AA=0)')
                     : error === 'TIMEOUT' ? (isEnglish ? 'timeout' : 'タイムアウト') : error;
                 return isEnglish
-                    ? `${type}: could not compare (${reason}); parent glue ${list(parentIps)}`
-                    : `${type}: 比較不能（${reason}）、親の Glue ${list(parentIps)}`;
+                    ? `${type}: could not compare (reason: ${reason}); parent glue ${list(parentIps)}`
+                    : `${type}: 比較不能（理由：${reason}）、親の Glue ${list(parentIps)}`;
             }
             const child = negative || list(childIps);
             return isEnglish
@@ -1085,7 +1085,9 @@ function buildSummary(
                 : childNsComparison.status === 'MISMATCH_INCOMPLETE'
                     ? (isEnglish ? `Mismatch; no response from some servers (${childResponseCount})` : `不一致・一部応答なし（${childResponseCount} 台応答）`)
                     : childNsComparison.status === 'INCOMPLETE'
-                        ? (isEnglish ? `Incomplete (${childResponseCount} responded)` : `比較不完全（${childResponseCount} 台応答）`)
+                        ? (isEnglish
+                            ? `Incomplete (reason: some servers did not respond; ${childResponseCount} responded)`
+                            : `比較不完全（理由：一部応答なし、${childResponseCount} 台応答）`)
                         : childNsComparison.status === 'SINGLE_SERVER'
                             ? (isEnglish ? `One server (${childResponseCount} responded)` : `1 台のみ応答（${childResponseCount}）`)
                             : (isEnglish ? `No NS RRset (${childResponseCount} responded)` : `NS RRset なし（${childResponseCount} 台応答）`);
