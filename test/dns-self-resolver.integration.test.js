@@ -53,9 +53,14 @@ test('NS 名の解決で権威否定応答、探索失敗、CNAME の根拠を�
                     return authoritative('NOERROR', type === 'NS' ? [{ type, name, data: nsName }] : []);
                 }
             };
-            const expected = { nsName, resolvedIps, status, ...(status === 'CNAME' ? { canonicalName } : {}) };
+            const expected = {
+                nsName, resolvedIps, status,
+                ...(status === 'CNAME' ? { canonicalName } : {}),
+                ...(status === 'NXDOMAIN' ? { nxdomainZone: 'example.net' } : {})
+            };
             const exploration = await getZoneApex(zone, new Map(), dependencies);
-            assert.deepEqual(exploration.explorationLogs.find(log => log.status === 'FOLLOW_DELEGATION').nsAddressResolutions, [expected]);
+            assert.deepEqual(exploration.explorationLogs.find(log => log.status === 'FOLLOW_DELEGATION').nsAddressResolutions,
+                [{ ...expected, referralServer: root }]);
             const firstLookups = lookups;
             const trace = await traceDomain(zone, [root], new Map(), null, 1, [], {}, dependencies);
             assert.deepEqual(trace[0].nsAddressResolutions, [expected]);

@@ -1519,6 +1519,94 @@ test('同じアドレスを Glue に持つ NS 名ごとの照合結果を、照�
     ]);
 });
 
+test('委任の乗っ取りの危険を要点の判定・項目・一覧に表示し、TLD 以外が返した NXDOMAIN は含めない', () => {
+    const { buildSummary, summaryPanel } = loadBuildSummary();
+    buildSummary([
+        { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
+        { status: 'DELEGATED', nsAddressResolutions: [
+            { nsName: 'ns1.expired.net', resolvedIps: [], status: 'NXDOMAIN', nxdomainZone: 'net' },
+            { nsName: 'missing.example.org', resolvedIps: [], status: 'NXDOMAIN', nxdomainZone: 'example.org' }
+        ] },
+        { server: '192.0.2.20', serverName: 'ns.provider.example', status: 'UNEXPECTED_RESPONSE', lameDelegation: 'REFUSED' }
+    ]);
+
+    assert.equal(summaryPanel.children[0].textContent,
+        '⚠️  異常検出: 第三者に委任を乗っ取られるおそれがあります。「委任の乗っ取りの危険」を確認してください');
+    const item = summaryPanel.children[2].children.find(element => element.children[0].textContent === '委任の乗っ取りの危険');
+    assert.equal(item.children[1].textContent, 'ドメインが存在しない NS 名 1 件、ゾーンを提供していない委任先 1 台');
+    assert.equal(item.className, 'summary-item warning');
+    const risks = getElementText(summaryPanel.children[4]);
+    assert.match(risks, /ns1\.expired\.net: NS 名のドメインが TLD（net）に存在しません。/);
+    assert.match(risks, /192\.0\.2\.20 \(ns\.provider\.example\): この委任先は対象ゾーンへの問い合わせを拒否しました（REFUSED）。/);
+    assert.doesNotMatch(risks, /missing\.example\.org/);
+});
+
+test('ゾーンを提供していない委任先と、ドメインが存在しない NS 名を、ログと照合表で乗っ取りの危険として示す', () => {
+    for (const [lang, chipLabel, lameText, riskText] of [
+        ['ja', '⚠️ 委任の乗っ取りの危険', /権威のない応答（AA=0）/, /委任の乗っ取りの危険: NS 名のドメインが TLD（net）に存在しません/],
+        ['en', '⚠️ Delegation hijack risk', /without authority \(AA=0\)/, /Delegation hijack risk: The domain of this NS name does not exist in the TLD \(net\)/]
+    ]) {
+        const { context } = loadPage(lang);
+        const target = createElement();
+        context.renderLogTree([{
+            server: '192.0.2.20', parent: null, status: 'LAME_DELEGATION_NO_AUTHORITY_NS', lameDelegation: 'NOT_AUTHORITATIVE'
+        }], target);
+        const chip = collectElements(target).find(element => element.className === 'check-chip match-fail');
+        assert.equal(chip.children[0].textContent, chipLabel);
+        assert.equal(chip.open, true);
+        assert.match(chip.children[1].innerText, lameText);
+
+        const nsName = 'ns1.expired.net';
+        const [row] = context.buildNsAddressRows([{ nsRrset: [nsName], records: [] }], [{ nsAddressResolutions: [
+            { nsName, resolvedIps: [], status: 'NXDOMAIN', nxdomainZone: 'net' }
+        ] }], null);
+        const table = createElement();
+        context.renderParentChildComparison([row], table);
+        assert.match(getElementText(table), riskText);
+    }
+});
+
+test('EDNS なしで再試行したサーバーを、ログのチップと所見に EDNS 非対応として日英で示す', () => {
+    for (const [lang, chipLabel, findingText] of [
+        ['ja', '⚠️ EDNS 非対応', /EDNS_NOT_SUPPORTED[\s\S]*192\.0\.2\.20 \(ns1\.example\.com\): EDNS 付きの問い合わせに FORMERR を返したため/],
+        ['en', '⚠️ EDNS not supported', /EDNS_NOT_SUPPORTED[\s\S]*192\.0\.2\.20 \(ns1\.example\.com\): The server returned FORMERR/]
+    ]) {
+        const { context, elements } = loadPage(lang);
+        const log = { server: '192.0.2.20', serverName: 'ns1.example.com', parent: null, status: 'SUCCESS', ednsFallback: true };
+        const target = createElement();
+        context.renderLogTree([log], target);
+        const chip = collectElements(target).find(element => element.className === 'check-chip match-fail');
+        assert.equal(chip.children[0].textContent, chipLabel);
+
+        context.buildSummary([{ status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' }, log]);
+        assert.match(getElementText(elements.get('summary-panel')), findingText);
+    }
+});
+
+test('照合だけの項目に注記を表示し、親子間の NS 名の照合はサーバーごとに数える', () => {
+    const { context, elements } = loadPage('ja');
+    const comparison = {
+        server: '9.9.9.9', parent: '1.0.0.1', status: 'SUCCESS', nsMatch: { success: true },
+        alreadyTracedUnder: { server: '1.1.1.1', serverName: 'a.ns.com' }
+    };
+    const target = createElement();
+    context.renderLogTree([comparison], target);
+    const chip = collectElements(target).find(element => element.className === 'check-chip note-info');
+    assert.equal(chip.children[0].textContent, 'ℹ️ この親サーバーの委任との照合のみ');
+    assert.match(chip.children[1].innerText, /1\.1\.1\.1 \(a\.ns\.com\) の委任先として問い合わせ済み/);
+
+    // 9.9.9.9 は 1 台目の親の委任と一致しないため、2 台目の親の委任と一致しても不一致として数える
+    context.buildSummary([
+        { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
+        { server: '9.9.9.9', parent: '1.1.1.1', status: 'LAME_DELEGATION_NOT_MATCH', nsMatch: { success: false } },
+        { server: '9.9.9.10', parent: '1.0.0.1', status: 'SUCCESS', nsMatch: { success: true } },
+        comparison
+    ]);
+    const item = elements.get('summary-panel').children[2].children
+        .find(element => element.children[0].textContent === '親子間の NS 名の照合');
+    assert.equal(item.children[1].textContent, '不一致（1/2 台）');
+});
+
 test('非権威応答や DNS エラーを Glue の比較不能の理由として日英で表示する', () => {
     for (const [lang, nonAuthoritativeText, refusedText] of [
         ['ja', /A: 比較不能（理由：非権威応答 \(AA=0\)）/, /AAAA: 比較不能（理由：REFUSED）/],

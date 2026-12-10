@@ -271,6 +271,64 @@ test('委任追跡のルート表記がドットでもsibling分類と不採用�
     assert.match(result[0].rfc9471, /sibling glue.*採用せず/);
 });
 
+test('ゾーン頂点探索は、最初の親の委任先を名前解決できなければ、内容の異なるほかの親の委任をたどる', async () => {
+    const rootResponse = referralResponse('com', 'ns.com', '192.0.2.2');
+    rootResponse.additionals.push({ type: 'A', name: 'ns.com', data: '192.0.2.3' });
+    const result = await getZoneApex('example.com', new Map(), createZoneApexTestDependencies([
+        { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: rootResponse },
+        // 最初の親は Glue のない NS 名を返し、その名前は解決できない
+        { qname: 'example.com', serverIp: '192.0.2.2', qType: 'NS', value: {
+            flags: 0, answers: [], authorities: [{ type: 'NS', name: 'example.com', data: 'ns.unresolvable.net' }], additionals: []
+        } },
+        { qname: 'example.com', serverIp: '192.0.2.3', qType: 'NS', value: referralResponse('example.com', 'ns.example.com', '192.0.2.10') },
+        { qname: 'example.com', serverIp: '192.0.2.10', qType: 'NS', value: {
+            flags: 1024, answers: [{ type: 'NS', name: 'example.com', data: 'ns.example.com' }], authorities: []
+        } }
+    ]));
+
+    assert.equal(result.zoneApex, 'example.com');
+    assert.ok(!result.explorationLogs.some(log => log.status === 'LAME_DELEGATION_NO_NS_IP_ADDRESS'));
+    assert.deepEqual(result.explorationLogs.find(log => log.qname === 'example.com' && log.status === 'FOLLOW_DELEGATION').nextServer, ['ns.example.com']);
+    // 名前解決できなかった親も、委任追跡で委任先を確認する
+    assert.deepEqual(result.parentServerIPs, ['192.0.2.3', '192.0.2.2']);
+});
+
+test('ゾーン頂点探索は、追跡できなかった委任の名前解決結果も親サーバーと対応付けて残す', async () => {
+    const rootResponse = referralResponse('com', 'ns.com', '192.0.2.2');
+    rootResponse.additionals.push({ type: 'A', name: 'ns.com', data: '192.0.2.3' });
+    const glueless = nsName => ({
+        flags: 0, answers: [], authorities: [{ type: 'NS', name: 'example.com', data: nsName }], additionals: []
+    });
+    const responses = [
+        { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: rootResponse },
+        { qname: 'example.com', serverIp: '192.0.2.2', qType: 'NS', value: glueless('ns.failed.net') },
+        { qname: 'example.com', serverIp: '192.0.2.3', qType: 'NS', value: glueless('ns.expired.net') }
+    ];
+    const nxdomain = { rcode: 'NXDOMAIN', flags: 1024, answers: [], authorities: [{ type: 'SOA', name: 'net', ttl: 900, data: { minimum: 900 } }] };
+    const result = await getZoneApex('example.com', new Map(), {
+        ...createZoneApexTestDependencies(responses),
+        // ns.expired.net は TLD が NXDOMAIN を返し、ns.failed.net は応答を得られない
+        resolveServerIPs: async (name, options) => {
+            if (name === 'a.root-servers.net') return ['192.0.2.1'];
+            if (name === 'ns.expired.net') {
+                for (const type of ['A', 'AAAA']) await options.queryDirectlyUDP(name, '192.0.2.1', new Map(), type);
+            }
+            return [];
+        },
+        queryDirectlyUDP: async (qname, serverIp, cache, qType) => qname === 'ns.expired.net'
+            ? nxdomain
+            : responses.find(item => item.qname === qname && item.serverIp === serverIp && item.qType === qType).value
+    });
+
+    assert.equal(result.zoneApex, '');
+    const log = result.explorationLogs.find(entry => entry.status === 'FOLLOW_DELEGATION' && entry.qname === 'example.com');
+    assert.deepEqual(log.nsAddressResolutions.map(({ nsName, status, referralServer, nxdomainZone }) =>
+        [nsName, status, referralServer, nxdomainZone ?? null]), [
+        ['ns.failed.net', 'FAILED', '192.0.2.2', null],
+        ['ns.expired.net', 'NXDOMAIN', '192.0.2.3', 'net']
+    ]);
+});
+
 test('ゾーン頂点探索は全親サーバーの ADDITIONAL と通信失敗を別々に保持する', async () => {
     const parentIPs = ['192.0.2.2', '192.0.2.3', '2001:db8::4', '192.0.2.5'];
     const rootResponse = referralResponse('com', 'ns.com', parentIPs[0]);
@@ -298,7 +356,7 @@ test('ゾーン頂点探索は全親サーバーの ADDITIONAL と通信失敗�
         { qname: 'example.com', serverIp: '192.0.2.10', qType: 'NS', value: { error: 'TIMEOUT' } }
     ]));
     assert.equal(result.zoneApex, 'example.com');
-    assert.deepEqual(result.parentServerIPs, [parentIPs[0]], '委任追跡のサーバー選択は変更しない');
+    assert.deepEqual(result.parentServerIPs, [parentIPs[0], parentIPs[3]], '委任の内容が異なる親サーバーは、内容ごとに 1 台ずつ追跡する');
     const infos = result.parentGlueInfos;
     assert.deepEqual(infos.map(info => info.server), parentIPs);
     assert.ok(infos.every(info => info.parentZone === 'com' && info.delegatedZone === 'example.com' && info.serverName === 'ns.com'));
@@ -1819,6 +1877,43 @@ test('同じアドレスを Glue に持つ NS 名は、それぞれ委任先の�
         [nsNames[0], 'MATCH'],
         [nsNames[1], 'MISMATCH']
     ]);
+});
+
+test('委任先がゾーンを提供していない応答だけを lame delegation として示す', async t => {
+    const zone = 'child.example.com';
+    const cases = [
+        ['委任先の REFUSED', 2, { rcode: 'REFUSED', flags: 0 }, 'REFUSED'],
+        ['委任先の権威のない応答', 2, { rcode: 'NOERROR', flags: 0, answers: [], authorities: [] }, 'NOT_AUTHORITATIVE'],
+        ['委任先の権威応答', 2, { rcode: 'NOERROR', flags: 1024, answers: [{ type: 'NS', name: zone, data: `ns1.${zone}` }] }, undefined],
+        ['親サーバーの REFUSED', 1, { rcode: 'REFUSED', flags: 0 }, undefined]
+    ];
+    for (const [title, depth, response, expected] of cases) {
+        await t.test(title, async () => {
+            const [log] = await traceDomain(zone, ['192.0.2.20'], new Map(), null, depth, [], {}, {
+                resolveServerIPs: async () => null,
+                queryDirectlyUDP: async (name, ip, cache, type) => type === 'NS'
+                    ? response : { rcode: 'NOERROR', flags: 1024, answers: [] }
+            }, {}, zone);
+            assert.equal(log.lameDelegation, expected);
+        });
+    }
+});
+
+test('NS・SOA の問い合わせを EDNS なしで再試行したサーバーを EDNS 非対応として示す', async t => {
+    const zone = 'child.example.com';
+    for (const [title, fallbackType, expected] of [['NS', 'NS', true], ['SOA', 'SOA', true], ['再試行なし', null, undefined]]) {
+        await t.test(title, async () => {
+            const [log] = await traceDomain(zone, ['192.0.2.20'], new Map(), null, 2, [], {}, {
+                resolveServerIPs: async () => null,
+                queryDirectlyUDP: async (name, ip, cache, type) => ({
+                    rcode: 'NOERROR', flags: 1024,
+                    answers: type === 'NS' ? [{ type, name: zone, data: `ns1.${zone}` }] : [],
+                    ...(type === fallbackType ? { retryWithoutEdns: true } : {})
+                })
+            }, {}, zone);
+            assert.equal(log.ednsFallback, expected);
+        });
+    }
 });
 test('タイムアウトの診断に再送を含む送信回数を示す', async () => {
     const trace = response => traceDomain('child.example.com', ['192.0.2.20'], new Map(), null, 1, [], {}, {

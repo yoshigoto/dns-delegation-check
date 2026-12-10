@@ -820,6 +820,7 @@ function translateDetail(detail, status = '') {
         LAME_DELEGATION_SOA_OWNER_MISMATCH: 'The SOA record owner name does not match the zone name.',
         GLUE_COMPARISON_INCOMPLETE: 'The delegated server did not provide all authoritative A/AAAA answers needed to compare glue.',
         ADDRESS_LIMIT_EXCEEDED: 'The limit on additional name servers or addresses was exceeded, so this server was not queried. The comparison is incomplete.',
+        EDNS_NOT_SUPPORTED: 'The server returned FORMERR to a query with EDNS, so the query was retried without EDNS.',
         SOA_COMPARISON_INCOMPLETE: 'SOA data was incomplete and could not be compared across authoritative servers.',
         COLOCATED_DELEGATION: 'The parent and child zones are hosted by the same authoritative servers, so their delegation data cannot be compared.',
         NETWORK_ERROR: 'A network or DNS response processing error occurred.',
@@ -989,6 +990,36 @@ function nsAliasDetail({ canonicalName, resolvedIps }) {
     return `CNAME → ${canonicalName} (${outcome})${reason}`;
 }
 
+// TLD が NXDOMAIN を返した NS 名は、ドメイン自体が存在しない。登録が切れていれば、第三者が登録できる。
+function isUnregisteredNsDomain(resolution) {
+    return resolution?.status === 'NXDOMAIN' && !!resolution.nxdomainZone && !resolution.nxdomainZone.includes('.');
+}
+
+function unregisteredNsDomainDetail({ nxdomainZone }) {
+    return isEnglish
+        ? `The domain of this NS name does not exist in the TLD (${nxdomainZone}). If its registration has expired, a third party could register the domain and take over the delegation.`
+        : `NS 名のドメインが TLD（${nxdomainZone}）に存在しません。登録が切れている場合、第三者がドメインを登録して委任を乗っ取れるおそれがあります。`;
+}
+
+function hijackRiskNote(detail) {
+    return `${isEnglish ? 'Delegation hijack risk' : '委任の乗っ取りの危険'}: ${detail}`;
+}
+
+function lameDelegationDetail(reason) {
+    const response = reason === 'REFUSED'
+        ? (isEnglish ? 'refused queries for the zone (REFUSED)' : '対象ゾーンへの問い合わせを拒否しました（REFUSED）')
+        : (isEnglish ? 'answered for the zone without authority (AA=0)' : '対象ゾーンについて権威のない応答（AA=0）を返しました');
+    return isEnglish
+        ? `This delegated server ${response}, so it does not serve the zone (lame delegation). Depending on the DNS provider, a third party could create the zone there and take over the delegation. Remove the delegation at the parent (registrar) if it is not needed, or set up the zone at the DNS provider.`
+        : `この委任先は${response}。ゾーンを提供していない状態（lame delegation）です。DNS 事業者によっては、第三者がこのゾーンを作成して委任を乗っ取れるおそれがあります。不要な委任なら親（レジストラ）の登録から削除し、必要なら DNS 事業者でゾーンを設定してください。`;
+}
+
+function ednsFallbackDetail() {
+    return isEnglish
+        ? 'The server returned FORMERR to a query with EDNS (RFC 6891), so the query was retried without EDNS. A server without EDNS cannot return UDP responses larger than 512 bytes or DNSSEC data, which can slow down or break resolution. Check the server software and any devices in the path, such as firewalls.'
+        : 'EDNS（RFC 6891）付きの問い合わせに FORMERR を返したため、EDNS なしで再試行しました。EDNS に対応していない権威サーバーは、UDP で 512 バイトを超える応答や DNSSEC の情報を返せないため、名前解決が遅くなったり失敗したりすることがあります。サーバーのソフトウェアや、途中の機器（ファイアウォールなど）の設定を確認してください。';
+}
+
 function nsResolutionDetail(resolution) {
     const { status } = resolution;
     const cycleDetail = nsCircularDependencyDetail(resolution);
@@ -998,6 +1029,7 @@ function nsResolutionDetail(resolution) {
     } else if (status === 'NXDOMAIN' || status === 'NODATA' || status === 'FAILED' || status === 'SKIPPED') {
         details.push(nsAddressStatusLabel(status));
     }
+    if (isUnregisteredNsDomain(resolution)) details.push(`⚠️ ${hijackRiskNote(unregisteredNsDomainDetail(resolution))}`);
     if (cycleDetail) details.push(cycleDetail);
     return details.join('\n');
 }
@@ -1121,6 +1153,13 @@ function buildSummary(
     const glueConsistency = summarizeGlueConsistency(nsAddressRows);
     const glueComparisonIncomplete = logData.some(item => (item.glueMatches || []).some(glueMatch =>
         ['INCOMPLETE', 'MISMATCH_INCOMPLETE'].includes(glueMatch.status)));
+    // 委任の乗っ取りの危険: TLD に存在しないドメインの NS 名と、ゾーンを提供していない委任先 (lame delegation)
+    const unregisteredNsDomains = new Map();
+    [...logData.flatMap(item => item.nsAddressResolutions || []), ...(childNsComparison?.childOnlyNs || [])]
+        .filter(isUnregisteredNsDomain)
+        .forEach(resolution => unregisteredNsDomains.set(resolution.nsName, resolution));
+    const lameDelegations = new Map(logData.filter(item => item.lameDelegation).map(item => [item.server, item]));
+    const hijackRiskCount = unregisteredNsDomains.size + lameDelegations.size;
 
     // 検査自体を最後まで完遂できなかった要因を 1 行にまとめる（0 件の要因は出さない）
     const completenessIssues = [];
@@ -1215,6 +1254,21 @@ function buildSummary(
             target: 'panel-trace'
         },
         {
+            label: isEnglish ? 'Delegation hijack risks' : '委任の乗っ取りの危険',
+            value: hijackRiskCount > 0
+                ? [
+                    unregisteredNsDomains.size > 0 && (isEnglish
+                        ? `NS names whose domain does not exist: ${unregisteredNsDomains.size}`
+                        : `ドメインが存在しない NS 名 ${unregisteredNsDomains.size} 件`),
+                    lameDelegations.size > 0 && (isEnglish
+                        ? `Delegated servers not serving the zone: ${lameDelegations.size}`
+                        : `ゾーンを提供していない委任先 ${lameDelegations.size} 台`)
+                ].filter(Boolean).join(isEnglish ? '; ' : '、')
+                : (isEnglish ? 'None detected' : '検出なし'),
+            tone: hijackRiskCount > 0 ? 'warning' : 'success',
+            target: hijackRiskCount > 0 ? 'hijack-risks' : null
+        },
+        {
             label: isEnglish ? 'Factors that limited the check' : '調査に影響した要因',
             value: completenessIssues.length > 0
                 ? completenessIssues.join(isEnglish ? '; ' : '、')
@@ -1237,6 +1291,11 @@ function buildSummary(
         seenFindings.add(key);
         return true;
     });
+    // EDNS なしで再試行したサーバーは、ステータスとは別に所見として示す
+    new Map(logData.filter(item => item.ednsFallback).map(item => [item.server, item])).forEach(item => findings.push({
+        status: 'EDNS_NOT_SUPPORTED', server: item.server, serverName: item.serverName,
+        detail: 'EDNS 付きの問い合わせに FORMERR を返したため、EDNS なしで再試行しました。'
+    }));
 
     // 判定バナーは、優先度順の規則のうち最初に当てはまるものを使う。どれにも当てはまらなければ正常。
     // 先頭の規則ほど優先され、入力名がゾーン頂点として確定できたかどうかで規則を分けている。
@@ -1246,6 +1305,11 @@ function buildSummary(
     const hasDelegationInconsistency = failureEntries.length > 0 || maxDepthCount > 0 ||
         missingAuthorityNsCount > 0 || partialNsResolutionWarnings.length > 0;
     const verdictRules = [
+        {
+            when: hijackRiskCount > 0,
+            ja: '⚠️  異常検出: 第三者に委任を乗っ取られるおそれがあります。「委任の乗っ取りの危険」を確認してください',
+            en: '⚠️ Issues found: A third party could take over the delegation. See "Delegation hijack risks".'
+        },
         {
             when: queryLimitExceeded,
             ja: '⚠️  要確認: DNS メッセージ送信数が上限に達したため、検査結果は不完全です',
@@ -1394,6 +1458,26 @@ function buildSummary(
     summaryPanel.appendChild(title);
     summaryPanel.appendChild(grid);
 
+    if (hijackRiskCount > 0) {
+        const riskTitle = document.createElement('div');
+        riskTitle.className = 'summary-title summary-findings-title';
+        riskTitle.id = 'hijack-risks';
+        riskTitle.textContent = isEnglish ? 'Delegation hijack risks' : '委任の乗っ取りの危険';
+        const riskList = document.createElement('ul');
+        riskList.className = 'summary-findings';
+        const appendRisk = (label, text) => {
+            const row = document.createElement('li');
+            row.textContent = `${label}: ${text}`;
+            riskList.appendChild(row);
+        };
+        unregisteredNsDomains.forEach(resolution => appendRisk(resolution.nsName, unregisteredNsDomainDetail(resolution)));
+        lameDelegations.forEach(item => appendRisk(
+            item.serverName ? `${item.server} (${item.serverName})` : item.server, lameDelegationDetail(item.lameDelegation)
+        ));
+        summaryPanel.appendChild(riskTitle);
+        summaryPanel.appendChild(riskList);
+    }
+
     if (findings.length > 0) {
         const maxFindings = 10;
         const findingsTitle = document.createElement('div');
@@ -1427,18 +1511,23 @@ function buildSummary(
 }
 
 // ログ中の照合結果（nsMatch）を、概要表示用の 1 行にまとめる。
+// 複数の親サーバーの委任と照合したサーバーは、いずれかが不一致なら不一致として 1 台に数える。
 function summarizeMatchChecks(logData, key) {
-    const checks = logData.filter(item => item[key]);
-    if (checks.length === 0) return { text: isEnglish ? 'Not checked' : '未確認', tone: 'info' };
-    const failed = checks.filter(item => !item[key].success).length;
+    const resultsByServer = new Map();
+    logData.filter(item => item[key]).forEach(item => {
+        resultsByServer.set(item.server, (resultsByServer.get(item.server) ?? true) && item[key].success);
+    });
+    if (resultsByServer.size === 0) return { text: isEnglish ? 'Not checked' : '未確認', tone: 'info' };
+    const checkedCount = resultsByServer.size;
+    const failed = [...resultsByServer.values()].filter(success => !success).length;
     if (failed === 0) {
         return {
-            text: isEnglish ? `Match (${checks.length} servers)` : `一致（${checks.length} 台）`,
+            text: isEnglish ? `Match (${checkedCount} servers)` : `一致（${checkedCount} 台）`,
             tone: 'success'
         };
     }
     return {
-        text: isEnglish ? `Mismatch (${failed}/${checks.length} servers)` : `不一致（${failed}/${checks.length} 台）`,
+        text: isEnglish ? `Mismatch (${failed}/${checkedCount} servers)` : `不一致（${failed}/${checkedCount} 台）`,
         tone: 'warning'
     };
 }
@@ -1565,6 +1654,28 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
 
             const chips = [];
 
+            if (node.alreadyTracedUnder) {
+                const { server, serverName } = node.alreadyTracedUnder;
+                const parentLabel = serverName ? `${server} (${serverName})` : server;
+                chips.push(createCheckChip(
+                    isEnglish ? 'Comparison with this parent only' : 'この親サーバーの委任との照合のみ',
+                    null,
+                    isEnglish
+                        ? `This delegated server was already queried under ${parentLabel}, where its NS and SOA responses are shown. This row shows only the comparison with this parent server's delegation (NS names and glue).`
+                        : `この委任先には ${parentLabel} の委任先として問い合わせ済みで、NS と SOA の応答はそちらに表示しています。ここでは、この親サーバーの委任（NS 名と Glue）との照合結果だけを示します。`
+                ));
+            }
+
+            if (node.lameDelegation) {
+                chips.push(createCheckChip(
+                    isEnglish ? 'Delegation hijack risk' : '委任の乗っ取りの危険', false, lameDelegationDetail(node.lameDelegation)
+                ));
+            }
+
+            if (node.ednsFallback) {
+                chips.push(createCheckChip(isEnglish ? 'EDNS not supported' : 'EDNS 非対応', false, ednsFallbackDetail()));
+            }
+
             if (node.nsMatch) {
                 // 一致した場合の委任 NS は「親の権威サーバー応答」に表示するため、不一致のときだけ根拠を出す
                 chips.push(createCheckChip(
@@ -1689,9 +1800,14 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
                 ));
             }
 
+            // 探索ログには複数の親サーバーの委任の名前解決結果が並ぶことがあるため、その場合は委任を返した親を示す
+            const referralServers = new Set((node.nsAddressResolutions || []).map(resolution => resolution.referralServer).filter(Boolean));
             const resolutionNotes = (node.nsAddressResolutions || []).flatMap(resolution => {
                 const detail = nsResolutionDetail(resolution);
-                return detail ? [`${resolution.nsName}: ${detail}`] : [];
+                const name = referralServers.size > 1
+                    ? (isEnglish ? `${resolution.nsName} (delegation from ${resolution.referralServer})` : `${resolution.nsName}（${resolution.referralServer} の委任）`)
+                    : resolution.nsName;
+                return detail ? [`${name}: ${detail}`] : [];
             });
             if (resolutionNotes.length > 0) {
                 chips.push(createCheckChip(
@@ -2182,6 +2298,7 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison, zoneApexLog = [
     });
     const aliasesByName = new Map();
     const cyclesByName = new Map();
+    const hijackRisksByName = new Map();
     const collectResolution = (resolution, compareAddresses) => {
         const { resolvedIps, status } = resolution;
         const name = normalize(resolution.nsName);
@@ -2190,6 +2307,9 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison, zoneApexLog = [
         }
         if (resolution.circularDependencies?.length && !cyclesByName.has(name)) {
             cyclesByName.set(name, nsCircularDependencyDetail(resolution));
+        }
+        if (isUnregisteredNsDomain(resolution) && !hijackRisksByName.has(name)) {
+            hijackRisksByName.set(name, hijackRiskNote(unregisteredNsDomainDetail(resolution)));
         }
         if (!compareAddresses || (childByName.has(name) && !childByName.get(name).skipped)) return;
         if (resolvedIps === null) {
@@ -2256,6 +2376,7 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison, zoneApexLog = [
             ips: child ? [...child.ips].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })) : [],
             ...(aliasesByName.has(name) ? { aliasDetail: aliasesByName.get(name) } : {}),
             ...(cyclesByName.has(name) ? { cycleDetail: cyclesByName.get(name) } : {}),
+            ...(hijackRisksByName.has(name) ? { hijackRiskDetail: hijackRisksByName.get(name) } : {}),
             status
         };
     });
@@ -2410,7 +2531,7 @@ function renderParentChildComparison(rows, target) {
         if (row.ips.length > 0) appendLines(childCell, row.ips);
         else childCell.textContent = row.status === 'UNRESOLVED' ? (isEnglish ? 'Could not resolve' : '取得できません') : '-';
         const resultCell = document.createElement('td');
-        const diagnostics = [row.aliasDetail, row.cycleDetail].filter(Boolean);
+        const diagnostics = [row.aliasDetail, row.cycleDetail, row.hijackRiskDetail].filter(Boolean);
         if (diagnostics.length > 0) appendLines(resultCell, [nsAddressStatusLabel(row.status), ...diagnostics.map(detail => `⚠️ ${detail}`)]);
         else resultCell.textContent = nsAddressStatusLabel(row.status);
 

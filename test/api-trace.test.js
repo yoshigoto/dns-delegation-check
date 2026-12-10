@@ -158,6 +158,94 @@ async function requestTrace(baseUrl, domain = 'example.com') {
     return body;
 }
 
+// 2 台の親サーバーが異なる委任を返す DNS の模擬応答。referrals は親サーバーごとの [NS 名, Glue] の一覧、
+// childAddresses は子の権威サーバーが返す NS 名ごとの A レコード。
+function createMultiParentDependencies({ referrals, childNsNames, childAddresses }) {
+    const parents = [['1.1.1.1', 'a.ns.com'], ['1.0.0.1', 'b.ns.com']];
+    const delegation = (zone, entries) => ({
+        flags: 0, answers: [],
+        authorities: entries.map(([data]) => ({ type: 'NS', name: zone, data })),
+        additionals: entries.map(([name, data]) => ({ type: 'A', name, data }))
+    });
+    return {
+        resolveServerIPs: async name => name === 'a.root-servers.net' ? [rootIP] : [],
+        queryDirectlyUDP: async (name, serverIP, cache, type) => {
+            if (serverIP === rootIP) return delegation('com', parents.map(([ip, nsName]) => [nsName, ip]));
+            const parentIndex = parents.findIndex(([ip]) => ip === serverIP);
+            if (parentIndex >= 0) return delegation('example.com', referrals[parentIndex]);
+            if (type === 'NS') return authoritative(childNsNames.map(data => ({ type, name: 'example.com', data })));
+            if (type === 'SOA') {
+                return authoritative([{ type, name: 'example.com', ttl: 3600, data: {
+                    mname: 'ns1.example.com', rname: 'hostmaster.example.com', serial: 1, refresh: 3600, retry: 600, expire: 1209600, minimum: 300
+                } }]);
+            }
+            const address = type === 'A' ? childAddresses[name] : undefined;
+            return authoritative(address ? [{ type, name, data: address }] : []);
+        }
+    };
+}
+
+test('POST /api/trace は委任の内容が異なる親サーバーごとに委任先を追跡し、問い合わせ済みの委任先はその親の委任と照合だけする', async t => {
+    const dependencies = createMultiParentDependencies({
+        // 2 台目の親サーバーだけが ns3 を委任する
+        referrals: [
+            [['ns1.example.com', '9.9.9.9'], ['ns2.example.com', '8.8.4.4']],
+            [['ns1.example.com', '9.9.9.9'], ['ns2.example.com', '8.8.4.4'], ['ns3.example.com', '9.9.9.10']]
+        ],
+        childNsNames: ['ns1.example.com', 'ns2.example.com', 'ns3.example.com'],
+        childAddresses: { 'ns1.example.com': '9.9.9.9', 'ns2.example.com': '8.8.4.4', 'ns3.example.com': '9.9.9.10' }
+    });
+    await withServer(t, dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+
+        assert.deepEqual(body.traceLog.map(log => [log.server, log.parent, log.nsMatch?.success ?? null, !!log.alreadyTracedUnder]), [
+            ['1.1.1.1', null, null, false],
+            ['9.9.9.9', '1.1.1.1', false, false],
+            ['8.8.4.4', '1.1.1.1', false, false],
+            ['1.0.0.1', null, null, false],
+            ['9.9.9.10', '1.0.0.1', true, false],
+            ['9.9.9.9', '1.0.0.1', true, true],
+            ['8.8.4.4', '1.0.0.1', true, true]
+        ]);
+        assert.deepEqual(body.traceLog[5].alreadyTracedUnder, { server: '1.1.1.1', serverName: 'a.ns.com' });
+        assert.equal(body.traceLog[5].soaMatch, null);
+        assert.equal(body.childNsComparison.queriedServerCount, 3);
+    });
+});
+
+test('POST /api/trace は問い合わせ済みの委任先も、ほかの親サーバーの NS 名ごとの Glue と照合する', async t => {
+    const dependencies = createMultiParentDependencies({
+        // 2 台目の親サーバーは ns2 にも同じアドレスの Glue を返すが、子の権威データでは ns2 のアドレスが異なる
+        referrals: [
+            [['ns1.example.com', '9.9.9.9']],
+            [['ns1.example.com', '9.9.9.9'], ['ns2.example.com', '9.9.9.9']]
+        ],
+        childNsNames: ['ns1.example.com', 'ns2.example.com'],
+        childAddresses: { 'ns1.example.com': '9.9.9.9', 'ns2.example.com': '9.9.9.99' }
+    });
+    const queries = [];
+    const query = dependencies.queryDirectlyUDP;
+    dependencies.queryDirectlyUDP = (name, serverIP, cache, type, options) => {
+        queries.push(`${serverIP}|${name}|${type}`);
+        return query(name, serverIP, cache, type, options);
+    };
+    await withServer(t, dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        const comparison = body.traceLog.find(log => log.alreadyTracedUnder);
+
+        assert.deepEqual([comparison.server, comparison.parent, comparison.status], ['9.9.9.9', '1.0.0.1', 'LAME_DELEGATION_NOT_MATCH']);
+        assert.deepEqual(comparison.glueMatches.map(({ nsName, status }) => [nsName, status]), [
+            ['ns1.example.com', 'MATCH'],
+            ['ns2.example.com', 'MISMATCH']
+        ]);
+        // 照合では取得済みの応答を使い、NS (ゾーン頂点探索と委任追跡の 1 回ずつ) と ns1 の A を再送しない
+        const count = key => queries.filter(entry => entry === key).length;
+        assert.deepEqual([
+            count('9.9.9.9|example.com|NS'), count('9.9.9.9|ns1.example.com|A'), count('9.9.9.9|ns2.example.com|A')
+        ], [2, 1, 1]);
+    });
+});
+
 test('POST /api/trace は正常な委任を HTTP 200 と所定の JSON で返す', async t => {
     const fixture = createDnsFixture();
     await withServer(t, fixture.dependencies, async baseUrl => {

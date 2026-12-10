@@ -623,7 +623,10 @@ async function resolveNsAddress(nsName, resolveIPs, dependencies) {
                 family.complete = true;
                 ttlMs = Math.min(ttlMs, NAMESERVER_NEGATIVE_CACHE_TTL);
                 trackTtl(response, soa?.ttl, soa?.data?.minimum);
-                if (qname === nsName) evidence.set(type, { status: response.rcode === 'NXDOMAIN' ? 'NXDOMAIN' : 'NODATA' });
+                // NXDOMAIN では、不在を答えたゾーンも残す。TLD なら NS 名のドメイン自体が存在しない。
+                if (qname === nsName) evidence.set(type, response.rcode === 'NXDOMAIN'
+                    ? { status: 'NXDOMAIN', zone: soa ? normalizeDnsName(soa.name) : '' }
+                    : { status: 'NODATA' });
             }
             return response;
         }
@@ -638,9 +641,11 @@ async function resolveNsAddress(nsName, resolveIPs, dependencies) {
         : results.length === 2 && results.every(result => result.status === 'NODATA') ? 'NODATA'
             : results.length > 0 && results.every(result => result.status === 'NXDOMAIN') ? 'NXDOMAIN'
                 : 'FAILED';
+    const nxdomainZone = status === 'NXDOMAIN' ? results.map(result => result.zone).find(Boolean) : '';
     const result = {
         nsName, resolvedIps, status,
         ...(alias ? { canonicalName: alias.target } : {}),
+        ...(nxdomainZone ? { nxdomainZone } : {}),
         ...(circularDependencies.length > 0 ? { circularDependencies } : {})
     };
     const remainingTtl = ttlMs - (Date.now() - startedAt);
@@ -662,6 +667,29 @@ function selectServerIPs(ips, dependencies) {
         blocked,
         truncated: allowed.slice(MAX_NS_ADDRESSES_PER_REFERRAL)
     };
+}
+
+// 委任追跡で使う委任の内容 (NS 名と in-domain glue)。内容が同じ委任は、1 回だけ追跡すれば足りる。
+function getReferralKey(nsNames, glueRecords) {
+    return JSON.stringify([
+        [...new Set(nsNames.map(normalizeDnsName))].sort(),
+        [...new Set(glueRecords.map(record => `${normalizeDnsName(record.name)} ${record.data}`))].sort()
+    ]);
+}
+
+// 委任を最初に返したサーバーを先頭にして、委任の内容ごとに 1 台ずつ親サーバーを選ぶ。
+function selectReferralRepresentatives(parentGlueInfos, firstServerIp) {
+    const infos = [
+        parentGlueInfos.find(info => info.server === firstServerIp),
+        ...parentGlueInfos.filter(info => info.server !== firstServerIp)
+    ].filter(Boolean);
+    const representatives = new Map();
+    for (const info of infos) {
+        if (info.error || !info.nsRrset?.length) continue;
+        const key = getReferralKey(info.nsRrset, info.records.filter(record => record.classification === 'in-domain'));
+        if (!representatives.has(key)) representatives.set(key, info.server);
+    }
+    return representatives.size > 0 ? [...representatives.values()] : [firstServerIp];
 }
 
 async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
@@ -734,6 +762,7 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
         let delegation = null;
         let decisiveResponse = false;
         const authoritativeResponses = [];
+        const referralResponses = [];
         const serverResponses = await Promise.all(currentServerIPs.map(async (serverIp) => ({
             serverIp,
             res: await queryUDP(qname, serverIp, dnsResponseCache, 'NS')
@@ -763,8 +792,10 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
                 r.name, currentZone, qname, { queryNamePolicy: 'exact', requireBelowServerZone: false }
             ));
             if (validNsRecords.length > 0) {
+                const referralResponse = { nsRecords: validNsRecords, additionals: res.additionals || [], serverIp, nextZone: qname };
+                referralResponses.push(referralResponse);
                 if (!decisiveResponse) {
-                    delegation = { nsRecords: validNsRecords, additionals: res.additionals || [], serverIp, nextZone: qname };
+                    delegation = referralResponse;
                     decisiveResponse = true;
                 }
                 continue;
@@ -851,33 +882,69 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
             continue;
         }
 
-        const referral = getReferralNameserverCandidates(
-            delegation.nsRecords, delegation.additionals, delegation.nextZone,
-            { gluePolicy: REFERRAL_GLUE_POLICY, serverZone: currentZone }
-        );
-        const nextNsNames = referral.candidates.map(candidate => candidate.nsName);
-        const inBailiwickGlueRecords = referral.addressRecords;
-        const inBailiwickGlueNames = new Set(inBailiwickGlueRecords.map(record => normalizeDnsName(record.name)));
-        const glueIPs = inBailiwickGlueRecords.map(record => record.data);
-        const nextServerNameMap = {};
-        glueIPs.forEach(serverIp => {
-            const glueRecord = inBailiwickGlueRecords.find(record => record.data === serverIp);
-            if (glueRecord && !nextServerNameMap[serverIp]) nextServerNameMap[serverIp] = normalizeDnsName(glueRecord.name);
-        });
-        // in-bailiwick glue が無い NS 名は、他の NS 名が glue を持っていても個別に名前解決を試みる。
-        const nsNamesNeedingResolution = nextNsNames.filter(nsName => !inBailiwickGlueNames.has(nsName));
-        const resolvedIPsByName = await Promise.all(nsNamesNeedingResolution.map(nsName =>
-            resolveNsAddress(nsName, resolveIPs, resolverDependencies)));
-        resolvedIPsByName.forEach(({ nsName, resolvedIps }) => {
-            (resolvedIps || []).forEach(serverIp => {
-                if (!nextServerNameMap[serverIp]) nextServerNameMap[serverIp] = nsName;
+        const prepareReferral = referralResponse => {
+            const referral = getReferralNameserverCandidates(
+                referralResponse.nsRecords, referralResponse.additionals, referralResponse.nextZone,
+                { gluePolicy: REFERRAL_GLUE_POLICY, serverZone: currentZone }
+            );
+            const nextNsNames = referral.candidates.map(candidate => candidate.nsName);
+            return { referral, nextNsNames, key: getReferralKey(nextNsNames, referral.addressRecords) };
+        };
+        // 委任先の問い合わせ先を、in-domain glue と NS 名の名前解決から求める。
+        const followReferral = async ({ referral, nextNsNames }) => {
+            const inBailiwickGlueRecords = referral.addressRecords;
+            const inBailiwickGlueNames = new Set(inBailiwickGlueRecords.map(record => normalizeDnsName(record.name)));
+            const glueIPs = inBailiwickGlueRecords.map(record => record.data);
+            const nextServerNameMap = {};
+            glueIPs.forEach(serverIp => {
+                const glueRecord = inBailiwickGlueRecords.find(record => record.data === serverIp);
+                if (glueRecord && !nextServerNameMap[serverIp]) nextServerNameMap[serverIp] = normalizeDnsName(glueRecord.name);
             });
-        });
-        const candidateServerIPs = [...new Set([...glueIPs, ...resolvedIPsByName.flatMap(({ resolvedIps }) => resolvedIps || [])])];
-        const { allowed: nextServerIPs, blocked: blockedServerIPs, truncated: truncatedServerIPs } = selectServerIPs(candidateServerIPs, dependencies);
-        const unresolvedNsNames = resolvedIPsByName
-            .filter(({ resolvedIps }) => !resolvedIps?.length)
-            .map(({ nsName }) => nsName);
+            // in-bailiwick glue が無い NS 名は、他の NS 名が glue を持っていても個別に名前解決を試みる。
+            const nsNamesNeedingResolution = nextNsNames.filter(nsName => !inBailiwickGlueNames.has(nsName));
+            const resolvedIPsByName = await Promise.all(nsNamesNeedingResolution.map(nsName =>
+                resolveNsAddress(nsName, resolveIPs, resolverDependencies)));
+            resolvedIPsByName.forEach(({ nsName, resolvedIps }) => {
+                (resolvedIps || []).forEach(serverIp => {
+                    if (!nextServerNameMap[serverIp]) nextServerNameMap[serverIp] = nsName;
+                });
+            });
+            const candidateServerIPs = [...new Set([...glueIPs, ...resolvedIPsByName.flatMap(({ resolvedIps }) => resolvedIps || [])])];
+            const { allowed, blocked, truncated } = selectServerIPs(candidateServerIPs, dependencies);
+            return {
+                nextNsNames, glueIPs, nextServerNameMap, resolvedIPsByName,
+                nextServerIPs: allowed, blockedServerIPs: blocked, truncatedServerIPs: truncated,
+                unresolvedNsNames: resolvedIPsByName.filter(({ resolvedIps }) => !resolvedIps?.length).map(({ nsName }) => nsName)
+            };
+        };
+
+        // 試した委任の名前解決結果は、追跡先に採用したかにかかわらず、委任を返した親サーバーと対応付けて残す。
+        const triedResolutions = [];
+        const recordResolutions = (referralResponse, result) => triedResolutions.push(...result.resolvedIPsByName
+            .map(resolution => ({ ...resolution, referralServer: referralResponse.serverIp })));
+        const firstReferral = prepareReferral(delegation);
+        let followed = await followReferral(firstReferral);
+        recordResolutions(delegation, followed);
+        if (followed.nextServerIPs.length === 0) {
+            // 最初の委任では問い合わせ先を得られない場合は、内容の異なるほかの親サーバーの委任をたどる。
+            const triedKeys = new Set([firstReferral.key]);
+            for (const referralResponse of referralResponses) {
+                const prepared = prepareReferral(referralResponse);
+                if (triedKeys.has(prepared.key)) continue;
+                triedKeys.add(prepared.key);
+                const alternative = await followReferral(prepared);
+                recordResolutions(referralResponse, alternative);
+                if (alternative.nextServerIPs.length > 0) {
+                    delegation = referralResponse;
+                    followed = alternative;
+                    break;
+                }
+            }
+        }
+        const {
+            nextNsNames, glueIPs, nextServerNameMap,
+            nextServerIPs, blockedServerIPs, truncatedServerIPs, unresolvedNsNames
+        } = followed;
 
         parentGlueInfos = serverResponses.map(({ serverIp, res }) => {
             const serverName = currentServerNameMap[serverIp] || currentNs;
@@ -915,7 +982,7 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
             fallbackAddressNotes: [],
             ...buildAddressSelectionNotes(blockedServerIPs, truncatedServerIPs, nextServerNameMap),
             rfc9471: summarizeRfc9471Referral(delegation.nsRecords, delegation.additionals, '', currentZone),
-            ...(resolvedIPsByName.length > 0 ? { nsAddressResolutions: resolvedIPsByName } : {}),
+            ...(triedResolutions.length > 0 ? { nsAddressResolutions: triedResolutions } : {}),
             nsResolutionWarning: unresolvedNsNames.length > 0 ? { names: unresolvedNsNames } : null
         });
 
@@ -942,10 +1009,10 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
         }
 
         parentNs = currentNs;
-        parentServerIPs = [delegation.serverIp];
-        parentServerNameMap = {
-            [delegation.serverIp]: currentServerNameMap[delegation.serverIp] || currentNs
-        };
+        // 親サーバー間で委任の内容が異なる場合は、内容ごとに 1 台ずつ委任先を追跡する。
+        parentServerIPs = selectReferralRepresentatives(parentGlueInfos, delegation.serverIp);
+        parentServerNameMap = Object.fromEntries(parentServerIPs.map(serverIp =>
+            [serverIp, currentServerNameMap[serverIp] || currentNs]));
         currentNs = nextNsNames.join(', ');
         currentServerIPs = nextServerIPs;
         currentServerNameMap = nextServerNameMap;
@@ -1012,6 +1079,14 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
 async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, currentDepth = 1, expectedNSList = [], parentGlueMap = {}, dependencies = {}, serverNameMap = {}, currentZone = '', visitedServerIPs = []) {
     const resolveIPs = dependencies.resolveServerIPs || resolveServerIPs;
     const queryUDP = createQueryFunction(dependencies);
+    // 検査内で取得した NS・A/AAAA 応答は保持して再利用する。照合だけの項目も、最初に表示した応答と同じ応答で照合する
+    // (TTL 切れによる再送や、その間の応答の変化・タイムアウトで結果が食い違わないようにする)。
+    const traceResponses = dependencies.traceResponses;
+    const queryInTrace = traceResponses ? (name, serverIp, cache, type) => {
+        const key = `${serverIp}|${normalizeDnsName(name)}|${type}`;
+        if (!traceResponses.has(key)) traceResponses.set(key, queryUDP(name, serverIp, cache, type));
+        return traceResponses.get(key);
+    } : queryUDP;
     const resolverDependencies = createResolverDependencies(dependencies, dnsResponseCache, queryUDP);
     let results = [];
     if (currentDepth > 10) {
@@ -1028,6 +1103,10 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
     }
 
     const queriedServerLogs = [];
+    // 照合だけの項目は、ほかの親サーバーの下で問い合わせ済みの委任先について、この親の委任 (NS 名と Glue) と照合する。
+    // サーバー自体の応答 (SOA、子サーバー間の比較、lame・EDNS の判定、その先の追跡) は、問い合わせ済みの項目で示す。
+    const comparisonOnly = dependencies.comparisonOnly === true;
+    const isChildServer = currentDepth === 2 && !comparisonOnly;
     const serverResults = await Promise.all(servers.map(async (serverIp) => {
         let results = [];
         let logEntry = {
@@ -1039,12 +1118,14 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             nsMatch: null,
             glueMatches: null,
             soaMatch: null,
-            ...(currentDepth === 2 ? { childNsRrset: null } : {})
+            ...(isChildServer ? { childNsRrset: null } : {})
         };
         queriedServerLogs.push(logEntry);
         const visitedOnPath = new Set([...visitedServerIPs, serverIp]);
 
-        const res = await queryUDP(domain, serverIp, dnsResponseCache, 'NS');
+        const res = await queryInTrace(domain, serverIp, dnsResponseCache, 'NS');
+        // EDNS 付きの問い合わせに FORMERR を返し、EDNS なしで再試行したサーバーは EDNS 非対応として示す。
+        if (res.retryWithoutEdns && !comparisonOnly) logEntry.ednsFallback = true;
 
         if (res.error === 'TIMEOUT') {
             logEntry.status = 'LAME_DELEGATION_TIMEOUT';
@@ -1079,17 +1160,20 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         if (res.rcode !== undefined && res.rcode !== 'NOERROR') {
             logEntry.status = 'UNEXPECTED_RESPONSE';
             logEntry.detail = `予期しない DNS 応答です (${serverIp}, qname: ${domain}, qtype: NS, rcode: ${res.rcode}, AA: ${(res.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0})。`;
+            // 委任先が対象ゾーンを提供していない (lame delegation)。第三者にゾーンを作成されると乗っ取られるおそれがある。
+            if (isChildServer && res.rcode === 'REFUSED') logEntry.lameDelegation = 'REFUSED';
             results.push(logEntry);
             return results;
         }
 
-        if (currentDepth === 2) logEntry.childNsRrset = [];
+        if (isChildServer) logEntry.childNsRrset = [];
 
         let soaFailureStatus = null;
         let soaFailureDetail = '';
-        if (currentDepth > 1) {
+        if (currentDepth > 1 && !comparisonOnly) {
             const soaName = normalizeDnsName(currentZone || domain);
             const soaRes = await queryUDP(soaName, serverIp, dnsResponseCache, 'SOA');
+            if (soaRes.retryWithoutEdns) logEntry.ednsFallback = true;
             const soaCacheNote = soaRes.isCached ? ' (キャッシュ再利用)' : '';
             if (soaRes.error) {
                 if (soaRes.error === 'TIMEOUT') {
@@ -1164,6 +1248,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
 
         const AUTHORITATIVE_ANSWER = dnsPacket.AUTHORITATIVE_ANSWER || 1024;
         const isAuthoritative = (res.flags & AUTHORITATIVE_ANSWER) !== 0;
+        if (isChildServer && !isAuthoritative) logEntry.lameDelegation = 'NOT_AUTHORITATIVE';
         const answers = res.answers || [];
         const authorities = res.authorities || [];
         const additionals = res.additionals || [];
@@ -1177,7 +1262,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         const cacheNote = res.isCached ? ' (キャッシュ再利用)' : '';
 
         if (isAuthoritative && answers.length === 0) {
-            if (currentDepth === 2) logEntry.childNsRrset = [];
+            if (isChildServer) logEntry.childNsRrset = [];
             logEntry.status = 'LAME_DELEGATION_NO_APEX_NS';
             logEntry.detail = `対象ゾーンの NS 問い合わせには権威応答 (AA=1) がありましたが、Answer セクションは空でした。${cacheNote}`;
             return pushLogEntry();
@@ -1189,7 +1274,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             const childNsRrset = [...new Set(answers
                 .filter(record => record.type === 'NS' && normalizeDnsName(record.name) === apex)
                 .map(record => normalizeDnsName(record.data)))].sort();
-            if (currentDepth === 2) logEntry.childNsRrset = childNsRrset;
+            if (isChildServer) logEntry.childNsRrset = childNsRrset;
 
             const parentNsRrset = [...new Set(expectedNSList.map(ns => normalizeDnsName(ns)))].sort();
             if (parentNsRrset.length > 0) {
@@ -1209,7 +1294,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
 
             if (glueNsNames.length > 0) {
                 logEntry.glueMatches = await Promise.all(glueNsNames.map(nsName => compareAuthoritativeGlue(
-                    nsName, serverIp, parentGlueMap[nsName], dnsResponseCache, queryUDP
+                    nsName, serverIp, parentGlueMap[nsName], dnsResponseCache, queryInTrace
                 )));
                 const glueStatuses = logEntry.glueMatches.map(({ status }) => status);
                 if (glueStatuses.includes('MISMATCH') || glueStatuses.includes('MISMATCH_INCOMPLETE')) {
@@ -1233,6 +1318,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             logEntry.status = 'DELEGATED';
             logEntry.detail = `応答の AUTHORITY SECTION に、委任先を示す NS レコードが ${nsRecords.length} 件あります。${cacheNote}`;
             pushLogEntry();
+            if (comparisonOnly) return results;
 
             const delegatedZone = normalizeDnsName(nsRecords[0].name);
             const referral = getReferralNameserverCandidates(nsRecords, additionals, delegatedZone, {
@@ -1307,9 +1393,20 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
                 }
 
                 const childServerIPs = nextServerIPs.filter(nextServerIp => !visitedOnPath.has(nextServerIp));
-                if (visitedDestinations.length === 0 && childServerIPs.length > 0) {
-                    const childResults = await traceDomain(domain, childServerIPs, dnsResponseCache, serverIp, currentDepth + 1, currentNSNames, nextGlueMap, dependencies, nextServerNameMap, delegatedZone, [...visitedServerIPs, serverIp]);
+                // ほかの親サーバーの下で問い合わせ済みの委任先は、もう一度は追跡せず、この親の委任との照合だけを行う。
+                const tracedServers = currentDepth === 1 ? dependencies.tracedServers : null;
+                const alreadyTracedIPs = tracedServers ? childServerIPs.filter(ip => tracedServers.has(ip)) : [];
+                const untracedServerIPs = childServerIPs.filter(ip => !alreadyTracedIPs.includes(ip));
+                if (visitedDestinations.length === 0 && untracedServerIPs.length > 0) {
+                    untracedServerIPs.forEach(ip => tracedServers?.set(ip, { server: serverIp, serverName: logEntry.serverName }));
+                    const childResults = await traceDomain(domain, untracedServerIPs, dnsResponseCache, serverIp, currentDepth + 1, currentNSNames, nextGlueMap, dependencies, nextServerNameMap, delegatedZone, [...visitedServerIPs, serverIp]);
                     results = results.concat(childResults);
+                }
+                if (visitedDestinations.length === 0 && alreadyTracedIPs.length > 0) {
+                    const comparisons = await traceDomain(domain, alreadyTracedIPs, dnsResponseCache, serverIp, currentDepth + 1, currentNSNames, nextGlueMap,
+                        { ...dependencies, comparisonOnly: true }, nextServerNameMap, delegatedZone, [...visitedServerIPs, serverIp]);
+                    comparisons.forEach(log => { log.alreadyTracedUnder = tracedServers.get(log.server); });
+                    results = results.concat(comparisons);
                 }
             } else if (blockedServerIPs.length === 0) {
                 results.push({
@@ -1383,7 +1480,13 @@ async function handleTrace(req, res, dnsDependencies) {
                 ? zoneApexInfo.parentServerIPs
                 : await dnsDependencies.resolveServerIPs('a.root-servers.net', createResolverDependencies(traceDependencies, dnsResponseCache, createQueryFunction(traceDependencies))) || [];
             const serverNameMap = zoneApexInfo.parentServerNameMap || Object.fromEntries(serverList.map(serverIp => [serverIp, zoneApexInfo.parentNs || 'a.root-servers.net']));
-            traceLog = await traceDomain(zoneApexInfo.zoneApex, serverList, dnsResponseCache, null, 1, [], {}, traceDependencies, serverNameMap, zoneApexInfo.parentZone || '');
+            // 委任の内容が異なる親サーバーを順に追跡する。共通の委任先は最初に返した親サーバーの下で問い合わせ、
+            // ほかの親サーバーの下では、その親の委任との照合だけを示す。
+            const parentTraceDependencies = { ...traceDependencies, tracedServers: new Map(), traceResponses: new Map() };
+            for (const serverIp of serverList) {
+                traceLog.push(...await traceDomain(zoneApexInfo.zoneApex, [serverIp], dnsResponseCache, null, 1, [], {},
+                    parentTraceDependencies, serverNameMap, zoneApexInfo.parentZone || ''));
+            }
         } else if (!zoneApexInfo.timedOut && zoneApexInfo.zoneApex !== '' && zoneApexInfo.parentDelegationUnavailable) {
             const dsConfirmation = zoneApexInfo.colocatedDelegation?.dsConfirmsDelegation
                 ? ' DS レコードによりゾーンカットの存在は確認しました。'
