@@ -60,8 +60,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 | `LAME_DELEGATION_SOA_MISMATCH` | 権威サーバー間で SOA 内容（シリアル番号と TTL を含む）が一致しない |
 | `SOA_COMPARISON_INCOMPLETE` | SOA データが不足しており、権威サーバー間で比較できない |
 | `LAME_DELEGATION_NO_AUTHORITY_NS` | 委任応答の AUTHORITY セクションに NS レコードがない |
-| `LAME_DELEGATION_NO_IP_ADDRESS` | 委任先 NS の IP アドレスを解決できない |
-| `LAME_DELEGATION_NO_NS_IP_ADDRESS` | ゾーン頂点探索中に委任先 NS の IP アドレスを取得できず、探索を続けられない |
+| `LAME_DELEGATION_NO_NS_IP_ADDRESS` | 委任先 NS の IP アドレスを取得できず、ゾーン頂点探索や委任追跡を続けられない。子の権威サーバーだけが返す NS 名のアドレスを取得できず、問い合わせできない場合も含む |
 | `LAME_DELEGATION_NON_PUBLIC_ADDRESS` | 委任先にグローバルユニキャストではないアドレスが含まれているため、問い合わせを行わない |
 | `LAME_DELEGATION_TIMEOUT` | DNS サーバーから応答がない（UDP は再送を含め 3 回送信しても無応答） |
 | `LAME_DELEGATION_MAX_DEPTH` | 委任チェーンが追跡上限に達した |
