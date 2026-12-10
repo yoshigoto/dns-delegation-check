@@ -1583,16 +1583,28 @@ test('EDNS なしで再試行したサーバーを、ログのチップと所見
     }
 });
 
-test('ほかの親サーバーの下に表示した委任先を、親サーバーの行に注記する', () => {
-    const { renderLogTree } = loadPageWithSearch();
+test('照合だけの項目に注記を表示し、親子間の NS 名の照合はサーバーごとに数える', () => {
+    const { context, elements } = loadPage('ja');
+    const comparison = {
+        server: '9.9.9.9', parent: '1.0.0.1', status: 'SUCCESS', nsMatch: { success: true },
+        alreadyTracedUnder: { server: '1.1.1.1', serverName: 'a.ns.com' }
+    };
     const target = createElement();
-    renderLogTree([{
-        server: '1.0.0.1', parent: null, status: 'DELEGATED',
-        alreadyTracedServers: [{ server: '9.9.9.9', serverName: 'ns1.example.com' }, { server: '8.8.4.4', serverName: '' }]
-    }], target);
+    context.renderLogTree([comparison], target);
     const chip = collectElements(target).find(element => element.className === 'check-chip note-info');
-    assert.equal(chip.children[0].textContent, 'ℹ️ ほかの親サーバーの下に表示した委任先');
-    assert.match(chip.children[1].innerText, /9\.9\.9\.9 \(ns1\.example\.com\), 8\.8\.4\.4$/);
+    assert.equal(chip.children[0].textContent, 'ℹ️ この親サーバーの委任との照合のみ');
+    assert.match(chip.children[1].innerText, /1\.1\.1\.1 \(a\.ns\.com\) の委任先として問い合わせ済み/);
+
+    // 9.9.9.9 は 1 台目の親の委任と一致しないため、2 台目の親の委任と一致しても不一致として数える
+    context.buildSummary([
+        { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
+        { server: '9.9.9.9', parent: '1.1.1.1', status: 'LAME_DELEGATION_NOT_MATCH', nsMatch: { success: false } },
+        { server: '9.9.9.10', parent: '1.0.0.1', status: 'SUCCESS', nsMatch: { success: true } },
+        comparison
+    ]);
+    const item = elements.get('summary-panel').children[2].children
+        .find(element => element.children[0].textContent === '親子間の NS 名の照合');
+    assert.equal(item.children[1].textContent, '不一致（1/2 台）');
 });
 
 test('非権威応答や DNS エラーを Glue の比較不能の理由として日英で表示する', () => {

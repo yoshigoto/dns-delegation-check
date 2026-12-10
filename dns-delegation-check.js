@@ -1089,6 +1089,10 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
     }
 
     const queriedServerLogs = [];
+    // 照合だけの項目は、ほかの親サーバーの下で問い合わせ済みの委任先について、この親の委任 (NS 名と Glue) と照合する。
+    // サーバー自体の応答 (SOA、子サーバー間の比較、lame・EDNS の判定、その先の追跡) は、問い合わせ済みの項目で示す。
+    const comparisonOnly = dependencies.comparisonOnly === true;
+    const isChildServer = currentDepth === 2 && !comparisonOnly;
     const serverResults = await Promise.all(servers.map(async (serverIp) => {
         let results = [];
         let logEntry = {
@@ -1100,14 +1104,14 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             nsMatch: null,
             glueMatches: null,
             soaMatch: null,
-            ...(currentDepth === 2 ? { childNsRrset: null } : {})
+            ...(isChildServer ? { childNsRrset: null } : {})
         };
         queriedServerLogs.push(logEntry);
         const visitedOnPath = new Set([...visitedServerIPs, serverIp]);
 
         const res = await queryUDP(domain, serverIp, dnsResponseCache, 'NS');
         // EDNS 付きの問い合わせに FORMERR を返し、EDNS なしで再試行したサーバーは EDNS 非対応として示す。
-        if (res.retryWithoutEdns) logEntry.ednsFallback = true;
+        if (res.retryWithoutEdns && !comparisonOnly) logEntry.ednsFallback = true;
 
         if (res.error === 'TIMEOUT') {
             logEntry.status = 'LAME_DELEGATION_TIMEOUT';
@@ -1143,16 +1147,16 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             logEntry.status = 'UNEXPECTED_RESPONSE';
             logEntry.detail = `予期しない DNS 応答です (${serverIp}, qname: ${domain}, qtype: NS, rcode: ${res.rcode}, AA: ${(res.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0})。`;
             // 委任先が対象ゾーンを提供していない (lame delegation)。第三者にゾーンを作成されると乗っ取られるおそれがある。
-            if (currentDepth === 2 && res.rcode === 'REFUSED') logEntry.lameDelegation = 'REFUSED';
+            if (isChildServer && res.rcode === 'REFUSED') logEntry.lameDelegation = 'REFUSED';
             results.push(logEntry);
             return results;
         }
 
-        if (currentDepth === 2) logEntry.childNsRrset = [];
+        if (isChildServer) logEntry.childNsRrset = [];
 
         let soaFailureStatus = null;
         let soaFailureDetail = '';
-        if (currentDepth > 1) {
+        if (currentDepth > 1 && !comparisonOnly) {
             const soaName = normalizeDnsName(currentZone || domain);
             const soaRes = await queryUDP(soaName, serverIp, dnsResponseCache, 'SOA');
             if (soaRes.retryWithoutEdns) logEntry.ednsFallback = true;
@@ -1230,7 +1234,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
 
         const AUTHORITATIVE_ANSWER = dnsPacket.AUTHORITATIVE_ANSWER || 1024;
         const isAuthoritative = (res.flags & AUTHORITATIVE_ANSWER) !== 0;
-        if (currentDepth === 2 && !isAuthoritative) logEntry.lameDelegation = 'NOT_AUTHORITATIVE';
+        if (isChildServer && !isAuthoritative) logEntry.lameDelegation = 'NOT_AUTHORITATIVE';
         const answers = res.answers || [];
         const authorities = res.authorities || [];
         const additionals = res.additionals || [];
@@ -1244,7 +1248,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         const cacheNote = res.isCached ? ' (キャッシュ再利用)' : '';
 
         if (isAuthoritative && answers.length === 0) {
-            if (currentDepth === 2) logEntry.childNsRrset = [];
+            if (isChildServer) logEntry.childNsRrset = [];
             logEntry.status = 'LAME_DELEGATION_NO_APEX_NS';
             logEntry.detail = `対象ゾーンの NS 問い合わせには権威応答 (AA=1) がありましたが、Answer セクションは空でした。${cacheNote}`;
             return pushLogEntry();
@@ -1256,7 +1260,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             const childNsRrset = [...new Set(answers
                 .filter(record => record.type === 'NS' && normalizeDnsName(record.name) === apex)
                 .map(record => normalizeDnsName(record.data)))].sort();
-            if (currentDepth === 2) logEntry.childNsRrset = childNsRrset;
+            if (isChildServer) logEntry.childNsRrset = childNsRrset;
 
             const parentNsRrset = [...new Set(expectedNSList.map(ns => normalizeDnsName(ns)))].sort();
             if (parentNsRrset.length > 0) {
@@ -1300,6 +1304,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             logEntry.status = 'DELEGATED';
             logEntry.detail = `応答の AUTHORITY SECTION に、委任先を示す NS レコードが ${nsRecords.length} 件あります。${cacheNote}`;
             pushLogEntry();
+            if (comparisonOnly) return results;
 
             const delegatedZone = normalizeDnsName(nsRecords[0].name);
             const referral = getReferralNameserverCandidates(nsRecords, additionals, delegatedZone, {
@@ -1374,17 +1379,20 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
                 }
 
                 const childServerIPs = nextServerIPs.filter(nextServerIp => !visitedOnPath.has(nextServerIp));
-                // ほかの親サーバーの委任先として追跡済みのサーバーは、もう一度は追跡しない。
-                const tracedServerIPs = currentDepth === 1 ? dependencies.tracedServerIPs : null;
-                const alreadyTracedIPs = tracedServerIPs ? childServerIPs.filter(ip => tracedServerIPs.has(ip)) : [];
+                // ほかの親サーバーの下で問い合わせ済みの委任先は、もう一度は追跡せず、この親の委任との照合だけを行う。
+                const tracedServers = currentDepth === 1 ? dependencies.tracedServers : null;
+                const alreadyTracedIPs = tracedServers ? childServerIPs.filter(ip => tracedServers.has(ip)) : [];
                 const untracedServerIPs = childServerIPs.filter(ip => !alreadyTracedIPs.includes(ip));
-                if (alreadyTracedIPs.length > 0) {
-                    logEntry.alreadyTracedServers = alreadyTracedIPs.map(ip => ({ server: ip, serverName: nextServerNameMap[ip] || '' }));
-                }
                 if (visitedDestinations.length === 0 && untracedServerIPs.length > 0) {
-                    untracedServerIPs.forEach(ip => tracedServerIPs?.add(ip));
+                    untracedServerIPs.forEach(ip => tracedServers?.set(ip, { server: serverIp, serverName: logEntry.serverName }));
                     const childResults = await traceDomain(domain, untracedServerIPs, dnsResponseCache, serverIp, currentDepth + 1, currentNSNames, nextGlueMap, dependencies, nextServerNameMap, delegatedZone, [...visitedServerIPs, serverIp]);
                     results = results.concat(childResults);
+                }
+                if (visitedDestinations.length === 0 && alreadyTracedIPs.length > 0) {
+                    const comparisons = await traceDomain(domain, alreadyTracedIPs, dnsResponseCache, serverIp, currentDepth + 1, currentNSNames, nextGlueMap,
+                        { ...dependencies, comparisonOnly: true }, nextServerNameMap, delegatedZone, [...visitedServerIPs, serverIp]);
+                    comparisons.forEach(log => { log.alreadyTracedUnder = tracedServers.get(log.server); });
+                    results = results.concat(comparisons);
                 }
             } else if (blockedServerIPs.length === 0) {
                 results.push({
@@ -1458,8 +1466,9 @@ async function handleTrace(req, res, dnsDependencies) {
                 ? zoneApexInfo.parentServerIPs
                 : await dnsDependencies.resolveServerIPs('a.root-servers.net', createResolverDependencies(traceDependencies, dnsResponseCache, createQueryFunction(traceDependencies))) || [];
             const serverNameMap = zoneApexInfo.parentServerNameMap || Object.fromEntries(serverList.map(serverIp => [serverIp, zoneApexInfo.parentNs || 'a.root-servers.net']));
-            // 委任の内容が異なる親サーバーを順に追跡し、共通の委任先は最初に返した親サーバーの下でだけ追跡する。
-            const parentTraceDependencies = { ...traceDependencies, tracedServerIPs: new Set() };
+            // 委任の内容が異なる親サーバーを順に追跡する。共通の委任先は最初に返した親サーバーの下で問い合わせ、
+            // ほかの親サーバーの下では、その親の委任との照合だけを示す。
+            const parentTraceDependencies = { ...traceDependencies, tracedServers: new Map() };
             for (const serverIp of serverList) {
                 traceLog.push(...await traceDomain(zoneApexInfo.zoneApex, [serverIp], dnsResponseCache, null, 1, [], {},
                     parentTraceDependencies, serverNameMap, zoneApexInfo.parentZone || ''));

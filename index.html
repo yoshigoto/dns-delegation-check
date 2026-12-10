@@ -1511,18 +1511,23 @@ function buildSummary(
 }
 
 // ログ中の照合結果（nsMatch）を、概要表示用の 1 行にまとめる。
+// 複数の親サーバーの委任と照合したサーバーは、いずれかが不一致なら不一致として 1 台に数える。
 function summarizeMatchChecks(logData, key) {
-    const checks = logData.filter(item => item[key]);
-    if (checks.length === 0) return { text: isEnglish ? 'Not checked' : '未確認', tone: 'info' };
-    const failed = checks.filter(item => !item[key].success).length;
+    const resultsByServer = new Map();
+    logData.filter(item => item[key]).forEach(item => {
+        resultsByServer.set(item.server, (resultsByServer.get(item.server) ?? true) && item[key].success);
+    });
+    if (resultsByServer.size === 0) return { text: isEnglish ? 'Not checked' : '未確認', tone: 'info' };
+    const checkedCount = resultsByServer.size;
+    const failed = [...resultsByServer.values()].filter(success => !success).length;
     if (failed === 0) {
         return {
-            text: isEnglish ? `Match (${checks.length} servers)` : `一致（${checks.length} 台）`,
+            text: isEnglish ? `Match (${checkedCount} servers)` : `一致（${checkedCount} 台）`,
             tone: 'success'
         };
     }
     return {
-        text: isEnglish ? `Mismatch (${failed}/${checks.length} servers)` : `不一致（${failed}/${checks.length} 台）`,
+        text: isEnglish ? `Mismatch (${failed}/${checkedCount} servers)` : `不一致（${failed}/${checkedCount} 台）`,
         tone: 'warning'
     };
 }
@@ -1648,6 +1653,18 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
             itemBlock.appendChild(rowDiv);
 
             const chips = [];
+
+            if (node.alreadyTracedUnder) {
+                const { server, serverName } = node.alreadyTracedUnder;
+                const parentLabel = serverName ? `${server} (${serverName})` : server;
+                chips.push(createCheckChip(
+                    isEnglish ? 'Comparison with this parent only' : 'この親サーバーの委任との照合のみ',
+                    null,
+                    isEnglish
+                        ? `This delegated server was already queried under ${parentLabel}, where its NS and SOA responses are shown. This row shows only the comparison with this parent server's delegation (NS names and glue).`
+                        : `この委任先には ${parentLabel} の委任先として問い合わせ済みで、NS と SOA の応答はそちらに表示しています。ここでは、この親サーバーの委任（NS 名と Glue）との照合結果だけを示します。`
+                ));
+            }
 
             if (node.lameDelegation) {
                 chips.push(createCheckChip(
@@ -1798,18 +1815,6 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
                     isEnglish
                         ? `Failed to resolve delegated name server(s): ${node.nsResolutionWarning.names.join(', ')}. Continuing with the other name servers.`
                         : `委任先 NS (${node.nsResolutionWarning.names.join(', ')}) の名前解決に失敗しました。他の NS で追跡を継続します。`
-                ));
-            }
-
-            if (Array.isArray(node.alreadyTracedServers) && node.alreadyTracedServers.length > 0) {
-                const servers = node.alreadyTracedServers
-                    .map(({ server, serverName }) => serverName ? `${server} (${serverName})` : server).join(', ');
-                chips.push(createCheckChip(
-                    isEnglish ? 'Delegated servers shown under another parent server' : 'ほかの親サーバーの下に表示した委任先',
-                    null,
-                    isEnglish
-                        ? `This parent server also returned the following delegated servers. Each delegated server is queried once and shown under another parent server: ${servers}`
-                        : `この親サーバーも次の委任先を返しました。委任先への問い合わせは 1 回だけ行い、ほかの親サーバーの下に表示しています: ${servers}`
                 ));
             }
 
