@@ -1160,6 +1160,7 @@ function buildSummary(
         .forEach(resolution => unregisteredNsDomains.set(resolution.nsName, resolution));
     const lameDelegations = new Map(logData.filter(item => item.lameDelegation).map(item => [item.server, item]));
     const hijackRiskCount = unregisteredNsDomains.size + lameDelegations.size;
+    const nsRedundancy = summarizeNsRedundancy(nsAddressRows);
 
     // 検査自体を最後まで完遂できなかった要因を 1 行にまとめる（0 件の要因は出さない）
     const completenessIssues = [];
@@ -1237,6 +1238,12 @@ function buildSummary(
             value: glueConsistency.text,
             tone: glueConsistency.tone,
             target: 'parent-address-comparison'
+        },
+        {
+            label: isEnglish ? 'NS redundancy' : 'NS の冗長性',
+            value: nsRedundancy.text,
+            tone: nsRedundancy.tone,
+            target: nsRedundancy.checked ? 'ns-redundancy' : null
         },
         {
             label: isEnglish ? 'SOA data across child servers (including serial numbers and TTLs)' : '子サーバー間の権威 SOA 内容（シリアル番号と TTL を含む）',
@@ -2189,7 +2196,9 @@ function renderGlueInfo(
     glueTitle.className = 'response-subsection-title';
     glueTitle.textContent = isEnglish ? 'Records in the ADDITIONAL section' : 'ADDITIONAL SECTION のレコード';
 
-    renderParentChildComparison(infos.length > 0 ? buildNsAddressRows(infos, traceLog, parentNsComparison, zoneApexLog) : [], target);
+    const nsAddressRows = infos.length > 0 ? buildNsAddressRows(infos, traceLog, parentNsComparison, zoneApexLog) : [];
+    renderParentChildComparison(nsAddressRows, target);
+    renderNsRedundancy(nsAddressRows, target);
     target.appendChild(glueTitle);
 
     const note = document.createElement('p');
@@ -2399,6 +2408,90 @@ function nsAddressStatusLabel(status) {
     };
     const [icon, text] = labels[status];
     return icon ? `${icon} ${text}` : text;
+}
+
+// 冗長性の判定に使うネットワーク (IPv4 は /24、IPv6 は /48)。
+function getNetworkPrefix(address) {
+    if (!address.includes(':')) return `${address.split('.').slice(0, 3).join('.')}.0/24`;
+    const [head, tail] = address.toLowerCase().split('::');
+    const headGroups = head ? head.split(':') : [];
+    const tailGroups = tail ? tail.split(':') : [];
+    const groups = tail === undefined
+        ? headGroups
+        : [...headGroups, ...Array(Math.max(0, 8 - headGroups.length - tailGroups.length)).fill('0'), ...tailGroups];
+    return `${groups.slice(0, 3).map(group => parseInt(group || '0', 16).toString(16)).join(':')}::/48`;
+}
+
+// 委任先 NS の冗長性 (RFC 1034、RFC 2182)。NS 名の数、アドレスの共有、ネットワークの分散、IPv4・IPv6 の有無を確認する。
+// NS 名ごとのアドレスは、取得した IP アドレス (取得できなければ親の Glue) を使う。
+function summarizeNsRedundancy(rows) {
+    const namesByAddress = new Map();
+    rows.forEach(row => {
+        const addresses = row.ips.length > 0 ? row.ips : row.glue.map(({ address }) => address);
+        addresses.forEach(address => {
+            if (!namesByAddress.has(address)) namesByAddress.set(address, []);
+            if (!namesByAddress.get(address).includes(row.name)) namesByAddress.get(address).push(row.name);
+        });
+    });
+    const addresses = [...namesByAddress.keys()];
+    const ipv4Count = addresses.filter(address => !address.includes(':')).length;
+    const ipv6Count = addresses.length - ipv4Count;
+    const networks = [...new Set(addresses.map(getNetworkPrefix))].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+    const issues = [];
+    if (rows.length === 1) issues.push(isEnglish ? 'Only one NS name' : 'NS 名が 1 つだけです');
+    namesByAddress.forEach((names, address) => {
+        if (names.length > 1) {
+            issues.push(isEnglish ? `${names.join(', ')} share the address ${address}` : `${names.join('、')} が同じアドレス ${address} を使っています`);
+        }
+    });
+    if (addresses.length > 0 && networks.length < 2) {
+        issues.push(isEnglish ? `All addresses are in the same network (${networks[0]})` : `すべてのアドレスが同じネットワーク（${networks[0]}）にあります`);
+    }
+    if (ipv4Count > 0 && ipv6Count === 0) issues.push(isEnglish ? 'No IPv6 addresses' : 'IPv6 のアドレスがありません');
+    if (ipv6Count > 0 && ipv4Count === 0) issues.push(isEnglish ? 'No IPv4 addresses' : 'IPv4 のアドレスがありません');
+    const counts = isEnglish
+        ? `${rows.length} NS names, ${addresses.length} addresses (IPv4 ${ipv4Count}, IPv6 ${ipv6Count}), ${networks.length} networks`
+        : `NS 名 ${rows.length}、アドレス ${addresses.length}（IPv4 ${ipv4Count}・IPv6 ${ipv6Count}）、ネットワーク ${networks.length}`;
+    const checked = rows.length > 0 && (addresses.length > 0 || issues.length > 0);
+    return {
+        checked, issues, networks, counts,
+        text: !checked ? (isEnglish ? 'Not checked' : '未確認')
+            : issues.length > 0 ? issues.join(isEnglish ? '; ' : '、')
+                : (isEnglish ? `No issues (${counts})` : `問題なし（${counts}）`),
+        tone: !checked ? 'info' : issues.length > 0 ? 'warning' : 'success'
+    };
+}
+
+function renderNsRedundancy(rows, target) {
+    const redundancy = summarizeNsRedundancy(rows);
+    const title = document.createElement('h3');
+    title.className = 'response-subsection-title';
+    title.id = 'ns-redundancy';
+    title.textContent = isEnglish ? 'NS redundancy' : '委任先 NS の冗長性';
+    target.appendChild(title);
+    const note = document.createElement('p');
+    note.className = 'glue-note';
+    note.textContent = isEnglish
+        ? 'RFC 1034 requires a zone to be served by at least two servers, and RFC 2182 recommends spreading them across networks and locations. Addresses are the IP addresses obtained for each NS name, or the parent glue if none were obtained. Networks are distinguished by IPv4 /24 and IPv6 /48.'
+        : 'RFC 1034 はゾーンを 2 台以上のサーバーで提供することを求め、RFC 2182 はサーバーをネットワークや地理的に分散することを推奨しています。NS 名ごとのアドレスは、取得した IP アドレス（取得できなければ親の Glue）を使い、ネットワークは IPv4 の /24、IPv6 の /48 で区別します。';
+    target.appendChild(note);
+    const box = document.createElement('div');
+    box.className = `parent-ns-comparison ${redundancy.tone === 'warning' ? 'match-fail' : 'match-success'}`;
+    const lines = !redundancy.checked
+        ? [isEnglish ? 'Could not check redundancy because no delegated NS names or addresses are available.' : '委任先 NS 名やアドレスがないため、冗長性を確認できません。']
+        : [
+            redundancy.counts,
+            ...(redundancy.networks.length > 0 ? [`${isEnglish ? 'Networks' : 'ネットワーク'}: ${redundancy.networks.join(', ')}`] : []),
+            ...(redundancy.issues.length > 0
+                ? redundancy.issues.map(issue => `⚠️ ${issue}`)
+                : [isEnglish ? '✅ No redundancy issues were found.' : '✅ 冗長性の問題は見つかりませんでした。'])
+        ];
+    lines.forEach(line => {
+        const row = document.createElement('p');
+        row.textContent = line;
+        box.appendChild(row);
+    });
+    target.appendChild(box);
 }
 
 // 概要用に、NS 名ごとの照合結果を件数の内訳にまとめる。

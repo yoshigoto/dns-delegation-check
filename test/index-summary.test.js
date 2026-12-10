@@ -1842,3 +1842,30 @@ test('SOA が全サーバーで一致するときは最初の 1 件だけ展開�
     assert.equal(mismatching.length, 3);
     assert.ok(mismatching.every(chip => chip.open === true && chip.children.length === 2));
 });
+
+test('委任先 NS の冗長性を、NS 名の数・アドレスの共有・ネットワーク・IPv4/IPv6 の有無で判定し、要点に表示する', () => {
+    const { context, elements } = loadPage('ja');
+    const row = (name, ips, glue = []) => ({ name, ips, glue: glue.map(address => ({ address })) });
+    const check = rows => {
+        const result = context.summarizeNsRedundancy(rows);
+        return [result.tone, result.text];
+    };
+
+    assert.deepEqual(check([
+        row('ns1.example.com', ['192.0.2.1', '2001:db8::1']),
+        row('ns2.example.net', [], ['198.51.100.1', '2001:db8:1::1'])
+    ]), ['success', '問題なし（NS 名 2、アドレス 4（IPv4 2・IPv6 2）、ネットワーク 4）']);
+    assert.deepEqual(check([row('ns1.example.com', ['192.0.2.1'])]),
+        ['warning', 'NS 名が 1 つだけです、すべてのアドレスが同じネットワーク（192.0.2.0/24）にあります、IPv6 のアドレスがありません']);
+    // 圧縮表記の IPv6 も /48 で同じネットワークとみなす
+    assert.deepEqual(check([row('ns1.example.com', ['2001:db8::1']), row('ns2.example.com', ['2001:db8:0:1::1'])]),
+        ['warning', 'すべてのアドレスが同じネットワーク（2001:db8:0::/48）にあります、IPv4 のアドレスがありません']);
+    assert.equal(check([row('ns1.example.com', ['192.0.2.1']), row('ns2.example.com', ['192.0.2.1'])])[1],
+        'ns1.example.com、ns2.example.com が同じアドレス 192.0.2.1 を使っています、すべてのアドレスが同じネットワーク（192.0.2.0/24）にあります、IPv6 のアドレスがありません');
+
+    context.buildSummary([{ status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' }], false, null, null,
+        [row('ns1.example.com', ['192.0.2.1'])]);
+    const item = elements.get('summary-panel').children[2].children.find(element => element.children[0].textContent === 'NS の冗長性');
+    assert.equal(item.className, 'summary-item warning');
+    assert.match(item.children[1].textContent, /^NS 名が 1 つだけです/);
+});
