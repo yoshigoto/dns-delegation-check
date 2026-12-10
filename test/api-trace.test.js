@@ -223,6 +223,12 @@ test('POST /api/trace は問い合わせ済みの委任先も、ほかの親サ�
         childNsNames: ['ns1.example.com', 'ns2.example.com'],
         childAddresses: { 'ns1.example.com': '9.9.9.9', 'ns2.example.com': '9.9.9.99' }
     });
+    const queries = [];
+    const query = dependencies.queryDirectlyUDP;
+    dependencies.queryDirectlyUDP = (name, serverIP, cache, type, options) => {
+        queries.push(`${serverIP}|${name}|${type}`);
+        return query(name, serverIP, cache, type, options);
+    };
     await withServer(t, dependencies, async baseUrl => {
         const body = await requestTrace(baseUrl);
         const comparison = body.traceLog.find(log => log.alreadyTracedUnder);
@@ -232,6 +238,11 @@ test('POST /api/trace は問い合わせ済みの委任先も、ほかの親サ�
             ['ns1.example.com', 'MATCH'],
             ['ns2.example.com', 'MISMATCH']
         ]);
+        // 照合では取得済みの応答を使い、NS (ゾーン頂点探索と委任追跡の 1 回ずつ) と ns1 の A を再送しない
+        const count = key => queries.filter(entry => entry === key).length;
+        assert.deepEqual([
+            count('9.9.9.9|example.com|NS'), count('9.9.9.9|ns1.example.com|A'), count('9.9.9.9|ns2.example.com|A')
+        ], [2, 1, 1]);
     });
 });
 

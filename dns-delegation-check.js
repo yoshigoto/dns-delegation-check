@@ -1079,6 +1079,14 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
 async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, currentDepth = 1, expectedNSList = [], parentGlueMap = {}, dependencies = {}, serverNameMap = {}, currentZone = '', visitedServerIPs = []) {
     const resolveIPs = dependencies.resolveServerIPs || resolveServerIPs;
     const queryUDP = createQueryFunction(dependencies);
+    // 検査内で取得した NS・A/AAAA 応答は保持して再利用する。照合だけの項目も、最初に表示した応答と同じ応答で照合する
+    // (TTL 切れによる再送や、その間の応答の変化・タイムアウトで結果が食い違わないようにする)。
+    const traceResponses = dependencies.traceResponses;
+    const queryInTrace = traceResponses ? (name, serverIp, cache, type) => {
+        const key = `${serverIp}|${normalizeDnsName(name)}|${type}`;
+        if (!traceResponses.has(key)) traceResponses.set(key, queryUDP(name, serverIp, cache, type));
+        return traceResponses.get(key);
+    } : queryUDP;
     const resolverDependencies = createResolverDependencies(dependencies, dnsResponseCache, queryUDP);
     let results = [];
     if (currentDepth > 10) {
@@ -1115,7 +1123,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         queriedServerLogs.push(logEntry);
         const visitedOnPath = new Set([...visitedServerIPs, serverIp]);
 
-        const res = await queryUDP(domain, serverIp, dnsResponseCache, 'NS');
+        const res = await queryInTrace(domain, serverIp, dnsResponseCache, 'NS');
         // EDNS 付きの問い合わせに FORMERR を返し、EDNS なしで再試行したサーバーは EDNS 非対応として示す。
         if (res.retryWithoutEdns && !comparisonOnly) logEntry.ednsFallback = true;
 
@@ -1286,7 +1294,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
 
             if (glueNsNames.length > 0) {
                 logEntry.glueMatches = await Promise.all(glueNsNames.map(nsName => compareAuthoritativeGlue(
-                    nsName, serverIp, parentGlueMap[nsName], dnsResponseCache, queryUDP
+                    nsName, serverIp, parentGlueMap[nsName], dnsResponseCache, queryInTrace
                 )));
                 const glueStatuses = logEntry.glueMatches.map(({ status }) => status);
                 if (glueStatuses.includes('MISMATCH') || glueStatuses.includes('MISMATCH_INCOMPLETE')) {
@@ -1474,7 +1482,7 @@ async function handleTrace(req, res, dnsDependencies) {
             const serverNameMap = zoneApexInfo.parentServerNameMap || Object.fromEntries(serverList.map(serverIp => [serverIp, zoneApexInfo.parentNs || 'a.root-servers.net']));
             // 委任の内容が異なる親サーバーを順に追跡する。共通の委任先は最初に返した親サーバーの下で問い合わせ、
             // ほかの親サーバーの下では、その親の委任との照合だけを示す。
-            const parentTraceDependencies = { ...traceDependencies, tracedServers: new Map() };
+            const parentTraceDependencies = { ...traceDependencies, tracedServers: new Map(), traceResponses: new Map() };
             for (const serverIp of serverList) {
                 traceLog.push(...await traceDomain(zoneApexInfo.zoneApex, [serverIp], dnsResponseCache, null, 1, [], {},
                     parentTraceDependencies, serverNameMap, zoneApexInfo.parentZone || ''));
