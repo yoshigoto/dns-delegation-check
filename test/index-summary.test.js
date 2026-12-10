@@ -223,7 +223,13 @@ test('子権威サーバー間の NS RRset 不一致と比較不足を要点に�
     ]) {
         const { context, elements } = loadPage(lang);
         context.buildSummary(logs, false, null, comparison);
-        assert.match(getElementText(elements.get('summary-panel')), summaryText);
+        const summaryPanel = elements.get('summary-panel');
+        assert.match(getElementText(summaryPanel), summaryText);
+        if (comparison.status === 'MISMATCH_INCOMPLETE') {
+            assert.match(summaryPanel.children[0].textContent, lang === 'ja'
+                ? /異なり、一部のサーバーからは比較に使える NS 応答が得られませんでした/
+                : /different NS RRsets, and some did not provide usable NS responses/);
+        }
         const target = createElement();
         context.renderChildNsRrsetComparison(comparison, target);
         assert.match(getElementText(target), detailText);
@@ -341,11 +347,7 @@ test('英語表示は切替 URL にドメインを引き継ぎ、概要と詳細
     );
     assert.match(
         context.buildNsMatchText({ success: false, parentNs: ['ns1.example.com', 'ns2.example.com'], childNs: ['ns1.example.com'] }),
-        /Delegation records at the parent: \[ns1\.example\.com, ns2\.example\.com\].*NS records at the child: \[ns1\.example\.com\].*Only at the parent: \[ns2\.example\.com\]/s
-    );
-    assert.match(
-        context.buildGlueMatchText({ success: false, nsName: 'ns1.example.com', parentIps: ['192.0.2.1'], childIps: null }),
-        /Could not obtain the IP address/
+        /NS names in the parent delegation: \[ns1\.example\.com, ns2\.example\.com\].*NS names in the child response: \[ns1\.example\.com\].*Only at the parent: \[ns2\.example\.com\]/s
     );
     assert.equal(
         context.translateDetail('host.example.com への委任 NS は見つかりませんでした。上位ゾーンを特定できた場合は、その委任状態を確認します。', 'NO_DELEGATION_FOR_QNAME'),
@@ -408,7 +410,7 @@ test('親権威サーバーの応答パネルを区分見出し付きで表示�
     const text = getElementText(body);
     for (const expected of ['ns.example.com (192.0.2.1)', 'child.example.com', '3600', 'IN', 'AAAA',
         '192.0.2.10', '2001:db8::1', 'in-domain', 'sibling domain', 'unrelated', '分類対象外',
-        '{"value":"test"}', '親サーバー間の委任先 NS 名', 'ADDITIONAL SECTION（Glue）', '権威サーバー', 'ステータス', 'ns.child.example.com']) {
+        '{"value":"test"}', '親サーバー間の委任先 NS 名', 'ADDITIONAL SECTION のレコード', '権威サーバー', 'ステータス', 'ns.child.example.com']) {
         assert.ok(text.includes(expected), expected);
     }
     assert.ok(text.includes('SECOND_SERVER'));
@@ -693,7 +695,7 @@ test('空の ADDITIONAL と取得不能を区別し、後続サーバーのレ�
         { glueInfo: { server: '192.0.2.1', parentZone: 'com', records: [] } },
         { glueInfo: { server: 'SECOND_SERVER', parentZone: 'com', records: [{ type: 'A', data: '192.0.2.99' }] } }
     ], target);
-    assert.match(getElementText(target), /ADDITIONAL SECTION は空です（OPT Pseudo Section は除外）/);
+    assert.match(getElementText(target), /ADDITIONAL SECTION は空です（OPT レコードを除く）/);
     assert.ok(getElementText(target).includes('SECOND_SERVER'));
     assert.ok(getElementText(target).includes('192.0.2.99'));
     const unavailable = createElement();
@@ -884,8 +886,8 @@ test('ログツリーは親子関係を保ち、入力ログを変更しない',
 
 test('委任追跡ログに空の権威 NS 応答と確認済み SOA を日英で表示する', () => {
     for (const [lang, nsDetail, soaChip] of [
-        ['ja', /権威応答 \(AA=1\) がありましたが、Answer セクションは空でした/, /✅ SOA・AA/],
-        ['en', /received an authoritative response \(AA=1\), but the Answer section was empty/, /✅ SOA \/ AA/]
+        ['ja', /権威応答 \(AA=1\) がありましたが、Answer セクションは空でした/, /✅ SOA の権威応答（AA フラグ）/],
+        ['en', /received an authoritative response \(AA=1\), but the Answer section was empty/, /✅ Authoritative SOA response \(AA flag\)/]
     ]) {
         const { renderLogTree } = loadPage(lang).context;
         const target = createElement();
@@ -977,7 +979,7 @@ test('verdictがゾーン頂点探索と委任追跡の結果を概要表示す�
     assert.equal(renderVerdict([
         { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
         { status: 'LAME_DELEGATION_NO_AUTHORITY_NS', detail: '委任情報が欠落しています。' }
-    ]), '⚠️  異常検出: 委任に不整合があります');
+    ]), '⚠️  異常検出: 委任の検査で問題が見つかりました。詳細は下のログを確認してください');
 
     assert.equal(renderVerdict([
         { status: 'CNAME_FOUND', detail: '入力名は CNAME です。' }
@@ -995,7 +997,7 @@ test('verdictがゾーン頂点探索と委任追跡の結果を概要表示す�
     assert.equal(renderVerdict([
         { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
         { status: 'COLOCATED_DELEGATION', detail: '親子同居です。' }
-    ], true), '⚠️  検査対象外: 親子ゾーンが同じ権威サーバーのため、親子 NS 情報を比較しません');
+    ], true), '⚠️  親子比較不可: 親子ゾーンを同じ権威サーバーが提供しているため、親の委任 NS を取得できませんでした');
 });
 
 test('ゾーン頂点探索中の通信エラーは追跡に成功しても要確認とし、通信エラー件数に含める', () => {
@@ -1010,7 +1012,7 @@ test('ゾーン頂点探索中の通信エラーは追跡に成功しても要�
 
     assert.equal(summaryPanel.children[0].className, 'summary-verdict warning');
     assert.equal(summaryPanel.children[0].textContent, '⚠️  要確認: 通信エラーが発生したため、委任状態を確実に確認できませんでした');
-    const completenessItem = summaryPanel.children[2].children.find(item => item.children[0].textContent === '調査の完全性');
+    const completenessItem = summaryPanel.children[2].children.find(item => item.children[0].textContent === '調査に影響した要因');
     assert.equal(completenessItem.className, 'summary-item warning');
     assert.equal(completenessItem.children[1].textContent, '通信エラー 1 件');
 });
@@ -1048,12 +1050,12 @@ test('サーバーごとの検査結果はチップで表示し、成功は根�
 
     const chips = collectElements(target).filter(element => element.className.startsWith('check-chip'));
     const byText = text => chips.find(chip => getElementText(chip.children[0] || chip).startsWith(text));
-    assert.equal(byText('✅ 親子 NS').className, 'check-chip static match-success');
-    const glueChip = byText('⚠️ Glue・IP アドレス ns1.example.com');
+    assert.equal(byText('✅ 親子間の NS 名の照合').className, 'check-chip static match-success');
+    const glueChip = byText('⚠️ Glue と子の A/AAAA の照合 ns1.example.com');
     assert.equal(glueChip.open, true);
     assert.ok(!glueChip.children[1].innerText.includes('ns1.example.com'));
-    assert.match(glueChip.children[1].innerText, /親が保持する子情報: \[192\.0\.2\.1\][\s\S]*子の IP アドレス: \[192\.0\.2\.9\]/);
-    assert.ok(byText('✅ SOA・AA serial 42'));
+    assert.match(glueChip.children[1].innerText, /親の Glue: \[192\.0\.2\.1\][\s\S]*子から取得した IP アドレス: \[192\.0\.2\.9\]/);
+    assert.ok(byText('✅ SOA の権威応答（AA フラグ） シリアル番号 42'));
     assert.match(getElementText(chips.find(chip => chip.className === 'check-chip static match-success' && getElementText(chip).includes('NS RRset'))), /上と同一/);
     assert.equal(chips.filter(chip => getElementText(chip).includes('子の権威 NS RRset')).length, 2);
 });
@@ -1081,33 +1083,35 @@ test('親の権威サーバー応答に NS 名ごとの親子照合表を表示�
     renderGlueInfo(traceLog, target, false, [], infos, comparison);
 
     const table = collectElements(target).find(element => element.className === 'glue-table' &&
-        getElementText(element).includes('解決した IP アドレス'));
-    assert.equal(table.children[0].children[0].children[3].textContent, '解決した IP アドレス');
-    assert.match(getElementText(target), /親の Glue と解決した IP アドレスの照合結果/);
+        getElementText(element).includes('取得した IP アドレス'));
+    const headers = table.children[0].children[0].children;
+    assert.equal(headers[1].textContent, 'この NS 名を返した親サーバー数');
+    assert.equal(headers[3].textContent, '取得した IP アドレス');
+    assert.match(getElementText(target), /親の Glue と取得した IP アドレスの照合結果/);
     const rows = table.children[1].children.map(row => row.children.map(cell => getElementText(cell).trim().replace(/\s*\n\s*/g, ' ')));
     assert.deepEqual(rows, [
-        ['ns1.example.com', '2/2 台', '192.0.2.1 (in-domain)', '192.0.2.1', '✅ 一致'],
-        ['ns2.example.com', '2/2 台', '192.0.2.2 (in-domain) ⚠️ 1/2 台', '192.0.2.20', '⚠️ 不一致']
+        ['ns1.example.com', '2/2 台', '192.0.2.1 (in-domain)', '192.0.2.1', '✅ Glue と一致'],
+        ['ns2.example.com', '2/2 台', '192.0.2.2 (in-domain) ⚠️ 1/2 台', '192.0.2.20', '⚠️ Glue と不一致']
     ]);
     const raw = collectElements(target).find(element => element.className === 'log-collapsible');
     assert.ok(!raw.open);
     assert.ok(getElementText(raw).includes('サーバー別の応答（生データ）'));
 });
 
-test('英語の Glue チップと未取得の概要は IP address と表示する', () => {
+test('英語の Glue チップでは照合対象、概要では IP アドレス未取得を示す', () => {
     const { context, elements } = loadPage('en');
     const target = createElement();
     context.renderLogTree([{
         server: '192.0.2.1', parent: null, status: 'SUCCESS',
         glueMatch: { success: true, nsName: 'ns.example.com' }
     }], target);
-    assert.match(getElementText(target), /Glue \/ IP address ns\.example\.com/);
+    assert.match(getElementText(target), /Glue vs\. child A\/AAAA ns\.example\.com/);
 
     context.buildSummary([{ status: 'LAME_DELEGATION_NO_NS_IP_ADDRESS' }]);
     assert.match(getElementText(elements.get('summary-panel')), /Name server IP address unavailable: 1/);
 });
 
-test('概要は調査の完全性を 1 行にまとめ、所見と親子 NS・Glue の照合結果を表示する', () => {
+test('概要は調査に影響した要因を 1 行にまとめ、所見と親子 NS・Glue の照合結果を表示する', () => {
     const { buildSummary, summaryPanel } = loadBuildSummary();
     buildSummary([
         { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
@@ -1118,19 +1122,19 @@ test('概要は調査の完全性を 1 行にまとめ、所見と親子 NS・Gl
 
     const items = summaryPanel.children[2].children;
     const valueOf = label => items.find(item => item.children[0].textContent === label).children[1].textContent;
-    assert.equal(valueOf('親子間の NS RRset 一致'), '不一致（1/2 台）');
+    assert.equal(valueOf('親子間の NS 名の照合'), '不一致（1/2 台）');
     assert.equal(valueOf('委任先 NS のアドレス（Glue・名前解決）'), '未確認');
-    assert.equal(valueOf('調査の完全性'), '通信エラー 1 件');
+    assert.equal(valueOf('調査に影響した要因'), '通信エラー 1 件');
     assert.ok(!items.some(item => item.children[0].textContent === '予期しない DNS 応答'));
     const findings = getElementText(summaryPanel.children[4]);
     assert.match(findings, /NETWORK_ERROR[\s\S]*192\.0\.2\.1: エラー: TIMEOUT/);
     assert.match(findings, /LAME_DELEGATION_NOT_MATCH[\s\S]*192\.0\.2\.2: 不一致です。/);
 });
 
-test('NS と SOA の委任先タイムアウトを調査の完全性に反映する', () => {
+test('NS と SOA の委任先タイムアウトを調査に影響した要因に含める', () => {
     for (const [lang, label, expected] of [
-        ['ja', '調査の完全性', '委任先への問い合わせタイムアウト 2 件'],
-        ['en', 'Check completeness', 'Delegation query timeouts: 2']
+        ['ja', '調査に影響した要因', '委任先への問い合わせタイムアウト 2 件'],
+        ['en', 'Factors that limited the check', 'Delegation query timeouts: 2']
     ]) {
         const { context, elements } = loadPage(lang);
         context.buildSummary([
@@ -1154,7 +1158,7 @@ test('ゾーン頂点探索ログは問題がなければ折りたたみ、問�
     };
     const healthy = render([{ server: 'ns1', parent: null, status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' }]);
     assert.ok(!healthy.open);
-    assert.equal(healthy.children[0].textContent, 'ゾーン頂点: example.com (1 ステップ)');
+    assert.equal(healthy.children[0].textContent, 'ゾーン頂点: example.com (ログ 1 件)');
     const problem = render([
         { server: 'ns1', parent: null, status: 'NETWORK_ERROR' },
         { server: 'ns2', parent: null, status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' }
@@ -1185,14 +1189,14 @@ test('親子照合表は glue を採用せず名前解決した NS 名の解決�
     }], target, false, [], [info]);
 
     const table = collectElements(target).find(element => element.className === 'glue-table' &&
-        getElementText(element).includes('解決した IP アドレス'));
+        getElementText(element).includes('取得した IP アドレス'));
     const rows = table.children[1].children.map(row => row.children.map(cell => getElementText(cell).trim().replace(/\s*\n\s*/g, ' ')));
     const byName = Object.fromEntries(rows.map(row => [row[0], row]));
-    assert.deepEqual(byName['a.example.net'].slice(3), ['192.0.2.10 2001:db8::10', '✅ 解決できました']);
-    assert.deepEqual(byName['b.example.net'].slice(3), ['-', '未実施']);
-    assert.deepEqual(byName['ns.sibling.org'].slice(3), ['192.0.2.99', '⚠️ 不一致']);
-    assert.deepEqual(byName['ns.same.org'].slice(3), ['192.0.2.2', '✅ 一致']);
-    assert.deepEqual(byName['ns.dead.org'].slice(3), ['取得できません', '⚠️ 解決できません']);
+    assert.deepEqual(byName['a.example.net'].slice(3), ['192.0.2.10 2001:db8::10', '✅ 名前解決で取得']);
+    assert.deepEqual(byName['b.example.net'].slice(3), ['-', '名前解決未実施']);
+    assert.deepEqual(byName['ns.sibling.org'].slice(3), ['192.0.2.99', '⚠️ Glue と不一致']);
+    assert.deepEqual(byName['ns.same.org'].slice(3), ['192.0.2.2', '✅ Glue と一致']);
+    assert.deepEqual(byName['ns.dead.org'].slice(3), ['取得できません', '⚠️ IP アドレスを取得できず']);
 });
 
 test('親の Glue がない場合は名前解決の結果に応じた表示にする', () => {
@@ -1226,9 +1230,9 @@ test('ゾーン頂点探索の NS 名前解決の原因を日英で区別して�
     }];
     const resolutions = [...failures, ...aliases];
     const infos = [{ delegatedZone: 'example.com', nsRrset: resolutions.map(result => result.nsName), records: [] }];
-    for (const [lang, nodata, failed] of [
-        ['ja', /A・AAAA ともに権威 NODATA/, /NS 名の探索に失敗/],
-        ['en', /Authoritative NODATA for both A and AAAA/, /NS lookup failed/]
+    for (const [lang, nodata, failed, aliasReason] of [
+        ['ja', /A・AAAA レコードなし（権威 NODATA）/, /NS 名の解決に失敗/, /NS レコードには別名を指定できません/],
+        ['en', /No A or AAAA records \(authoritative NODATA\)/, /Could not resolve the NS name/, /NS records must not point to aliases/]
     ]) {
         const { context } = loadPage(lang);
         const target = createElement();
@@ -1238,6 +1242,7 @@ test('ゾーン頂点探索の NS 名前解決の原因を日英で区別して�
         assert.match(text, nodata);
         assert.match(text, failed);
         assert.match(text, /CNAME → target\.example\.net \(192\.0\.2\.1\)/);
+        assert.match(text, aliasReason);
     }
 });
 
@@ -1246,9 +1251,9 @@ test('循環経路とアドレス取得の成否を日英で表示し、照合�
     const circularDependencies = [[{ zone: 'a.test', nsName: 'ns.b.test' }, { zone: 'b.test', nsName }]];
     for (const [lang, path, failed, succeeded, count] of [
         ['ja', /a\.test への到達に ns\.b\.test の解決が必要 → b\.test への到達に ns\.a\.test の解決が必要/,
-            /アドレスは取得できませんでした/, /アドレスは取得できました/, /循環依存 1/],
+            /アドレスは取得できませんでした/, /アドレスは取得できました/, /循環依存 1 件/],
         ['en', /a\.test requires ns\.b\.test → b\.test requires ns\.a\.test/,
-            /no address was obtained/, /an address was still obtained/, /Circular dependency 1/]
+            /no address was obtained/, /an address was still obtained/, /Circular dependency \(1\)/]
     ]) {
         const { context } = loadPage(lang);
         for (const [resolvedIps, outcome] of [[[], failed], [['192.0.2.1'], succeeded]]) {
@@ -1323,13 +1328,13 @@ test('途中の委任で解決したアドレスは対象ゾーンの Glue と�
     context.renderGlueInfo(traceLog, target, false, zoneApexLog, infos);
     const table = target.children.find(element => element.className === 'glue-table');
     assert.match(getElementText(table), /未照合[\s\S]*CNAME → target\.example\.net/);
-    assert.match(context.summarizeNsAddressRows([row]).text, /未照合 1、CNAME 1/);
+    assert.match(context.summarizeNsAddressRows([row]).text, /未照合 1 件、CNAME 1 件/);
 
     const [withoutGlue] = context.buildNsAddressRows([{ ...infos[0], records: [] }], traceLog, null, zoneApexLog);
     assert.equal(withoutGlue.status, 'NONE');
     assert.deepEqual(
         { ...context.summarizeNsAddressRows([withoutGlue]) },
-        { text: '1 件: CNAME 1', tone: 'warning' }
+        { text: 'NS 名 1 件: CNAME 1 件', tone: 'warning' }
     );
 });
 
@@ -1347,14 +1352,14 @@ test('別の親サーバーで Glue を採用しても CNAME の警告を保持�
     context.renderParentChildComparison([row], target);
     assert.match(getElementText(target), /CNAME → target\.example\.net \(192\.0\.2\.2\)/);
     const summary = context.summarizeNsAddressRows([row]);
-    assert.match(summary.text, /CNAME 1/);
+    assert.match(summary.text, /CNAME 1 件/);
     assert.equal(summary.tone, 'warning');
 });
 
 test('名前解決の未実施を失敗と区別し、後から得た結果を優先する', () => {
     for (const [lang, label, summary] of [
-        ['ja', '未実施', '2 件: 未実施 2'],
-        ['en', 'Not attempted', '2 NS: Not attempted 2']
+        ['ja', '名前解決未実施', 'NS 名 2 件: 名前解決未実施 2 件'],
+        ['en', 'Name resolution not attempted', '2 NS names: Name resolution not attempted (2)']
     ]) {
         const { context } = loadPage(lang);
         const infos = [{
@@ -1410,14 +1415,14 @@ test('概要の NS アドレス項目は親子照合表の判定と同じ結果�
     buildDualLogView([{ status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.org。' }], traceLog, target, false, [info]);
 
     const item = summaryPanel.children[2].children.find(element => element.children[0].textContent === '委任先 NS のアドレス（Glue・名前解決）');
-    assert.equal(item.children[1].textContent, '4 件: 一致 2、解決できました 1、解決できません 1');
+    assert.equal(item.children[1].textContent, 'NS 名 4 件: Glue と一致 2 件、名前解決で取得 1 件、IP アドレスを取得できず 1 件');
     assert.equal(item.className, 'summary-item warning');
 
-    const table = collectElements(target).find(element => element.className === 'glue-table' && getElementText(element).includes('解決した IP アドレス'));
+    const table = collectElements(target).find(element => element.className === 'glue-table' && getElementText(element).includes('取得した IP アドレス'));
     const results = table.children[1].children.map(row => getElementText(row.children[4]).trim());
-    assert.equal(results.filter(text => text.includes('一致')).length, 2);
-    assert.equal(results.filter(text => text.includes('解決できました')).length, 1);
-    assert.equal(results.filter(text => text.includes('解決できません')).length, 1);
+    assert.equal(results.filter(text => text.includes('Glue と一致')).length, 2);
+    assert.equal(results.filter(text => text.includes('名前解決で取得')).length, 1);
+    assert.equal(results.filter(text => text.includes('IP アドレスを取得できず')).length, 1);
 });
 
 test('NS アドレス項目は Glue と解決結果の不一致を警告にし、Glue がなくても解決できていれば成功にする', () => {
@@ -1429,19 +1434,19 @@ test('NS アドレス項目は Glue と解決結果の不一致を警告にし�
     const mismatch = summarizeNsAddressRows(buildNsAddressRows(
         [withGlue([record('ns.example.org', '192.0.2.1')])], resolution(['192.0.2.2']), null));
     assert.equal(mismatch.tone, 'warning');
-    assert.equal(mismatch.text, '1 件: 不一致 1');
+    assert.equal(mismatch.text, 'NS 名 1 件: Glue と不一致 1 件');
 
     const noGlue = summarizeNsAddressRows(buildNsAddressRows([withGlue([])], resolution(['192.0.2.1']), null));
     assert.equal(noGlue.tone, 'success');
-    assert.equal(noGlue.text, '1 件: 解決できました 1');
+    assert.equal(noGlue.text, 'NS 名 1 件: 名前解決で取得 1 件');
 });
 
 test('Glue の比較不能を不一致と混同せず、判明した差分は日英で表示する', () => {
     const nsName = 'ns1.example.com';
     const info = [{ nsRrset: [nsName], records: [] }];
     for (const [lang, chipLabel, timeoutText, mismatchText, summaryText] of [
-        ['ja', 'Glue・IP アドレス', /AAAA: 比較不能（理由：タイムアウト）/, /A: 不一致/, /不一致・比較不完全/],
-        ['en', 'Glue / IP address', /AAAA: could not compare \(reason: timeout\)/, /A: mismatch/, /Mismatch; incomplete/]
+        ['ja', 'Glue と子の A/AAAA の照合', /AAAA: 比較不能（理由：タイムアウト）/, /A: 不一致/, /Glue と不一致（一部は照合できず）/],
+        ['en', 'Glue vs. child A/AAAA', /AAAA: could not compare \(reason: timeout\)/, /A: mismatch/, /Glue mismatch; comparison incomplete/]
     ]) {
         const { renderLogTree, buildNsAddressRows, summarizeNsAddressRows } = loadPage(lang).context;
         const glueMatch = {
@@ -1479,12 +1484,24 @@ test('非権威応答や DNS エラーを Glue の比較不能の理由として
     }
 });
 
+test('レコード種別ごとの情報がない場合も、子のアドレス未取得を Glue の不一致とは表示しない', () => {
+    const glueMatch = { nsName: 'ns1.example.com', parentIps: ['192.0.2.1'], childIps: null, success: false };
+    for (const [lang, unavailable, mismatch] of [
+        ['ja', /IP アドレスを取得できなかったため、Glue を照合できませんでした/, /不一致/],
+        ['en', /Could not compare glue because no IP address was obtained/, /do not match|does not match|mismatch/]
+    ]) {
+        const detail = loadPage(lang).context.buildGlueMatchText(glueMatch);
+        assert.match(detail, unavailable);
+        assert.doesNotMatch(detail, mismatch);
+    }
+});
+
 test('親サーバー間の Glue は NS アドレスの内訳とは別に表示する', () => {
     for (const [lang, addressLabel, glueLabel, addressText, glueText] of [
         ['ja', '委任先 NS のアドレス（Glue・名前解決）', '親サーバー間の Glue アドレス',
-            '2 件: 一致 1、解決できました 1', '不一致 1 件'],
+            'NS 名 2 件: Glue と一致 1 件、名前解決で取得 1 件', '不一致の NS 名: 1 件'],
         ['en', 'Delegation NS addresses (glue / resolution)', 'Glue addresses across parent servers',
-            '2 NS: Match 1, Resolved 1', 'Mismatch: 1 NS']
+            '2 NS names: Matches glue (1), Resolved by name (1)', 'NS names with mismatched glue: 1']
     ]) {
         const { context, elements } = loadPage(lang);
         const names = ['ns.example.org', 'ns.example.net'];
@@ -1508,13 +1525,11 @@ test('親サーバー間の Glue は NS アドレスの内訳とは別に表示�
 });
 
 test('親サーバー間の NS 名と Glue アドレスを区別して表示し、それぞれの根拠へ移動する', () => {
-    for (const [lang, nsLabel, glueLabel, match, mismatch, nsNote, glueNote, summaryNsLabel] of [
-        ['ja', '親サーバー間の委任先 NS 名', '親サーバー間の Glue アドレス', '一致', '不一致 1 件',
-            'NS のアドレスや TTL は比較しません', '親サーバー間の Glue 比較とは別の判定です',
-            '親サーバー間の委任 NS RRset'],
-        ['en', 'Delegated NS names across parent servers', 'Glue addresses across parent servers', 'Match', 'Mismatch: 1 NS',
-            'does not compare the NS addresses or TTLs', 'This differs from the glue comparison across parent servers',
-            'Delegated NS RRset across parent servers']
+    for (const [lang, nsLabel, glueLabel, match, mismatch, nsNote, glueNote] of [
+        ['ja', '親サーバー間の委任先 NS 名', '親サーバー間の Glue アドレス', '一致', '不一致の NS 名: 1 件',
+            'NS のアドレスや TTL は比較しません', '親サーバー間の Glue 比較とは別の判定です'],
+        ['en', 'Delegated NS names across parent servers', 'Glue addresses across parent servers', 'Match', 'NS names with mismatched glue: 1',
+            'does not compare the NS addresses or TTLs', 'This differs from the glue comparison across parent servers']
     ]) {
         const { context, elements } = loadPage(lang);
         const name = 'ns.example.org';
@@ -1534,7 +1549,7 @@ test('親サーバー間の NS 名と Glue アドレスを区別して表示し�
             target, false, infos, comparison
         );
         const items = elements.get('summary-panel').children[2].children;
-        const ns = items.find(item => item.children[0].textContent === summaryNsLabel);
+        const ns = items.find(item => item.children[0].textContent === nsLabel);
         const glue = items.find(item => item.children[0].textContent === glueLabel);
         assert.equal(ns.children[1].textContent, match);
         assert.equal(glue.children[1].textContent, mismatch);
@@ -1557,7 +1572,7 @@ test('親サーバー間の NS 名と Glue アドレスを区別して表示し�
             node.children[0].children[0].children.length === 5);
         const labels = table.children[0].children[0].children.map(cell => cell.textContent);
         assert.deepEqual(notes.children.map(item => item.children[0].textContent), labels.map(label => `${label}: `));
-        assert.match(getElementText(notes.children[1]), lang === 'ja' ? /応答した親サーバー数/ : /responding parent servers/);
+        assert.match(getElementText(notes.children[1]), lang === 'ja' ? /比較に使える応答を返した親サーバー数/ : /parent servers that provided usable responses/);
         assert.match(getElementText(notes.children[2]), lang === 'ja' ? /ADDITIONAL SECTION を取得できた台数/ : /ADDITIONAL data was obtained/);
         assert.match(getElementText(notes.children[3]), lang === 'ja' ? /委任先サーバーの権威応答/ : /authoritative responses from the delegated server/);
         assert.match(getElementText(notes.children[3]), lang === 'ja'
@@ -1595,8 +1610,8 @@ test('親サーバー間の Glue は、その NS 名を委任として返した�
 
 test('親サーバー間の Glue は比較可能な応答の範囲を示す', () => {
     for (const [lang, expected] of [
-        ['ja', ['未確認', '比較対象の Glue なし', '未比較（1 台応答）', '応答した 2 台で不一致なし']],
-        ['en', ['Not checked', 'No glue to compare', 'Not compared (one server responded)', 'No mismatch among 2 responding servers']]
+        ['ja', ['未確認', '比較対象の Glue なし', '未比較（NS 名ごとに比較対象が最大 1 台）', '比較できた範囲で不一致なし（NS 名ごとに最大 2 台）']],
+        ['en', ['Not checked', 'No glue to compare', 'Not compared (at most one server per NS name)', 'No mismatch in comparable responses (up to 2 servers per NS name)']]
     ]) {
         const { context } = loadPage(lang);
         const record = { name: 'ns.example.org', type: 'A', data: '192.0.2.1' };
@@ -1634,7 +1649,7 @@ test('ゾーン頂点探索ログの先頭に、名前ごとにまとめた探�
     assert.ok(steps[2].className.includes('problem'));
 
     const nested = elements.find(element => element.className === 'log-collapsible nested');
-    assert.equal(nested.children[0].textContent, 'サーバー別の応答（7 件）');
+    assert.equal(nested.children[0].textContent, 'サーバー別のログ（7 件）');
     assert.equal(nested.open, true);
 });
 
@@ -1681,7 +1696,9 @@ test('SOA が全サーバーで一致するときは最初の 1 件だけ展開�
     const matching = soaChips('MATCH', true);
     assert.deepEqual(matching.map(chip => chip.children.length > 0), [true, false, false]);
     assert.deepEqual(matching.map(chip => getElementText(chip.children[0] || chip).trim()), [
-        '✅ SOA・AA serial 42', '✅ SOA・AA serial 42 (上と同一)', '✅ SOA・AA serial 42 (上と同一)'
+        '✅ SOA の権威応答（AA フラグ） シリアル番号 42',
+        '✅ SOA の権威応答（AA フラグ） シリアル番号 42 (上と同一)',
+        '✅ SOA の権威応答（AA フラグ） シリアル番号 42 (上と同一)'
     ]);
 
     const mismatching = soaChips('MISMATCH', false);

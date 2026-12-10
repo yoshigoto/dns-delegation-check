@@ -581,16 +581,16 @@
 
     <form id="trace-form" class="input-form-container">
         <div class="input-group">
-            <label id="domain-label" for="domain">調査するドメイン名</label>
+            <label id="domain-label" for="domain">調査するドメイン名または URL</label>
             <input type="text" id="domain" placeholder="example.com" autofocus>
         </div>
-        <button id="start-btn" class="btn-main" type="submit">解析スタート</button>
+        <button id="start-btn" class="btn-main" type="submit">調査を開始</button>
     </form>
 
     <div id="summary-panel" class="summary-panel"></div>
     <div id="result-container" class="result-container">
-        <div id="initial-prompt" style="color: #666; text-align: center; padding-top: 40px;">ドメイン名を入力して解析をスタートしてください。</div>
-        <div id="initial-note" style="color: #666; text-align: center; padding-top: 40px;">※ルートゾーン自体は親ゾーンがないため対象外ですが、TLD の委任状態は確認できます。</div>
+        <div id="initial-prompt" style="color: #666; text-align: center; padding-top: 40px;">入力名が属するゾーンを特定し、親ゾーンからの委任情報と、委任先の権威サーバーの応答を確認します。</div>
+        <div id="initial-note" style="color: #666; text-align: center; padding-top: 40px;">※ルートゾーン（.）は親ゾーンがないため対象外です。トップレベルドメイン（TLD、例: jp）の委任は確認できます。</div>
     </div>
 </div>
 
@@ -604,6 +604,8 @@
 const isEnglish = document.documentElement?.lang === 'en';
 const languageSwitch = document.getElementById('language-switch');
 const domainInput = document.getElementById('domain');
+const parentNsComparisonLabel = isEnglish ? 'Delegated NS names across parent servers' : '親サーバー間の委任先 NS 名';
+const parentChildNsComparisonLabel = isEnglish ? 'Parent-child NS name comparison' : '親子間の NS 名の照合';
 
 function getLanguageSwitchUrl() {
     const currentPath = window.location.pathname;
@@ -630,10 +632,10 @@ if (isEnglish) {
     document.title = 'DNS Delegation Checker';
     const englishLabels = {
         'page-title': '🌿 DNS Delegation Checker',
-        'domain-label': 'Domain name to check',
-        'start-btn': 'Start check',
-        'initial-prompt': 'Enter a domain name and start the check.',
-        'initial-note': 'Note: The root zone itself has no parent, but TLD delegations can be checked.',
+        'domain-label': 'Domain name or URL to check',
+        'start-btn': 'Check delegation',
+        'initial-prompt': 'The checker identifies the zone for the input name, then checks its delegation from the parent zone and the responses from the child authoritative servers.',
+        'initial-note': 'The root zone (.) has no parent and is not checked. You can check the delegation of a top-level domain (TLD), such as jp.',
         'footer-note': 'This tool is provided for testing and evaluation purposes.',
         'footer-thanks-prefix': 'We thank ',
         'footer-thanks-suffix': ' for their research, which informed part of this tool.'
@@ -700,7 +702,7 @@ async function startTrace() {
     let domain = normalizeUserDomain(domainInput.value);
     const container = document.getElementById('result-container');
 
-    if (!domain) return alert(isEnglish ? 'Please enter a domain name.' : 'ドメイン名を入力してください');
+    if (!domain) return alert(isEnglish ? 'Enter a valid domain name or URL.' : '有効なドメイン名または URL を入力してください。');
 
     domainInput.value = domain;
     localStorage.setItem('dns-delegation-check-domain', domain);
@@ -809,7 +811,7 @@ function translateDetail(detail, status = '') {
         LAME_DELEGATION_NO_ZONE: 'The server did not provide an authoritative response for the zone.',
         LAME_DELEGATION_NO_APEX_NS: 'The NS query for the zone received an authoritative response (AA=1), but the Answer section was empty.',
         LAME_DELEGATION_NO_AUTHORITY_SOA: 'The delegated server did not return the zone SOA with the authoritative-answer flag.',
-        LAME_DELEGATION_NO_AUTHORITY_NS: 'The authoritative server has no NS records in the AUTHORITY section.',
+        LAME_DELEGATION_NO_AUTHORITY_NS: 'The response has no delegation NS records in its AUTHORITY section. Delegation information may be missing.',
         LAME_DELEGATION_NO_NS_IP_ADDRESS: 'Could not resolve an IP address for the delegated name server; tracing cannot continue.',
         LAME_DELEGATION_NO_IP_ADDRESS: 'Could not resolve the name server IP address.',
         LAME_DELEGATION_NON_PUBLIC_ADDRESS: 'The name server address is not globally routable, so no query was sent.',
@@ -930,9 +932,10 @@ function buildNsMatchText(nsMatch) {
     const childOnly = childNs.filter(name => !parentNs.includes(name));
     const list = names => names.length > 0 ? `[${names.join(', ')}]` : (isEnglish ? '(none)' : '(なし)');
     const lines = isEnglish
-        ? ['⚠️ NS records do not match.', `Delegation records at the parent: ${list(parentNs)}`,
-            `NS records at the child: ${list(childNs)}`]
-        : ['⚠️ NS 情報不一致！', `親が保持する委任情報: ${list(parentNs)}`, `子が保持する NS 情報: ${list(childNs)}`];
+        ? ['⚠️ NS names in the parent delegation and the child authoritative response do not match.',
+            `NS names in the parent delegation: ${list(parentNs)}`, `NS names in the child response: ${list(childNs)}`]
+        : ['⚠️ 親の委任と子の権威応答で NS 名が一致しません。',
+            `親の委任にある NS 名: ${list(parentNs)}`, `子の権威応答にある NS 名: ${list(childNs)}`];
     if (parentOnly.length > 0) lines.push(`${isEnglish ? 'Only at the parent' : '親のみ'}: ${list(parentOnly)}`);
     if (childOnly.length > 0) lines.push(`${isEnglish ? 'Only at the child' : '子のみ'}: ${list(childOnly)}`);
     if (nsMatch.cached) lines.push(isEnglish ? '(cached)' : '(キャッシュ再利用)');
@@ -960,12 +963,12 @@ function buildGlueMatchText(glueMatch) {
     }
     if (glueMatch.childIps === null) {
         return isEnglish
-            ? '⚠️ IP addresses do not match.\rCould not obtain the IP address.'
-            : '⚠️ IP アドレス不一致！\rIP アドレスを得られませんでした。';
+            ? '⚠️ Could not compare glue because no IP address was obtained from the child.'
+            : '⚠️ 子から IP アドレスを取得できなかったため、Glue を照合できませんでした。';
     }
     return isEnglish
-        ? `⚠️ IP addresses do not match.\rChild address data at the parent: ${list(glueMatch.parentIps)}\rIP addresses at the child: ${list(glueMatch.childIps)}`
-        : `⚠️ IP アドレス不一致！\r親が保持する子情報: ${list(glueMatch.parentIps)}\r子の IP アドレス: ${list(glueMatch.childIps)}`;
+        ? `⚠️ Glue does not match the IP addresses obtained from the child.\rParent glue: ${list(glueMatch.parentIps)}\rIP addresses from the child: ${list(glueMatch.childIps)}`
+        : `⚠️ 親の Glue と子から取得した IP アドレスが一致しません。\r親の Glue: ${list(glueMatch.parentIps)}\r子から取得した IP アドレス: ${list(glueMatch.childIps)}`;
 }
 
 function nsCircularDependencyDetail({ circularDependencies, resolvedIps }) {
@@ -983,7 +986,8 @@ function nsAliasDetail({ canonicalName, resolvedIps }) {
     const outcome = resolvedIps?.length
         ? resolvedIps.join(', ')
         : (isEnglish ? 'no address obtained for the target' : '別名の参照先のアドレス未取得');
-    return `CNAME → ${canonicalName} (${outcome})`;
+    const reason = isEnglish ? '. NS records must not point to aliases.' : '。NS レコードには別名を指定できません。';
+    return `CNAME → ${canonicalName} (${outcome})${reason}`;
 }
 
 function nsResolutionDetail(resolution) {
@@ -1065,7 +1069,7 @@ function buildSummary(
     const parentNsComparisonText = parentNsMismatch
         ? (isEnglish ? 'Mismatch' : '不一致')
         : parentNsComparisonNeedsReview
-            ? (isEnglish ? 'Not fully compared' : '比較不完全')
+            ? (isEnglish ? 'Could not confirm agreement across all servers' : '全台の一致を確認できず')
             : parentNsComparison?.status === 'MATCH'
                 ? (isEnglish ? 'Match' : '一致')
                 : (isEnglish ? 'Not checked' : '未確認');
@@ -1110,7 +1114,7 @@ function buildSummary(
             : soaComparisonStatuses.has('MATCH')
                 ? (isEnglish ? 'Match' : '一致')
                 : soaComparisonStatuses.has('SINGLE_SERVER')
-                    ? (isEnglish ? 'One server' : '1 台のみ')
+                    ? (isEnglish ? 'Only one server to compare' : '比較対象が 1 台のみ')
                     : (isEnglish ? 'Not checked' : '未確認');
 
     const nsCheck = summarizeMatchChecks(logData, 'nsMatch');
@@ -1122,7 +1126,7 @@ function buildSummary(
     // 検査自体を最後まで完遂できなかった要因を 1 行にまとめる（0 件の要因は出さない）
     const completenessIssues = [];
     if (queryLimitExceeded) {
-        completenessIssues.push(isEnglish ? 'DNS transmission limit reached' : '送信数の上限到達');
+        completenessIssues.push(isEnglish ? 'DNS transmission limit reached' : 'DNS メッセージ送信数の上限に到達');
     }
     if (zoneApexLookupTimedOut) {
         completenessIssues.push(isEnglish ? 'Zone apex discovery timed out' : 'ゾーン頂点探索のタイムアウト');
@@ -1136,7 +1140,7 @@ function buildSummary(
         const names = partialNsResolutionWarnings.flatMap(item => item.nsResolutionWarning.names).join(', ');
         completenessIssues.push(isEnglish
             ? `Some name servers failed to resolve: ${names}`
-            : `一部 NS 名前解決失敗: ${names}`);
+            : `一部の委任先 NS の名前解決に失敗: ${names}`);
     }
     if (networkErrors.length > 0) {
         completenessIssues.push(isEnglish
@@ -1165,21 +1169,21 @@ function buildSummary(
             target: 'panel-zone-apex'
         },
         {
-            label: isEnglish ? 'Delegated NS RRset across parent servers' : '親サーバー間の委任 NS RRset',
+            label: parentNsComparisonLabel,
             value: parentNsComparisonText,
             tone: parentNsMismatch || parentNsComparisonNeedsReview
                 ? 'warning' : parentNsComparison?.status === 'MATCH' ? 'success' : 'info',
             target: 'parent-ns-comparison'
         },
         {
-            label: isEnglish ? 'Authoritative NS RRset across child servers' : '子サーバー間の権威 NS RRset',
+            label: isEnglish ? 'NS names across child authoritative servers' : '子の権威サーバー間の NS 名',
             value: childNsComparisonText,
             tone: childNsMismatch || childNsComparisonNeedsReview
                 ? 'warning' : childNsComparison?.status === 'MATCH' ? 'success' : 'info',
             target: 'child-ns-soa-comparison'
         },
         {
-            label: isEnglish ? 'Parent-child NS RRset consistency' : '親子間の NS RRset 一致',
+            label: parentChildNsComparisonLabel,
             value: nsCheck.text,
             tone: nsCheck.tone,
             target: 'panel-trace'
@@ -1212,10 +1216,10 @@ function buildSummary(
             target: 'panel-trace'
         },
         {
-            label: isEnglish ? 'Check completeness' : '調査の完全性',
+            label: isEnglish ? 'Factors that limited the check' : '調査に影響した要因',
             value: completenessIssues.length > 0
                 ? completenessIssues.join(isEnglish ? '; ' : '、')
-                : (isEnglish ? 'No problems' : '問題なし'),
+                : (isEnglish ? 'None' : 'なし'),
             tone: completenessIssues.length > 0 ? 'warning' : 'success'
         }
     ];
@@ -1255,8 +1259,8 @@ function buildSummary(
         },
         {
             when: !isApexDetermined && dnameFound,
-            ja: '⚠️  検査対象外: 入力名は DNAME なので、委任状態を確認できません',
-            en: '⚠️ Not checked: A DNAME record prevents delegation checks.'
+            ja: '⚠️  検査対象外: 応答に DNAME が含まれていたため、ゾーン頂点を確定できませんでした',
+            en: '⚠️ Not checked: The response contained a DNAME record, so the zone apex could not be determined.'
         },
         {
             when: !isApexDetermined && addressRecordFound,
@@ -1275,8 +1279,8 @@ function buildSummary(
         },
         {
             when: isApexDetermined && colocatedDelegation,
-            ja: '⚠️  検査対象外: 親子ゾーンが同じ権威サーバーのため、親子 NS 情報を比較しません',
-            en: '⚠️ Not checked: The parent and child zones use the same authoritative servers; NS records were not compared.'
+            ja: '⚠️  親子比較不可: 親子ゾーンを同じ権威サーバーが提供しているため、親の委任 NS を取得できませんでした',
+            en: '⚠️ Parent-child comparison unavailable: The same authoritative servers serve both zones, so a parent delegation response could not be obtained.'
         },
         {
             when: isApexDetermined && nameServerAddressFailures.length > 0,
@@ -1286,10 +1290,10 @@ function buildSummary(
         {
             when: isApexDetermined && childNsMismatch,
             ja: childMismatchIncomplete
-                ? '⚠️  異常検出: 子の権威サーバー間で NS RRset が異なり、一部サーバーから応答がありません'
+                ? '⚠️  異常検出: 子の権威サーバー間で NS RRset が異なり、一部のサーバーからは比較に使える NS 応答が得られませんでした'
                 : '⚠️  異常検出: 子の権威サーバー間で NS RRset が一致しません',
             en: childMismatchIncomplete
-                ? '⚠️ Issues found: Child authoritative servers returned different NS RRsets and some did not respond.'
+                ? '⚠️ Issues found: Child authoritative servers returned different NS RRsets, and some did not provide usable NS responses.'
                 : '⚠️ Issues found: Child authoritative servers returned different NS RRsets.'
         },
         {
@@ -1309,10 +1313,10 @@ function buildSummary(
         {
             when: isApexDetermined && parentNsMismatch,
             ja: parentMismatchIncomplete
-                ? '⚠️  異常検出: 親の権威サーバー間で委任 NS RRset が異なり、一部サーバーから応答がありません'
+                ? '⚠️  異常検出: 親の権威サーバー間で委任 NS RRset が異なり、一部のサーバーからは比較に使える応答が得られませんでした'
                 : '⚠️  異常検出: 親の権威サーバー間で委任 NS RRset が一致しません',
             en: parentMismatchIncomplete
-                ? '⚠️ Issues found: Parent servers returned different NS RRsets and some did not respond.'
+                ? '⚠️ Issues found: Parent authoritative servers returned different delegation NS RRsets, and some did not provide usable responses.'
                 : '⚠️ Issues found: Parent authoritative servers returned different NS RRsets.'
         },
         {
@@ -1322,13 +1326,13 @@ function buildSummary(
         },
         {
             when: isApexDetermined && hasDelegationInconsistency,
-            ja: '⚠️  異常検出: 委任に不整合があります',
-            en: '⚠️ Issues found: Delegation data does not match.'
+            ja: '⚠️  異常検出: 委任の検査で問題が見つかりました。詳細は下のログを確認してください',
+            en: '⚠️ Issues found during the delegation check. See the logs below for details.'
         },
         {
             when: isApexDetermined && glueComparisonIncomplete,
-            ja: '⚠️  要確認: Glue の照合が不完全です',
-            en: '⚠️ Review needed: Glue comparison is incomplete.'
+            ja: '⚠️  要確認: Glue の照合に必要な A または AAAA の権威応答が得られませんでした',
+            en: '⚠️ Review needed: An authoritative A or AAAA response needed to compare glue was unavailable.'
         },
         {
             when: isApexDetermined && parentNsComparisonNeedsReview,
@@ -1565,7 +1569,7 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
             if (node.nsMatch) {
                 // 一致した場合の委任 NS は「親の権威サーバー応答」に表示するため、不一致のときだけ根拠を出す
                 chips.push(createCheckChip(
-                    isEnglish ? 'Parent vs child NS' : '親子 NS',
+                    parentChildNsComparisonLabel,
                     node.nsMatch.success,
                     node.nsMatch.success ? null : buildNsMatchText(node.nsMatch)
                 ));
@@ -1626,7 +1630,7 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
             if (node.glueMatch) {
                 // 一致した Glue は「親の権威サーバー応答」の照合表に表示するため、不一致のときだけ根拠を出す
                 chips.push(createCheckChip(
-                    isEnglish ? 'Glue / IP address' : 'Glue・IP アドレス',
+                    isEnglish ? 'Glue vs. child A/AAAA' : 'Glue と子の A/AAAA の照合',
                     node.glueMatch.success,
                     node.glueMatch.success ? null : buildGlueMatchText(node.glueMatch),
                     { suffix: node.glueMatch.nsName || '' }
@@ -1635,8 +1639,8 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
 
             if (node.soaMatch) {
                 const serial = node.soaMatch.record?.serial;
-                const soaLabel = isEnglish ? 'SOA / AA' : 'SOA・AA';
-                const soaSerial = node.soaMatch.success && serial != null ? `serial ${serial}` : '';
+                const soaLabel = isEnglish ? 'Authoritative SOA response (AA flag)' : 'SOA の権威応答（AA フラグ）';
+                const soaSerial = node.soaMatch.success && serial != null ? `${isEnglish ? 'serial' : 'シリアル番号'} ${serial}` : '';
                 // 全サーバーで SOA が同一なら、同じ内容を繰り返さず最初の 1 件だけ展開する
                 const soaKey = `${node.soaMatch.zone}|${JSON.stringify(node.soaMatch.record)}`;
                 if (node.soaMatch.success && node.soaMatch.comparisonStatus === 'MATCH' && shownSoaKeys.has(soaKey)) {
@@ -1814,11 +1818,11 @@ function renderParentNsRrsetComparison(comparison, target, parentGlueInfos = [])
             ? `Parent delegation NS RRsets differ (${groupCount} distinct sets, ${responseCount} servers responded).`
             : `親サーバー間で委任 NS RRset が一致しません（${groupCount} 種類、${responseCount} 台が応答）。`,
         MISMATCH_INCOMPLETE: isEnglish
-            ? `Different parent delegation NS RRsets were found, but some servers did not respond.`
-            : '異なる委任 NS RRset が見つかりましたが、応答のない親サーバーもあります。',
+            ? 'Different parent delegation NS RRsets were found, but some parent servers did not provide usable responses.'
+            : '異なる委任 NS RRset が見つかりましたが、比較に使える応答が得られなかった親サーバーもあります。',
         INCOMPLETE: isEnglish
-            ? `Could not compare all parent servers because some did not respond.`
-            : '応答のない親サーバーがあるため、全台の一致を確認できません。',
+            ? 'Could not compare all parent servers because some did not provide usable responses.'
+            : '比較に使える応答が得られなかった親サーバーがあるため、全台の一致を確認できません。',
         SINGLE_SERVER: isEnglish
             ? 'Only one parent authoritative server was queried; inter-server consistency could not be compared.'
             : '問い合わせできた親権威サーバーは1台のため、サーバー間の比較はできません。',
@@ -2000,8 +2004,8 @@ function renderChildComparison(childNsComparison, childSoaComparison, target) {
     const note = document.createElement('p');
     note.className = 'glue-note';
     note.textContent = isEnglish
-        ? 'Compares the authoritative NS RRset and the SOA record returned by each child authoritative server. NS names that appear only in the child (not in the parent delegation) are resolved and queried as well. NS names are compared ignoring order, case and trailing dots; SOA is compared by all fields including the serial number and TTL.'
-        : '子の各権威サーバーが返した権威 NS RRset と SOA を比較します。親の委任にはなく子のサーバーだけが返す NS 名も、名前解決して問い合わせ対象に加えます。NS 名は順序・大文字小文字・末尾のドットを区別せず、SOA はシリアル番号と TTL を含む全項目を比較します。';
+        ? 'Compares the set of NS names (NS RRset) and the SOA record that each child authoritative server returns for the zone. NS names that appear only in the child (not in the parent delegation) are resolved and queried as well. NS names are compared ignoring order, case and trailing dots; SOA is compared by all fields including the serial number and TTL.'
+        : '子の各権威サーバーが対象ゾーンについて返した NS 名の集合（NS RRset）と SOA を比較します。親の委任にはなく子のサーバーだけが返す NS 名も、名前解決して問い合わせ対象に加えます。NS 名は順序・大文字小文字・末尾のドットを区別せず、SOA はシリアル番号と TTL を含む全項目を比較します。';
     target.appendChild(note);
 
     if (!childNsComparison && !childSoaComparison) {
@@ -2043,14 +2047,14 @@ function renderGlueInfo(
     const comparisonTitle = document.createElement('h3');
     comparisonTitle.className = 'response-subsection-title';
     comparisonTitle.id = 'parent-ns-comparison';
-    comparisonTitle.textContent = isEnglish ? 'Delegated NS names across parent servers' : '親サーバー間の委任先 NS 名';
+    comparisonTitle.textContent = parentNsComparisonLabel;
     target.appendChild(comparisonTitle);
 
     const comparisonNote = document.createElement('p');
     comparisonNote.className = 'glue-note';
     comparisonNote.textContent = isEnglish
-        ? 'Compares the sets of delegated NS names returned by parent authoritative servers, ignoring order, case and trailing dots. This does not compare the NS addresses or TTLs.'
-        : '親の権威サーバーが返した委任先 NS 名の集合を比較します。順序・大文字小文字・末尾のドットは区別せず、NS のアドレスや TTL は比較しません。';
+        ? 'Compares the sets of delegated NS names (NS RRsets) returned by parent authoritative servers, ignoring order, case and trailing dots. This does not compare the NS addresses or TTLs.'
+        : '親の権威サーバーが返した委任先 NS 名の集合（NS RRset）を比較します。順序・大文字小文字・末尾のドットは区別せず、NS のアドレスや TTL は比較しません。';
     target.appendChild(comparisonNote);
 
     if (parentNsComparison) renderParentNsRrsetComparison(parentNsComparison, target, infos);
@@ -2069,7 +2073,7 @@ function renderGlueInfo(
 
     const glueTitle = document.createElement('h3');
     glueTitle.className = 'response-subsection-title';
-    glueTitle.textContent = isEnglish ? 'ADDITIONAL SECTION (Glue)' : 'ADDITIONAL SECTION（Glue）';
+    glueTitle.textContent = isEnglish ? 'Records in the ADDITIONAL section' : 'ADDITIONAL SECTION のレコード';
 
     renderParentChildComparison(infos.length > 0 ? buildNsAddressRows(infos, traceLog, parentNsComparison, zoneApexLog) : [], target);
     target.appendChild(glueTitle);
@@ -2261,17 +2265,17 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison, zoneApexLog = [
 
 function nsAddressStatusLabel(status) {
     const labels = {
-        MATCH: ['✅', isEnglish ? 'Match' : '一致'],
-        RESOLVED: ['✅', isEnglish ? 'Resolved' : '解決できました'],
-        MISMATCH: ['⚠️', isEnglish ? 'Mismatch' : '不一致'],
-        MISMATCH_INCOMPLETE: ['⚠️', isEnglish ? 'Mismatch; incomplete' : '不一致・比較不完全'],
-        INCOMPLETE: ['⚠️', isEnglish ? 'Comparison incomplete' : '比較不完全'],
+        MATCH: ['✅', isEnglish ? 'Matches glue' : 'Glue と一致'],
+        RESOLVED: ['✅', isEnglish ? 'Resolved by name' : '名前解決で取得'],
+        MISMATCH: ['⚠️', isEnglish ? 'Does not match glue' : 'Glue と不一致'],
+        MISMATCH_INCOMPLETE: ['⚠️', isEnglish ? 'Glue mismatch; comparison incomplete' : 'Glue と不一致（一部は照合できず）'],
+        INCOMPLETE: ['⚠️', isEnglish ? 'Could not fully compare glue' : 'Glue をすべて照合できず'],
         NXDOMAIN: ['⚠️', isEnglish ? 'NXDOMAIN (NS name does not exist)' : 'NXDOMAIN（NS 名が存在しません）'],
-        NODATA: ['⚠️', isEnglish ? 'Authoritative NODATA for both A and AAAA' : 'A・AAAA ともに権威 NODATA'],
-        FAILED: ['⚠️', isEnglish ? 'NS lookup failed' : 'NS 名の探索に失敗'],
-        UNRESOLVED: ['⚠️', isEnglish ? 'Could not resolve' : '解決できません'],
-        SKIPPED: ['', isEnglish ? 'Not attempted' : '未実施'],
-        NOT_COMPARED: ['', isEnglish ? 'Not compared' : '未照合'],
+        NODATA: ['⚠️', isEnglish ? 'No A or AAAA records (authoritative NODATA)' : 'A・AAAA レコードなし（権威 NODATA）'],
+        FAILED: ['⚠️', isEnglish ? 'Could not resolve the NS name' : 'NS 名の解決に失敗'],
+        UNRESOLVED: ['⚠️', isEnglish ? 'Could not obtain an IP address' : 'IP アドレスを取得できず'],
+        SKIPPED: ['', isEnglish ? 'Name resolution not attempted' : '名前解決未実施'],
+        NOT_COMPARED: ['', isEnglish ? 'Glue not compared' : 'Glue 未照合'],
         NONE: ['', '-']
     };
     const [icon, text] = labels[status];
@@ -2285,17 +2289,18 @@ function summarizeNsAddressRows(rows) {
     const checked = rows.filter(row => row.status !== 'NONE' || row.aliasDetail || row.cycleDetail);
     if (checked.length === 0) return { text: isEnglish ? 'Not checked' : '未確認', tone: 'info' };
     const warnings = ['MISMATCH', 'MISMATCH_INCOMPLETE', 'INCOMPLETE', 'NXDOMAIN', 'NODATA', 'FAILED', 'UNRESOLVED'];
+    const countLabel = (label, count) => isEnglish ? `${label} (${count})` : `${label} ${count} 件`;
     const parts = ['MATCH', 'RESOLVED', ...warnings, 'SKIPPED', 'NOT_COMPARED']
         .filter(status => counts[status] > 0)
-        .map(status => `${nsAddressStatusLabel(status).replace(/^[✅⚠️]+\s*/u, '')} ${counts[status]}`);
+        .map(status => countLabel(nsAddressStatusLabel(status).replace(/^[✅⚠️]+\s*/u, ''), counts[status]));
     const aliases = rows.filter(row => row.aliasDetail).length;
-    if (aliases > 0) parts.push(`CNAME ${aliases}`);
+    if (aliases > 0) parts.push(countLabel('CNAME', aliases));
     const cycles = rows.filter(row => row.cycleDetail).length;
-    if (cycles > 0) parts.push(`${isEnglish ? 'Circular dependency' : '循環依存'} ${cycles}`);
+    if (cycles > 0) parts.push(countLabel(isEnglish ? 'Circular dependency' : '循環依存', cycles));
     const hasWarning = aliases > 0 || cycles > 0 || warnings.some(status => counts[status] > 0);
     const hasConfirmed = counts.MATCH > 0 || counts.RESOLVED > 0;
     return {
-        text: `${isEnglish ? `${checked.length} NS: ` : `${checked.length} 件: `}${parts.join(isEnglish ? ', ' : '、')}`,
+        text: `${isEnglish ? `${checked.length} NS names: ` : `NS 名 ${checked.length} 件: `}${parts.join(isEnglish ? ', ' : '、')}`,
         tone: hasWarning ? 'warning' : counts.SKIPPED > 0 ? 'info' : hasConfirmed ? 'success' : 'info'
     };
 }
@@ -2303,7 +2308,7 @@ function summarizeNsAddressRows(rows) {
 function summarizeGlueConsistency(rows) {
     const inconsistent = rows.filter(row => row.glueInconsistent).length;
     if (inconsistent > 0) {
-        return { text: isEnglish ? `Mismatch: ${inconsistent} NS` : `不一致 ${inconsistent} 件`, tone: 'warning' };
+        return { text: isEnglish ? `NS names with mismatched glue: ${inconsistent}` : `不一致の NS 名: ${inconsistent} 件`, tone: 'warning' };
     }
     const serverCount = Math.max(0, ...rows.map(row => row.glueServerCount));
     if (serverCount === 0) return { text: isEnglish ? 'Not checked' : '未確認', tone: 'info' };
@@ -2311,10 +2316,12 @@ function summarizeGlueConsistency(rows) {
         return { text: isEnglish ? 'No glue to compare' : '比較対象の Glue なし', tone: 'info' };
     }
     if (serverCount === 1) {
-        return { text: isEnglish ? 'Not compared (one server responded)' : '未比較（1 台応答）', tone: 'info' };
+        return { text: isEnglish ? 'Not compared (at most one server per NS name)' : '未比較（NS 名ごとに比較対象が最大 1 台）', tone: 'info' };
     }
     return {
-        text: isEnglish ? `No mismatch among ${serverCount} responding servers` : `応答した ${serverCount} 台で不一致なし`,
+        text: isEnglish
+            ? `No mismatch in comparable responses (up to ${serverCount} servers per NS name)`
+            : `比較できた範囲で不一致なし（NS 名ごとに最大 ${serverCount} 台）`,
         tone: 'success'
     };
 }
@@ -2338,17 +2345,17 @@ function renderParentChildComparison(rows, target) {
     const columns = isEnglish
         ? [
             ['NS name', 'A name server listed in a parent delegation.'],
-            ['In parent NS RRset', 'The number of responding parent servers that returned this NS name / the number of responding parent servers.'],
+            ['Parent servers returning this NS', 'The number of parent servers that returned this NS name / the number of parent servers that provided usable responses.'],
             ['Glue at the parent (RFC 9499 classification)', 'A/AAAA addresses in parent responses and their classifications. For an address not returned by every comparable server, the count shows servers that returned it / servers that delegated this NS name and whose ADDITIONAL data was obtained.'],
-            ['Resolved IP addresses', 'For NS names whose parent glue was used, addresses confirmed by authoritative responses from the delegated server. If no authoritative response is obtained for A or AAAA, that record type cannot be compared; ordinary name resolution is not used as a substitute. For NS names whose parent glue was not used, this column shows the name resolution result.'],
-            ['Result', 'Shows the glue and resolved address comparison, the name resolution result, or whether the check was not performed. This differs from the glue comparison across parent servers.']
+            ['IP addresses obtained', 'For NS names whose parent glue was used, addresses confirmed by authoritative responses from the delegated server. If no authoritative response is obtained for A or AAAA, that record type cannot be compared; ordinary name resolution is not used as a substitute. For NS names whose parent glue was not used, this column shows the name resolution result.'],
+            ['Address check result', 'Shows whether the obtained IP addresses match the parent glue, the outcome of name resolution, or whether resolution or comparison was not performed. This differs from the glue comparison across parent servers.']
         ]
         : [
             ['NS 名', '親の委任に含まれるネームサーバー名です。'],
-            ['親の NS RRset', 'この NS 名を返した親サーバー数 / 応答した親サーバー数です。'],
+            ['この NS 名を返した親サーバー数', 'この NS 名を返した台数 / 比較に使える応答を返した親サーバー数です。'],
             ['親の Glue（RFC 9499 分類）', '親の応答にある A/AAAA アドレスとその分類です。一部のサーバーだけが返したアドレスには、返した台数 / この NS 名を委任として返し、ADDITIONAL SECTION を取得できた台数を表示します。'],
-            ['解決した IP アドレス', '親の Glue を採用した NS は、委任先サーバーの権威応答で確認したアドレスを表示します。A または AAAA の権威応答を取得できなかった場合は、そのレコード種別を比較不能とし、通常の名前解決結果で代用しません。親の Glue を採用しなかった NS は、名前解決結果を表示します。'],
-            ['判定', '親の Glue と解決した IP アドレスの照合結果、名前解決の結果、または検査の未実施を示します。親サーバー間の Glue 比較とは別の判定です。']
+            ['取得した IP アドレス', '親の Glue を採用した NS は、委任先サーバーの権威応答で確認したアドレスを表示します。A または AAAA の権威応答を取得できなかった場合は、そのレコード種別を比較不能とし、通常の名前解決結果で代用しません。親の Glue を採用しなかった NS は、名前解決結果を表示します。'],
+            ['照合・名前解決の結果', '親の Glue と取得した IP アドレスの照合結果、名前解決の結果、または照合・名前解決を実施しなかったことを示します。親サーバー間の Glue 比較とは別の判定です。']
         ];
     const notes = document.createElement('ul');
     notes.className = 'glue-note glue-column-notes';
@@ -2422,7 +2429,7 @@ function renderGlueServerInfo(info, target, { servers = [info], showNsRrset = tr
     const sourceLabel = servers.map(server => server.serverName ? `${server.serverName} (${server.server})` : server.server).join(', ');
     source.textContent = isEnglish
         ? `Source: ${sourceLabel} / Parent zone: ${info.parentZone}${info.delegatedZone ? ` / Delegated zone: ${info.delegatedZone}` : ''}`
-        : `取得元: ${sourceLabel} / 親ゾーン: ${info.parentZone}${info.delegatedZone ? ` / 委任先: ${info.delegatedZone}` : ''}`;
+        : `取得元: ${sourceLabel} / 親ゾーン: ${info.parentZone}${info.delegatedZone ? ` / 委任先ゾーン: ${info.delegatedZone}` : ''}`;
     target.appendChild(source);
 
     // 親サーバー間の比較結果にサーバーごとの RRset が含まれるため、比較がある場合は重複して表示しない
@@ -2451,8 +2458,8 @@ function renderGlueServerInfo(info, target, { servers = [info], showNsRrset = tr
         const message = document.createElement('div');
         message.className = 'empty-log';
         message.textContent = isEnglish
-            ? 'The ADDITIONAL SECTION is empty (OPT pseudo-sections are excluded).'
-            : 'ADDITIONAL SECTION は空です（OPT Pseudo Section は除外）。';
+            ? 'The ADDITIONAL SECTION is empty (excluding OPT records).'
+            : 'ADDITIONAL SECTION は空です（OPT レコードを除く）。';
         target.appendChild(message);
         return;
     }
@@ -2538,7 +2545,7 @@ function renderZoneApexPath(zoneApexLog, apexName, target) {
 
         const state = step.special ||
             (step.delegated ? (isEnglish ? 'delegated' : '委任')
-                : step.colocated ? (isEnglish ? 'co-located' : '同居ゾーン')
+                : step.colocated ? (isEnglish ? 'shares authoritative servers with parent' : '親と権威サーバーを共有')
                     : step.noDelegation ? (isEnglish ? 'not delegated' : '委任なし')
                         : (isEnglish ? 'undetermined' : '未判定'));
         const isApex = step.name === apexName;
@@ -2580,7 +2587,7 @@ function buildDualLogView(
     const zoneBody = document.createElement('div');
     zoneBody.className = 'log-panel-body';
     if (zoneApexLog.length > 0) {
-        // 探索の詳細は折りたたみ、頂点名・手順数・警告数を 1 行で示す。問題があるときだけ開く。
+        // 探索の詳細は折りたたみ、頂点名・ログ件数・警告数を 1 行で示す。問題があるときだけ開く。
         const problemStatuses = new Set([
             'ERROR', 'NETWORK_ERROR', 'ADDRESS_RECORD_FOUND', 'NO_DELEGATION_FOR_QNAME', 'ZONE_APEX_LOOKUP_TIMEOUT',
             'QUERY_LIMIT_EXCEEDED', 'UNEXPECTED_RESPONSE', 'CNAME_FOUND', 'DNAME_FOUND'
@@ -2591,18 +2598,18 @@ function buildDualLogView(
         const zoneDetails = document.createElement('details');
         zoneDetails.className = 'log-collapsible';
         const zoneSummary = document.createElement('summary');
-        const stepText = isEnglish ? `${zoneApexLog.length} steps` : `${zoneApexLog.length} ステップ`;
+        const logCountText = isEnglish ? `log entries: ${zoneApexLog.length}` : `ログ ${zoneApexLog.length} 件`;
         const problemText = problemCount > 0
             ? (isEnglish ? `, ${problemCount} warning(s)/error(s)` : `、警告・エラー ${problemCount} 件`)
             : '';
-        zoneSummary.textContent = `${isEnglish ? 'Zone apex' : 'ゾーン頂点'}: ${apexName || (isEnglish ? 'Undetermined' : '未判定')} (${stepText}${problemText})`;
+        zoneSummary.textContent = `${isEnglish ? 'Zone apex' : 'ゾーン頂点'}: ${apexName || (isEnglish ? 'Undetermined' : '未判定')} (${logCountText}${problemText})`;
         zoneDetails.appendChild(zoneSummary);
         renderZoneApexPath(zoneApexLog, apexName, zoneDetails);
         // 名前ごとにサーバー別の応答が並ぶため、探索の流れの下に畳んで置く。問題があるときは開く。
         const serverDetails = document.createElement('details');
         serverDetails.className = 'log-collapsible nested';
         const serverSummary = document.createElement('summary');
-        serverSummary.textContent = isEnglish ? `Responses by server (${zoneApexLog.length})` : `サーバー別の応答（${zoneApexLog.length} 件）`;
+        serverSummary.textContent = isEnglish ? `Log entries by server (${zoneApexLog.length})` : `サーバー別のログ（${zoneApexLog.length} 件）`;
         serverDetails.appendChild(serverSummary);
         renderLogTree(zoneApexLog, serverDetails, true);
         if (problemCount > 0 || !apexName) serverDetails.open = true;

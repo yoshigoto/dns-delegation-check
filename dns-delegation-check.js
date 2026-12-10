@@ -751,7 +751,7 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
             if (cnameRecord || dnameRecord) {
                 if (decisiveResponse) continue;
                 const detail = cnameRecord
-                    ? `入力名は CNAME (${normalizeDnsName(cnameRecord.name)} -> ${normalizeDnsName(cnameRecord.data)}) です。CNAME の委任先は追跡せず、ゾーン頂点としての委任検査を終了します。 (${serverIp})`
+                    ? `入力名は CNAME (${normalizeDnsName(cnameRecord.name)} -> ${normalizeDnsName(cnameRecord.data)}) です。CNAME の参照先は追跡せず、委任の検査を終了します。 (${serverIp})`
                     : `回答に DNAME が含まれており、ゾーン頂点を確定できませんでした。 (${serverIp})`;
                 pushExplorationLog(cnameRecord ? 'CNAME_FOUND' : 'DNAME_FOUND', detail, currentNs, currentParent, { parentLogId: currentParentLogId });
                 hasCnameOrDname = true;
@@ -969,7 +969,7 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
                 const childDnameRecord = (childResponse.answers || []).find(record => record.type === 'DNAME');
                 if (childCnameRecord || childDnameRecord) {
                     const detail = childCnameRecord
-                        ? `入力名は CNAME (${normalizeDnsName(childCnameRecord.name)} -> ${normalizeDnsName(childCnameRecord.data)}) です。CNAME の委任先は追跡せず、ゾーン頂点としての委任検査を終了します。 (${serverIp})`
+                        ? `入力名は CNAME (${normalizeDnsName(childCnameRecord.name)} -> ${normalizeDnsName(childCnameRecord.data)}) です。CNAME の参照先は追跡せず、委任の検査を終了します。 (${serverIp})`
                         : `回答に DNAME が含まれており、ゾーン頂点を確定できませんでした。 (${serverIp})`;
                     pushExplorationLog(childCnameRecord ? 'CNAME_FOUND' : 'DNAME_FOUND', detail, currentNs, currentNs, { parentLogId: delegationLog.id });
                     hasCnameOrDname = true;
@@ -1230,7 +1230,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
 
         if (nsRecords.length > 0) {
             logEntry.status = 'DELEGATED';
-            logEntry.detail = `AUTHORITY SECTION に ${nsRecords.length} 個の NS レコード。IP アドレスを以下に列挙。${cacheNote}`;
+            logEntry.detail = `応答の AUTHORITY SECTION に、委任先を示す NS レコードが ${nsRecords.length} 件あります。${cacheNote}`;
             pushLogEntry();
 
             const delegatedZone = normalizeDnsName(nsRecords[0].name);
@@ -1318,7 +1318,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
             }
         } else {
             logEntry.status = 'LAME_DELEGATION_NO_AUTHORITY_NS';
-            logEntry.detail = `権威サーバーが AUTHORITY セクションに NS レコードを持っていません。委任情報が欠落している可能性があります。${cacheNote}`;
+            logEntry.detail = `応答の AUTHORITY SECTION に委任先の NS レコードがありません。委任情報が欠落している可能性があります。${cacheNote}`;
             pushLogEntry();
         }
         return results;
