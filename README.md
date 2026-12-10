@@ -21,7 +21,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 ## 主な機能
 
 - 指定したドメインの DNS 委任状態を調査し、親ゾーンと子ゾーンの NS 情報を照合
-- 委任先ごとに対象ゾーンの SOA を問い合わせ、AA フラグと SOA Owner が対象ゾーン名に一致することを確認し、権威サーバー間で SOA 内容・シリアル番号・TTL を比較
+- 委任先ごとに対象ゾーンの SOA を問い合わせ、AA フラグと SOA Owner が対象ゾーン名に一致することを確認し、権威サーバー間で SOA 内容（シリアル番号と TTL を含む）を比較
 - 採用した in-domain Glue は、委任先から直接取得した権威応答（AA=1）と A・AAAA 別に比較します。タイムアウトや非権威応答は比較不能とし、その理由と、もう一方で確認できた不一致を別々に表示します。権威 NODATA・NXDOMAIN はレコードなしとして比較し、名前解決結果で権威応答を代用しません。
 - 親の権威サーバー間で委任 NS RRset を比較し、各サーバーの RRset と、不在・未応答をサーバー別に表示
 - 子の権威サーバー間でも対象ゾーンの NS RRset と SOA を比較し、「子の権威サーバー応答」パネルの「子サーバー間の NS 情報と SOA 情報の比較」に表示。親の委任になく子のサーバーだけが返す NS 名も名前解決して問い合わせ、比較対象に加えます（最大 16 NS 名）。子の NS レコードの値が IP アドレス形式の場合は RFC 違反として警告し、問い合わせ・比較の対象にはせず、`childNsComparison.invalidNsNames` と委任追跡ログ（`LAME_DELEGATION_INVALID_NS_NAME`）に示します。不一致の NS 名は委任追跡ログでも強調表示
@@ -57,7 +57,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 | `LAME_DELEGATION_NO_ZONE` | 紹介応答が応答元自身または追跡済みサーバーを指している |
 | `LAME_DELEGATION_NO_AUTHORITY_SOA` | 委任先が対象ゾーン名の SOA を AA=1 で返さない |
 | `LAME_DELEGATION_SOA_OWNER_MISMATCH` | SOA Owner が対象ゾーン名と一致しない |
-| `LAME_DELEGATION_SOA_MISMATCH` | 権威サーバー間で SOA 内容、シリアル番号、または TTL が一致しない |
+| `LAME_DELEGATION_SOA_MISMATCH` | 権威サーバー間で SOA 内容（シリアル番号と TTL を含む）が一致しない |
 | `SOA_COMPARISON_INCOMPLETE` | SOA データが不足しており、権威サーバー間で比較できない |
 | `LAME_DELEGATION_NO_AUTHORITY_NS` | 委任応答の AUTHORITY セクションに NS レコードがない |
 | `LAME_DELEGATION_NO_IP_ADDRESS` | 委任先 NS の IP アドレスを解決できない |

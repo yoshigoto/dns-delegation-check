@@ -250,7 +250,7 @@ test('SOA 比較の不一致と比較不足を要点に反映する', () => {
     ];
     assert.match(
         renderVerdict(logs),
-        /権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません/
+        /権威サーバー間で SOA 内容（シリアル番号と TTL を含む）が一致しません/
     );
 
     logs[1] = {
@@ -259,7 +259,7 @@ test('SOA 比較の不一致と比較不足を要点に反映する', () => {
     };
     assert.match(
         renderVerdict(logs),
-        /SOA 内容、シリアル番号、TTL が一致せず、一部応答または SOA データが不足/
+        /SOA 内容（シリアル番号と TTL を含む）が一致せず、一部応答または SOA データが不足/
     );
 
     logs[1] = {
@@ -268,7 +268,7 @@ test('SOA 比較の不一致と比較不足を要点に反映する', () => {
     };
     assert.match(
         renderVerdict(logs),
-        /権威サーバー間で SOA 内容、シリアル番号、TTL を比較できませんでした/
+        /権威サーバー間で SOA 内容（シリアル番号と TTL を含む）を比較できませんでした/
     );
 });
 
@@ -302,7 +302,7 @@ test('英語表示は切替 URL にドメインを引き継ぎ、概要と詳細
             owner: 'example.com', ownerMatch: true,
             record: { owner: 'example.com', mname: 'ns1.example.com', rname: 'hostmaster.example.com', serial: 42, refresh: 3600, retry: 600, expire: 1209600, minimum: 300, ttl: 1800 }
         }),
-        /SOA Owner matches the zone name \(example\.com\).*\nSOA data: Owner=example\.com.*SERIAL=42.*TTL=1800\n✅ SOA data, serial numbers, and TTLs match across 2 authoritative servers/s
+        /SOA Owner matches the zone name \(example\.com\).*\nSOA data: Owner=example\.com.*SERIAL=42.*TTL=1800\n✅ SOA data \(including serial numbers and TTLs\) match across 2 authoritative servers/s
     );
     assert.match(
         context.buildSoaMatchText({
@@ -464,7 +464,7 @@ test('子サーバー間の NS 情報と SOA 情報の比較に、親に登録�
     const text = getElementText(panel.children[1]);
     for (const expected of ['子サーバー間の NS 情報と SOA 情報の比較', '子サーバー間の権威 NS RRset は一致しました',
         '子のみ', '親の委任になく', 'ns3.example.com: IP アドレスを取得できません',
-        '子サーバー間で SOA 内容、シリアル番号、TTL が一致しません', 'SERIAL=1', 'SERIAL=2']) {
+        '子サーバー間で SOA 内容（シリアル番号と TTL を含む）が一致しません', 'SERIAL=1', 'SERIAL=2']) {
         assert.ok(text.includes(expected), expected);
     }
 });

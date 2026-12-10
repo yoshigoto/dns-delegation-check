@@ -475,7 +475,7 @@ function summarizeSoaResponses(logs) {
             soaMatch.success = false;
             if (log.status === 'SUCCESS' || log.status === 'GLUE_COMPARISON_INCOMPLETE') {
                 log.status = 'LAME_DELEGATION_SOA_MISMATCH';
-                log.detail = '権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません。';
+                log.detail = '権威サーバー間で SOA 内容（シリアル番号と TTL を含む）が一致しません。';
             }
         } else if (comparisonStatus === 'INCOMPLETE') {
             soaMatch.success = false;

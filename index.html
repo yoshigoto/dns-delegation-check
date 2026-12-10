@@ -815,7 +815,7 @@ function translateDetail(detail, status = '') {
         LAME_DELEGATION_NON_PUBLIC_ADDRESS: 'The name server address is not globally routable, so no query was sent.',
         LAME_DELEGATION_INVALID_NS_NAME: 'The NS record value returned by the child server is in IP address format, which violates the RFC (an NS record must name a host). It was excluded from queries.',
         LAME_DELEGATION_NOT_MATCH: 'The delegation information reported by the parent and child does not match.',
-        LAME_DELEGATION_SOA_MISMATCH: 'Authoritative servers returned different SOA data, serial numbers, or TTLs.',
+        LAME_DELEGATION_SOA_MISMATCH: 'Authoritative servers returned different SOA data (including serial numbers and TTLs).',
         LAME_DELEGATION_SOA_OWNER_MISMATCH: 'The SOA record owner name does not match the zone name.',
         GLUE_COMPARISON_INCOMPLETE: 'The delegated server did not provide all authoritative A/AAAA answers needed to compare glue.',
         ADDRESS_LIMIT_EXCEEDED: 'The limit on additional name servers or addresses was exceeded, so this server was not queried. The comparison is incomplete.',
@@ -900,12 +900,12 @@ function buildSoaMatchText(soaMatch) {
     const status = soaMatch.comparisonStatus;
     if (status === 'MATCH') {
         lines.push(isEnglish
-            ? `✅ SOA data, serial numbers, and TTLs match across ${total} authoritative servers.`
-            : `✅ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しました (${total} 台)。`);
+            ? `✅ SOA data (including serial numbers and TTLs) match across ${total} authoritative servers.`
+            : `✅ 権威サーバー間で SOA 内容（シリアル番号と TTL を含む）が一致しました (${total} 台)。`);
     } else if (status === 'MISMATCH' || status === 'MISMATCH_INCOMPLETE') {
         lines.push(isEnglish
-            ? `⚠️ SOA data, serial numbers, and TTLs differ among ${compared} of ${total} comparable authoritative responses.`
-            : `⚠️ 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません (${compared}/${total} 台から比較可能な応答)。`);
+            ? `⚠️ SOA data (including serial numbers and TTLs) differ among ${compared} of ${total} comparable authoritative responses.`
+            : `⚠️ 権威サーバー間で SOA 内容（シリアル番号と TTL を含む）が一致しません (${compared}/${total} 台から比較可能な応答)。`);
         if (status === 'MISMATCH_INCOMPLETE') {
             lines.push(isEnglish
                 ? `⚠️ SOA responses or data are missing or incomplete for some delegated servers (${compared} of ${total} complete).`
@@ -913,12 +913,12 @@ function buildSoaMatchText(soaMatch) {
         }
     } else if (status === 'SINGLE_SERVER') {
         lines.push(isEnglish
-            ? 'ℹ️ Only one server is available for SOA data, serial number, and TTL comparison.'
-            : 'ℹ️ SOA 内容、シリアル番号、TTL の比較対象は1台です。');
+            ? 'ℹ️ Only one server is available for comparison of SOA data (including the serial number and TTL).'
+            : 'ℹ️ SOA 内容（シリアル番号と TTL を含む）の比較対象は1台です。');
     } else if (status === 'INCOMPLETE') {
         lines.push(isEnglish
-            ? `⚠️ SOA data, serial numbers, and TTLs could not be compared across all authoritative servers. Reason: Only ${compared} of ${total} servers returned comparable SOA data.`
-            : `⚠️ SOA 内容、シリアル番号、TTL を権威サーバー全台で比較できません。理由：比較可能な応答は ${compared}/${total} 台のみ。`);
+            ? `⚠️ SOA data (including serial numbers and TTLs) could not be compared across all authoritative servers. Reason: Only ${compared} of ${total} servers returned comparable SOA data.`
+            : `⚠️ SOA 内容（シリアル番号と TTL を含む）を権威サーバー全台で比較できません。理由：比較可能な応答は ${compared}/${total} 台のみ。`);
     }
     return lines.join('\n');
 }
@@ -1197,7 +1197,7 @@ function buildSummary(
             target: 'parent-address-comparison'
         },
         {
-            label: isEnglish ? 'SOA data / serial / TTL across child servers' : '子サーバー間の権威 SOA 内容・シリアル・TTL',
+            label: isEnglish ? 'SOA data across child servers (including serial numbers and TTLs)' : '子サーバー間の権威 SOA 内容（シリアル番号と TTL を含む）',
             value: soaComparisonText,
             tone: soaMismatch || soaComparisonIncomplete
                 ? 'warning' : soaComparisonStatuses.has('MATCH') ? 'success' : 'info',
@@ -1295,15 +1295,15 @@ function buildSummary(
         {
             when: isApexDetermined && soaMismatch,
             ja: soaMismatchIncomplete
-                ? '⚠️  異常検出: 権威サーバー間で SOA 内容、シリアル番号、TTL が一致せず、一部応答または SOA データが不足しています'
-                : '⚠️  異常検出: 権威サーバー間で SOA 内容、シリアル番号、TTL が一致しません',
+                ? '⚠️  異常検出: 権威サーバー間で SOA 内容（シリアル番号と TTL を含む）が一致せず、一部応答または SOA データが不足しています'
+                : '⚠️  異常検出: 権威サーバー間で SOA 内容（シリアル番号と TTL を含む）が一致しません',
             en: soaMismatchIncomplete
-                ? '⚠️ Issues found: Authoritative servers returned different SOA data, serial numbers, or TTLs, and some responses are missing or incomplete.'
-                : '⚠️ Issues found: Authoritative servers returned different SOA data, serial numbers, or TTLs.'
+                ? '⚠️ Issues found: Authoritative servers returned different SOA data (including serial numbers and TTLs), and some responses are missing or incomplete.'
+                : '⚠️ Issues found: Authoritative servers returned different SOA data (including serial numbers and TTLs).'
         },
         {
             when: isApexDetermined && soaComparisonIncomplete,
-            ja: '⚠️  要確認: 権威サーバー間で SOA 内容、シリアル番号、TTL を比較できませんでした',
+            ja: '⚠️  要確認: 権威サーバー間で SOA 内容（シリアル番号と TTL を含む）を比較できませんでした',
             en: '⚠️ Review needed: SOA data could not be compared completely across authoritative servers.'
         },
         {
@@ -1956,11 +1956,11 @@ function renderChildSoaComparison(comparison, target) {
     const responseCount = `${comparison.respondingServerCount}/${comparison.queriedServerCount}`;
     const summaryText = {
         MATCH: isEnglish
-            ? `SOA data, serial numbers, and TTLs match across child servers (${responseCount} servers responded).`
-            : `子サーバー間で SOA 内容、シリアル番号、TTL が一致しました（${responseCount} 台が応答）。`,
+            ? `SOA data (including serial numbers and TTLs) match across child servers (${responseCount} servers responded).`
+            : `子サーバー間で SOA 内容（シリアル番号と TTL を含む）が一致しました（${responseCount} 台が応答）。`,
         MISMATCH: isEnglish
-            ? `SOA data, serial numbers, or TTLs differ across child servers (${groupCount} distinct SOA records, ${responseCount} servers responded).`
-            : `子サーバー間で SOA 内容、シリアル番号、TTL が一致しません（${groupCount} 種類、${responseCount} 台が応答）。`,
+            ? `SOA data (including serial numbers and TTLs) differ across child servers (${groupCount} distinct SOA records, ${responseCount} servers responded).`
+            : `子サーバー間で SOA 内容（シリアル番号と TTL を含む）が一致しません（${groupCount} 種類、${responseCount} 台が応答）。`,
         MISMATCH_INCOMPLETE: isEnglish
             ? 'Different SOA data were found, but some child servers did not return complete SOA data.'
             : '異なる SOA が見つかりましたが、SOA を取得できない子サーバーもあります。',
