@@ -135,6 +135,27 @@ for (const [status, message] of [
     });
 }
 
+test('調査開始時に前回の検査結果サマリーをリセットする', async () => {
+    let panelStateDuringFetch;
+    const { domainInput, summaryPanel, startTrace } = loadPageWithSearch('', async () => {
+        panelStateDuringFetch = { html: summaryPanel.innerHTML, visible: summaryPanel.visible };
+        throw new TypeError('network down');
+    });
+    summaryPanel.innerHTML = '<div>前回の結果</div>';
+    summaryPanel.visible = true;
+    summaryPanel.classList = {
+        add(name) { if (name === 'visible') summaryPanel.visible = true; },
+        remove(name) { if (name === 'visible') summaryPanel.visible = false; }
+    };
+    domainInput.value = 'example.com';
+
+    await startTrace();
+
+    assert.deepEqual(panelStateDuringFetch, { html: '', visible: false });
+    assert.equal(summaryPanel.innerHTML, '');
+    assert.equal(summaryPanel.visible, false);
+});
+
 function renderVerdict(logData, parentDelegationUnavailable = false, parentNsComparison = null, childNsComparison = null) {
     const { buildSummary, summaryPanel } = loadBuildSummary();
     buildSummary(logData, parentDelegationUnavailable, parentNsComparison, childNsComparison);

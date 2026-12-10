@@ -706,6 +706,9 @@ async function startTrace() {
 
     domainInput.value = domain;
     localStorage.setItem('dns-delegation-check-domain', domain);
+    const summaryPanel = document.getElementById('summary-panel');
+    summaryPanel.innerHTML = '';
+    summaryPanel.classList.remove('visible');
     container.innerHTML = `<div style="text-align:center; color:#666; padding-top:40px;">${isEnglish
         ? 'Checking DNS delegation, NS records, and glue records...'
         : 'DNS の委任関係、NS レコード、および Glue レコードを検証中...'}</div>`;
