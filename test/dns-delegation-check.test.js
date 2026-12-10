@@ -298,7 +298,7 @@ test('ゾーン頂点探索は全親サーバーの ADDITIONAL と通信失敗�
         { qname: 'example.com', serverIp: '192.0.2.10', qType: 'NS', value: { error: 'TIMEOUT' } }
     ]));
     assert.equal(result.zoneApex, 'example.com');
-    assert.deepEqual(result.parentServerIPs, [parentIPs[0]], '委任追跡のサーバー選択は変更しない');
+    assert.deepEqual(result.parentServerIPs, [parentIPs[0], parentIPs[3]], '委任の内容が異なる親サーバーは、内容ごとに 1 台ずつ追跡する');
     const infos = result.parentGlueInfos;
     assert.deepEqual(infos.map(info => info.server), parentIPs);
     assert.ok(infos.every(info => info.parentZone === 'com' && info.delegatedZone === 'example.com' && info.serverName === 'ns.com'));

@@ -1583,6 +1583,18 @@ test('EDNS なしで再試行したサーバーを、ログのチップと所見
     }
 });
 
+test('ほかの親サーバーの下に表示した委任先を、親サーバーの行に注記する', () => {
+    const { renderLogTree } = loadPageWithSearch();
+    const target = createElement();
+    renderLogTree([{
+        server: '1.0.0.1', parent: null, status: 'DELEGATED',
+        alreadyTracedServers: [{ server: '9.9.9.9', serverName: 'ns1.example.com' }, { server: '8.8.4.4', serverName: '' }]
+    }], target);
+    const chip = collectElements(target).find(element => element.className === 'check-chip note-info');
+    assert.equal(chip.children[0].textContent, 'ℹ️ ほかの親サーバーの下に表示した委任先');
+    assert.match(chip.children[1].innerText, /9\.9\.9\.9 \(ns1\.example\.com\), 8\.8\.4\.4$/);
+});
+
 test('非権威応答や DNS エラーを Glue の比較不能の理由として日英で表示する', () => {
     for (const [lang, nonAuthoritativeText, refusedText] of [
         ['ja', /A: 比較不能（理由：非権威応答 \(AA=0\)）/, /AAAA: 比較不能（理由：REFUSED）/],

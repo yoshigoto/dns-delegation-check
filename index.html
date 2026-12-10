@@ -1801,6 +1801,18 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
                 ));
             }
 
+            if (Array.isArray(node.alreadyTracedServers) && node.alreadyTracedServers.length > 0) {
+                const servers = node.alreadyTracedServers
+                    .map(({ server, serverName }) => serverName ? `${server} (${serverName})` : server).join(', ');
+                chips.push(createCheckChip(
+                    isEnglish ? 'Delegated servers shown under another parent server' : 'ほかの親サーバーの下に表示した委任先',
+                    null,
+                    isEnglish
+                        ? `This parent server also returned the following delegated servers. Each delegated server is queried once and shown under another parent server: ${servers}`
+                        : `この親サーバーも次の委任先を返しました。委任先への問い合わせは 1 回だけ行い、ほかの親サーバーの下に表示しています: ${servers}`
+                ));
+            }
+
             if (chips.length > 0) {
                 const strip = document.createElement('div');
                 strip.className = 'check-strip';

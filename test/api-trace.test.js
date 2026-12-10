@@ -158,6 +158,43 @@ async function requestTrace(baseUrl, domain = 'example.com') {
     return body;
 }
 
+test('POST /api/trace は委任の内容が異なる親サーバーごとに委任先を追跡し、共通の委任先は 1 回だけ追跡する', async t => {
+    const parents = [['1.1.1.1', 'a.ns.com'], ['1.0.0.1', 'b.ns.com']];
+    const children = [['9.9.9.9', 'ns1.example.com'], ['8.8.4.4', 'ns2.example.com'], ['9.9.9.10', 'ns3.example.com']];
+    const delegation = (zone, servers) => ({
+        flags: 0, answers: [],
+        authorities: servers.map(([, data]) => ({ type: 'NS', name: zone, data })),
+        additionals: servers.map(([data, name]) => ({ type: 'A', name, data }))
+    });
+    const dependencies = {
+        resolveServerIPs: async name => name === 'a.root-servers.net' ? [rootIP] : [],
+        queryDirectlyUDP: async (name, serverIP, cache, type) => {
+            if (serverIP === rootIP) return delegation('com', parents);
+            // 2 台目の親サーバーだけが ns3 を委任する
+            if (serverIP === parents[0][0]) return delegation('example.com', children.slice(0, 2));
+            if (serverIP === parents[1][0]) return delegation('example.com', children);
+            const [, childName] = children.find(([ip]) => ip === serverIP);
+            if (type === 'NS') return authoritative(children.map(([, data]) => ({ type, name: 'example.com', data })));
+            if (type === 'SOA') {
+                return authoritative([{ type, name: 'example.com', ttl: 3600, data: {
+                    mname: 'ns1.example.com', rname: 'hostmaster.example.com', serial: 1, refresh: 3600, retry: 600, expire: 1209600, minimum: 300
+                } }]);
+            }
+            return authoritative(type === 'A' && name === childName ? [{ type, name, data: serverIP }] : []);
+        }
+    };
+    await withServer(t, dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+
+        assert.deepEqual(body.traceLog.map(log => log.server), ['1.1.1.1', '9.9.9.9', '8.8.4.4', '1.0.0.1', '9.9.9.10']);
+        assert.deepEqual(body.traceLog[3].alreadyTracedServers, [
+            { server: '9.9.9.9', serverName: 'ns1.example.com' },
+            { server: '8.8.4.4', serverName: 'ns2.example.com' }
+        ]);
+        assert.equal(body.childNsComparison.queriedServerCount, 3);
+    });
+});
+
 test('POST /api/trace は正常な委任を HTTP 200 と所定の JSON で返す', async t => {
     const fixture = createDnsFixture();
     await withServer(t, fixture.dependencies, async baseUrl => {

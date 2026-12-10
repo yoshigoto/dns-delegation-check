@@ -669,6 +669,25 @@ function selectServerIPs(ips, dependencies) {
     };
 }
 
+// 委任追跡で使う内容 (NS 名と in-domain glue) が同じ親サーバーは、1 台だけ追跡すれば足りる。
+// 委任を最初に返したサーバーを先頭にして、内容ごとに 1 台ずつ選ぶ。
+function selectReferralRepresentatives(parentGlueInfos, firstServerIp) {
+    const infos = [
+        parentGlueInfos.find(info => info.server === firstServerIp),
+        ...parentGlueInfos.filter(info => info.server !== firstServerIp)
+    ].filter(Boolean);
+    const representatives = new Map();
+    for (const info of infos) {
+        if (info.error || !info.nsRrset?.length) continue;
+        const inDomainGlue = info.records
+            .filter(record => record.classification === 'in-domain')
+            .map(record => `${normalizeDnsName(record.name)} ${record.data}`);
+        const key = JSON.stringify([info.nsRrset, [...new Set(inDomainGlue)].sort()]);
+        if (!representatives.has(key)) representatives.set(key, info.server);
+    }
+    return representatives.size > 0 ? [...representatives.values()] : [firstServerIp];
+}
+
 async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
     const resolveIPs = dependencies.resolveServerIPs || resolveServerIPs;
     const queryUDP = createQueryFunction(dependencies);
@@ -947,10 +966,10 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
         }
 
         parentNs = currentNs;
-        parentServerIPs = [delegation.serverIp];
-        parentServerNameMap = {
-            [delegation.serverIp]: currentServerNameMap[delegation.serverIp] || currentNs
-        };
+        // 親サーバー間で委任の内容が異なる場合は、内容ごとに 1 台ずつ委任先を追跡する。
+        parentServerIPs = selectReferralRepresentatives(parentGlueInfos, delegation.serverIp);
+        parentServerNameMap = Object.fromEntries(parentServerIPs.map(serverIp =>
+            [serverIp, currentServerNameMap[serverIp] || currentNs]));
         currentNs = nextNsNames.join(', ');
         currentServerIPs = nextServerIPs;
         currentServerNameMap = nextServerNameMap;
@@ -1318,8 +1337,16 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
                 }
 
                 const childServerIPs = nextServerIPs.filter(nextServerIp => !visitedOnPath.has(nextServerIp));
-                if (visitedDestinations.length === 0 && childServerIPs.length > 0) {
-                    const childResults = await traceDomain(domain, childServerIPs, dnsResponseCache, serverIp, currentDepth + 1, currentNSNames, nextGlueMap, dependencies, nextServerNameMap, delegatedZone, [...visitedServerIPs, serverIp]);
+                // ほかの親サーバーの委任先として追跡済みのサーバーは、もう一度は追跡しない。
+                const tracedServerIPs = currentDepth === 1 ? dependencies.tracedServerIPs : null;
+                const alreadyTracedIPs = tracedServerIPs ? childServerIPs.filter(ip => tracedServerIPs.has(ip)) : [];
+                const untracedServerIPs = childServerIPs.filter(ip => !alreadyTracedIPs.includes(ip));
+                if (alreadyTracedIPs.length > 0) {
+                    logEntry.alreadyTracedServers = alreadyTracedIPs.map(ip => ({ server: ip, serverName: nextServerNameMap[ip] || '' }));
+                }
+                if (visitedDestinations.length === 0 && untracedServerIPs.length > 0) {
+                    untracedServerIPs.forEach(ip => tracedServerIPs?.add(ip));
+                    const childResults = await traceDomain(domain, untracedServerIPs, dnsResponseCache, serverIp, currentDepth + 1, currentNSNames, nextGlueMap, dependencies, nextServerNameMap, delegatedZone, [...visitedServerIPs, serverIp]);
                     results = results.concat(childResults);
                 }
             } else if (blockedServerIPs.length === 0) {
@@ -1394,7 +1421,12 @@ async function handleTrace(req, res, dnsDependencies) {
                 ? zoneApexInfo.parentServerIPs
                 : await dnsDependencies.resolveServerIPs('a.root-servers.net', createResolverDependencies(traceDependencies, dnsResponseCache, createQueryFunction(traceDependencies))) || [];
             const serverNameMap = zoneApexInfo.parentServerNameMap || Object.fromEntries(serverList.map(serverIp => [serverIp, zoneApexInfo.parentNs || 'a.root-servers.net']));
-            traceLog = await traceDomain(zoneApexInfo.zoneApex, serverList, dnsResponseCache, null, 1, [], {}, traceDependencies, serverNameMap, zoneApexInfo.parentZone || '');
+            // 委任の内容が異なる親サーバーを順に追跡し、共通の委任先は最初に返した親サーバーの下でだけ追跡する。
+            const parentTraceDependencies = { ...traceDependencies, tracedServerIPs: new Set() };
+            for (const serverIp of serverList) {
+                traceLog.push(...await traceDomain(zoneApexInfo.zoneApex, [serverIp], dnsResponseCache, null, 1, [], {},
+                    parentTraceDependencies, serverNameMap, zoneApexInfo.parentZone || ''));
+            }
         } else if (!zoneApexInfo.timedOut && zoneApexInfo.zoneApex !== '' && zoneApexInfo.parentDelegationUnavailable) {
             const dsConfirmation = zoneApexInfo.colocatedDelegation?.dsConfirmsDelegation
                 ? ' DS レコードによりゾーンカットの存在は確認しました。'
