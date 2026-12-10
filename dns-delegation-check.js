@@ -623,7 +623,10 @@ async function resolveNsAddress(nsName, resolveIPs, dependencies) {
                 family.complete = true;
                 ttlMs = Math.min(ttlMs, NAMESERVER_NEGATIVE_CACHE_TTL);
                 trackTtl(response, soa?.ttl, soa?.data?.minimum);
-                if (qname === nsName) evidence.set(type, { status: response.rcode === 'NXDOMAIN' ? 'NXDOMAIN' : 'NODATA' });
+                // NXDOMAIN では、不在を答えたゾーンも残す。TLD なら NS 名のドメイン自体が存在しない。
+                if (qname === nsName) evidence.set(type, response.rcode === 'NXDOMAIN'
+                    ? { status: 'NXDOMAIN', zone: soa ? normalizeDnsName(soa.name) : '' }
+                    : { status: 'NODATA' });
             }
             return response;
         }
@@ -638,9 +641,11 @@ async function resolveNsAddress(nsName, resolveIPs, dependencies) {
         : results.length === 2 && results.every(result => result.status === 'NODATA') ? 'NODATA'
             : results.length > 0 && results.every(result => result.status === 'NXDOMAIN') ? 'NXDOMAIN'
                 : 'FAILED';
+    const nxdomainZone = status === 'NXDOMAIN' ? results.map(result => result.zone).find(Boolean) : '';
     const result = {
         nsName, resolvedIps, status,
         ...(alias ? { canonicalName: alias.target } : {}),
+        ...(nxdomainZone ? { nxdomainZone } : {}),
         ...(circularDependencies.length > 0 ? { circularDependencies } : {})
     };
     const remainingTtl = ttlMs - (Date.now() - startedAt);
@@ -1079,6 +1084,8 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         if (res.rcode !== undefined && res.rcode !== 'NOERROR') {
             logEntry.status = 'UNEXPECTED_RESPONSE';
             logEntry.detail = `予期しない DNS 応答です (${serverIp}, qname: ${domain}, qtype: NS, rcode: ${res.rcode}, AA: ${(res.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0})。`;
+            // 委任先が対象ゾーンを提供していない (lame delegation)。第三者にゾーンを作成されると乗っ取られるおそれがある。
+            if (currentDepth === 2 && res.rcode === 'REFUSED') logEntry.lameDelegation = 'REFUSED';
             results.push(logEntry);
             return results;
         }
@@ -1164,6 +1171,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
 
         const AUTHORITATIVE_ANSWER = dnsPacket.AUTHORITATIVE_ANSWER || 1024;
         const isAuthoritative = (res.flags & AUTHORITATIVE_ANSWER) !== 0;
+        if (currentDepth === 2 && !isAuthoritative) logEntry.lameDelegation = 'NOT_AUTHORITATIVE';
         const answers = res.answers || [];
         const authorities = res.authorities || [];
         const additionals = res.additionals || [];

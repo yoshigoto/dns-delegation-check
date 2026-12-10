@@ -26,6 +26,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 - 親の権威サーバー間で委任 NS RRset を比較し、各サーバーの RRset と、不在・未応答をサーバー別に表示
 - 子の権威サーバー間でも対象ゾーンの NS RRset と SOA を比較し、「子の権威サーバー応答」パネルの「子サーバー間の NS 情報と SOA 情報の比較」に表示。親の委任になく子のサーバーだけが返す NS 名も名前解決して問い合わせ、比較対象に加えます（最大 16 NS 名）。子の NS レコードの値が IP アドレス形式の場合は RFC 違反として警告し、問い合わせ・比較の対象にはせず、`childNsComparison.invalidNsNames` と委任追跡ログ（`LAME_DELEGATION_INVALID_NS_NAME`）に示します。不一致の NS 名は委任追跡ログでも強調表示
 - 委任の不一致、CNAME / DNAME、タイムアウト、通信エラーなどを診断結果として表示
+- 委任の乗っ取りの危険を検出し、「DNS委任の要点」の判定と「委任の乗っ取りの危険」の一覧に表示。対象は、NS 名のドメインが TLD に存在しない場合（登録が切れていれば第三者が登録できる）と、委任先の権威サーバーが REFUSED や AA=0 で応答し、対象ゾーンを提供していない lame delegation の場合（DNS 事業者によっては第三者がゾーンを作成できる）です
 - ゾーン頂点探索と委任追跡の結果をツリー形式で表示。委任追跡ログでは、サーバーごとの検査結果（親子間の NS 名の照合、子の NS RRset、Glue と子の A/AAAA の照合、SOA の権威応答）をチップにまとめ、不一致のときは根拠を開いて表示
 - 「DNS委任の要点」に、親サーバー間の委任先 NS 名と Glue アドレスを別々に表示。前者は委任先 NS 名の集合、後者は同じ NS 名に対応する A/AAAA アドレスを親サーバー間で比較します。NS のアドレス、親子間の NS 名の照合、SOA、「調査に影響した要因」、所見も表示します。採用しなかった sibling glue などが解決結果と食い違う場合は、判定バナーは変えず、NS のアドレスの項目だけ警告にします
 - 「親の権威サーバー応答」パネルに NS 名の集合比較と、委任 NS 名ごとのアドレス照合表を表示し、各列の意味を表の前に説明します。親の応答のうちその NS 名を返した台数と、Glue の比較対象となる台数は区別して表示します。「照合・名前解決の結果」列は、親の Glue と取得した IP アドレスの照合や、名前解決の結果を示します。各サーバーの ADDITIONAL SECTION は折りたたんだ生データとして表示し、内容が同一のサーバーは 1 つの表にまとめる
@@ -207,13 +208,15 @@ Content-Type: application/json
 | `glueMatches` | そのサーバーのアドレスを Glue に持つ NS 名ごとの照合結果の配列（委任の NS の順。同じアドレスを複数の NS 名が Glue に持つ場合も、すべての NS 名を含む）。各要素は `nsName`、`parentIps`、`childIps`（比較できた権威 A/AAAA のみ。両方とも比較不能なら `null`）、`status`（`MATCH`、`MISMATCH`、`INCOMPLETE`、`MISMATCH_INCOMPLETE`）、`records`（A/AAAA 別のアドレス、判定、比較不能の `error` または権威否定応答の `negative`） |
 | `soaMatch` | `zone`、SOA Owner の `owner` と `ownerMatch`、`record`（Owner を含む。Owner 不一致の場合も受信した内容を保持し、権威サーバー間の比較には含めない）、`cached`、`comparisonStatus`、`comparedCount`、`totalCount`。SOA を問い合わせて確認できなかった場合は `failure`（`status`、`detail`）。NOERROR 応答を受信して確認できなかった場合（AA=0、SOA なし、Owner 不一致）は `authoritative`、`soaPresent` も含む（タイムアウトや NOERROR 以外の応答では含まない） |
 
-親の Glue を採用せず名前解決した NS 名について、ゾーン頂点探索と委任追跡のログには `nsAddressResolutions`（`nsName`、`resolvedIps`、`status`、CNAME の場合は `canonicalName`）が含まれます。アドレス照合表とログでは、権威 `NXDOMAIN`、A・AAAA ともに権威 `NODATA`、その他の探索失敗（`FAILED`）、別名（`CNAME`）を区別します。別名は参照先を表示し、取得できたアドレスを使う既存の追跡動作は維持します。`resolvedIps` は解決した IP アドレスの配列で、未取得なら空配列、送信数の上限で未実施（`SKIPPED`）なら `null` です。
+親の Glue を採用せず名前解決した NS 名について、ゾーン頂点探索と委任追跡のログには `nsAddressResolutions`（`nsName`、`resolvedIps`、`status`、CNAME の場合は `canonicalName`、NXDOMAIN の場合は不在を答えたゾーンの `nxdomainZone`）が含まれます。アドレス照合表とログでは、権威 `NXDOMAIN`、A・AAAA ともに権威 `NODATA`、その他の探索失敗（`FAILED`）、別名（`CNAME`）を区別します。別名は参照先を表示し、取得できたアドレスを使う既存の追跡動作は維持します。`resolvedIps` は解決した IP アドレスの配列で、未取得なら空配列、送信数の上限で未実施（`SKIPPED`）なら `null` です。
 
 名前解決で見つかった CNAME は AA=0 でも表示し、別の親サーバーで Glue を採用した場合も Glue の判定と別に表示します。A・AAAA の両方が確定し、TTL を確認できた解決結果は、診断情報とともに TTL の範囲内で別の検査にも再利用します。
 
 アドレス照合には対象ゾーンの委任で得た名前解決結果だけを使用します。委任追跡で Glue を採用した NS 名（`traceLog` の `adoptedGlueNsNames`）は、子の権威応答が得られなくても、ゾーン頂点探索中の名前解決結果で代用しません。照合に使わない結果からも、CNAME や循環依存の警告は表示します。
 
 NS 名の解決で循環依存を観測した場合は、`nsAddressResolutions` または `childNsComparison.childOnlyNs` に `circularDependencies`（経路ごとの `{ zone, nsName }` の配列）を追加します。画面には経路と、アドレスを取得できたかどうかを表示します。観測した経路だけが対象で、Glue や先に成功した候補があれば循環は観測されないことがあります。循環を観測した結果は、経路を次回の検査で確認し直すため、検査間ではキャッシュしません。
+
+委任の乗っ取りの危険は、次の 2 つから判定します。`nxdomainZone` が TLD（ラベルが 1 つのゾーン）の NS 名は、ドメイン自体が存在しないものとして扱います（TLD の下にある登録用のゾーンが不在を答えた場合は対象外で、通常の NXDOMAIN として表示します）。委任先の権威サーバーが対象ゾーンの NS 問い合わせに REFUSED、または AA=0 で応答した場合は、委任追跡ログの項目に `lameDelegation`（`REFUSED` または `NOT_AUTHORITATIVE`）を含めます。子の権威サーバーだけが返す NS 名にも同じ判定を適用します。
 
 ゾーン頂点探索ログ `zoneApexLog` の各項目には、そのとき調べていた名前 `qname` が含まれます（`ZONE_APEX_FOUND` では確定したゾーン頂点。探索全体のタイムアウトを示す `ZONE_APEX_LOOKUP_TIMEOUT` では `null`）。画面は、これを使って探索の流れを名前ごとにまとめます。
 

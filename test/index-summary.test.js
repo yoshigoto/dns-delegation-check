@@ -1519,6 +1519,53 @@ test('同じアドレスを Glue に持つ NS 名ごとの照合結果を、照�
     ]);
 });
 
+test('委任の乗っ取りの危険を要点の判定・項目・一覧に表示し、TLD 以外が返した NXDOMAIN は含めない', () => {
+    const { buildSummary, summaryPanel } = loadBuildSummary();
+    buildSummary([
+        { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
+        { status: 'DELEGATED', nsAddressResolutions: [
+            { nsName: 'ns1.expired.net', resolvedIps: [], status: 'NXDOMAIN', nxdomainZone: 'net' },
+            { nsName: 'missing.example.org', resolvedIps: [], status: 'NXDOMAIN', nxdomainZone: 'example.org' }
+        ] },
+        { server: '192.0.2.20', serverName: 'ns.provider.example', status: 'UNEXPECTED_RESPONSE', lameDelegation: 'REFUSED' }
+    ]);
+
+    assert.equal(summaryPanel.children[0].textContent,
+        '⚠️  異常検出: 第三者に委任を乗っ取られるおそれがあります。「委任の乗っ取りの危険」を確認してください');
+    const item = summaryPanel.children[2].children.find(element => element.children[0].textContent === '委任の乗っ取りの危険');
+    assert.equal(item.children[1].textContent, 'ドメインが存在しない NS 名 1 件、ゾーンを提供していない委任先 1 台');
+    assert.equal(item.className, 'summary-item warning');
+    const risks = getElementText(summaryPanel.children[4]);
+    assert.match(risks, /ns1\.expired\.net: NS 名のドメインが TLD（net）に存在しません。/);
+    assert.match(risks, /192\.0\.2\.20 \(ns\.provider\.example\): この委任先は対象ゾーンへの問い合わせを拒否しました（REFUSED）。/);
+    assert.doesNotMatch(risks, /missing\.example\.org/);
+});
+
+test('ゾーンを提供していない委任先と、ドメインが存在しない NS 名を、ログと照合表で乗っ取りの危険として示す', () => {
+    for (const [lang, chipLabel, lameText, riskText] of [
+        ['ja', '⚠️ 委任の乗っ取りの危険', /権威のない応答（AA=0）/, /委任の乗っ取りの危険: NS 名のドメインが TLD（net）に存在しません/],
+        ['en', '⚠️ Delegation hijack risk', /without authority \(AA=0\)/, /Delegation hijack risk: The domain of this NS name does not exist in the TLD \(net\)/]
+    ]) {
+        const { context } = loadPage(lang);
+        const target = createElement();
+        context.renderLogTree([{
+            server: '192.0.2.20', parent: null, status: 'LAME_DELEGATION_NO_AUTHORITY_NS', lameDelegation: 'NOT_AUTHORITATIVE'
+        }], target);
+        const chip = collectElements(target).find(element => element.className === 'check-chip match-fail');
+        assert.equal(chip.children[0].textContent, chipLabel);
+        assert.equal(chip.open, true);
+        assert.match(chip.children[1].innerText, lameText);
+
+        const nsName = 'ns1.expired.net';
+        const [row] = context.buildNsAddressRows([{ nsRrset: [nsName], records: [] }], [{ nsAddressResolutions: [
+            { nsName, resolvedIps: [], status: 'NXDOMAIN', nxdomainZone: 'net' }
+        ] }], null);
+        const table = createElement();
+        context.renderParentChildComparison([row], table);
+        assert.match(getElementText(table), riskText);
+    }
+});
+
 test('非権威応答や DNS エラーを Glue の比較不能の理由として日英で表示する', () => {
     for (const [lang, nonAuthoritativeText, refusedText] of [
         ['ja', /A: 比較不能（理由：非権威応答 \(AA=0\)）/, /AAAA: 比較不能（理由：REFUSED）/],

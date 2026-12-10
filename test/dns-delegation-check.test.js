@@ -1820,6 +1820,26 @@ test('同じアドレスを Glue に持つ NS 名は、それぞれ委任先の�
         [nsNames[1], 'MISMATCH']
     ]);
 });
+
+test('委任先がゾーンを提供していない応答だけを lame delegation として示す', async t => {
+    const zone = 'child.example.com';
+    const cases = [
+        ['委任先の REFUSED', 2, { rcode: 'REFUSED', flags: 0 }, 'REFUSED'],
+        ['委任先の権威のない応答', 2, { rcode: 'NOERROR', flags: 0, answers: [], authorities: [] }, 'NOT_AUTHORITATIVE'],
+        ['委任先の権威応答', 2, { rcode: 'NOERROR', flags: 1024, answers: [{ type: 'NS', name: zone, data: `ns1.${zone}` }] }, undefined],
+        ['親サーバーの REFUSED', 1, { rcode: 'REFUSED', flags: 0 }, undefined]
+    ];
+    for (const [title, depth, response, expected] of cases) {
+        await t.test(title, async () => {
+            const [log] = await traceDomain(zone, ['192.0.2.20'], new Map(), null, depth, [], {}, {
+                resolveServerIPs: async () => null,
+                queryDirectlyUDP: async (name, ip, cache, type) => type === 'NS'
+                    ? response : { rcode: 'NOERROR', flags: 1024, answers: [] }
+            }, {}, zone);
+            assert.equal(log.lameDelegation, expected);
+        });
+    }
+});
 test('タイムアウトの診断に再送を含む送信回数を示す', async () => {
     const trace = response => traceDomain('child.example.com', ['192.0.2.20'], new Map(), null, 1, [], {}, {
         resolveServerIPs: async () => null,
