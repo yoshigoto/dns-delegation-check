@@ -918,8 +918,13 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
             };
         };
 
+        // 試した委任の名前解決結果は、追跡先に採用したかにかかわらず、委任を返した親サーバーと対応付けて残す。
+        const triedResolutions = [];
+        const recordResolutions = (referralResponse, result) => triedResolutions.push(...result.resolvedIPsByName
+            .map(resolution => ({ ...resolution, referralServer: referralResponse.serverIp })));
         const firstReferral = prepareReferral(delegation);
         let followed = await followReferral(firstReferral);
+        recordResolutions(delegation, followed);
         if (followed.nextServerIPs.length === 0) {
             // 最初の委任では問い合わせ先を得られない場合は、内容の異なるほかの親サーバーの委任をたどる。
             const triedKeys = new Set([firstReferral.key]);
@@ -928,6 +933,7 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
                 if (triedKeys.has(prepared.key)) continue;
                 triedKeys.add(prepared.key);
                 const alternative = await followReferral(prepared);
+                recordResolutions(referralResponse, alternative);
                 if (alternative.nextServerIPs.length > 0) {
                     delegation = referralResponse;
                     followed = alternative;
@@ -936,7 +942,7 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
             }
         }
         const {
-            nextNsNames, glueIPs, nextServerNameMap, resolvedIPsByName,
+            nextNsNames, glueIPs, nextServerNameMap,
             nextServerIPs, blockedServerIPs, truncatedServerIPs, unresolvedNsNames
         } = followed;
 
@@ -976,7 +982,7 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
             fallbackAddressNotes: [],
             ...buildAddressSelectionNotes(blockedServerIPs, truncatedServerIPs, nextServerNameMap),
             rfc9471: summarizeRfc9471Referral(delegation.nsRecords, delegation.additionals, '', currentZone),
-            ...(resolvedIPsByName.length > 0 ? { nsAddressResolutions: resolvedIPsByName } : {}),
+            ...(triedResolutions.length > 0 ? { nsAddressResolutions: triedResolutions } : {}),
             nsResolutionWarning: unresolvedNsNames.length > 0 ? { names: unresolvedNsNames } : null
         });
 

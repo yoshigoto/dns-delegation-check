@@ -293,6 +293,42 @@ test('ゾーン頂点探索は、最初の親の委任先を名前解決でき�
     assert.deepEqual(result.parentServerIPs, ['192.0.2.3', '192.0.2.2']);
 });
 
+test('ゾーン頂点探索は、追跡できなかった委任の名前解決結果も親サーバーと対応付けて残す', async () => {
+    const rootResponse = referralResponse('com', 'ns.com', '192.0.2.2');
+    rootResponse.additionals.push({ type: 'A', name: 'ns.com', data: '192.0.2.3' });
+    const glueless = nsName => ({
+        flags: 0, answers: [], authorities: [{ type: 'NS', name: 'example.com', data: nsName }], additionals: []
+    });
+    const responses = [
+        { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: rootResponse },
+        { qname: 'example.com', serverIp: '192.0.2.2', qType: 'NS', value: glueless('ns.failed.net') },
+        { qname: 'example.com', serverIp: '192.0.2.3', qType: 'NS', value: glueless('ns.expired.net') }
+    ];
+    const nxdomain = { rcode: 'NXDOMAIN', flags: 1024, answers: [], authorities: [{ type: 'SOA', name: 'net', ttl: 900, data: { minimum: 900 } }] };
+    const result = await getZoneApex('example.com', new Map(), {
+        ...createZoneApexTestDependencies(responses),
+        // ns.expired.net は TLD が NXDOMAIN を返し、ns.failed.net は応答を得られない
+        resolveServerIPs: async (name, options) => {
+            if (name === 'a.root-servers.net') return ['192.0.2.1'];
+            if (name === 'ns.expired.net') {
+                for (const type of ['A', 'AAAA']) await options.queryDirectlyUDP(name, '192.0.2.1', new Map(), type);
+            }
+            return [];
+        },
+        queryDirectlyUDP: async (qname, serverIp, cache, qType) => qname === 'ns.expired.net'
+            ? nxdomain
+            : responses.find(item => item.qname === qname && item.serverIp === serverIp && item.qType === qType).value
+    });
+
+    assert.equal(result.zoneApex, '');
+    const log = result.explorationLogs.find(entry => entry.status === 'FOLLOW_DELEGATION' && entry.qname === 'example.com');
+    assert.deepEqual(log.nsAddressResolutions.map(({ nsName, status, referralServer, nxdomainZone }) =>
+        [nsName, status, referralServer, nxdomainZone ?? null]), [
+        ['ns.failed.net', 'FAILED', '192.0.2.2', null],
+        ['ns.expired.net', 'NXDOMAIN', '192.0.2.3', 'net']
+    ]);
+});
+
 test('ゾーン頂点探索は全親サーバーの ADDITIONAL と通信失敗を別々に保持する', async () => {
     const parentIPs = ['192.0.2.2', '192.0.2.3', '2001:db8::4', '192.0.2.5'];
     const rootResponse = referralResponse('com', 'ns.com', parentIPs[0]);

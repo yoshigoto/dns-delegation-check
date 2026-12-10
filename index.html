@@ -1800,9 +1800,14 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
                 ));
             }
 
+            // 探索ログには複数の親サーバーの委任の名前解決結果が並ぶことがあるため、その場合は委任を返した親を示す
+            const referralServers = new Set((node.nsAddressResolutions || []).map(resolution => resolution.referralServer).filter(Boolean));
             const resolutionNotes = (node.nsAddressResolutions || []).flatMap(resolution => {
                 const detail = nsResolutionDetail(resolution);
-                return detail ? [`${resolution.nsName}: ${detail}`] : [];
+                const name = referralServers.size > 1
+                    ? (isEnglish ? `${resolution.nsName} (delegation from ${resolution.referralServer})` : `${resolution.nsName}（${resolution.referralServer} の委任）`)
+                    : resolution.nsName;
+                return detail ? [`${name}: ${detail}`] : [];
             });
             if (resolutionNotes.length > 0) {
                 chips.push(createCheckChip(
