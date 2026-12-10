@@ -2476,21 +2476,31 @@ function summarizeNsRedundancy(rows) {
             issues.push(isEnglish ? `${names.join(', ')} share the address ${address}` : `${names.join('、')} が同じアドレス ${address} を使っています`);
         }
     });
-    if (addresses.length > 0 && networks.length < 2) {
-        issues.push(isEnglish ? `All addresses are in the same network (${networks[0]})` : `すべてのアドレスが同じネットワーク（${networks[0]}）にあります`);
+    // アドレスも Glue もない NS 名があると、その NS 名のネットワークやアドレス種別は分からないため、確認は不完全になる
+    const unknownNames = rows.filter(row => row.ips.length === 0 && row.glue.length === 0).map(row => row.name);
+    if (unknownNames.length === 0) {
+        if (addresses.length > 0 && networks.length < 2) {
+            issues.push(isEnglish ? `All addresses are in the same network (${networks[0]})` : `すべてのアドレスが同じネットワーク（${networks[0]}）にあります`);
+        }
+        if (ipv4Count > 0 && ipv6Count === 0) issues.push(isEnglish ? 'No IPv6 addresses' : 'IPv6 のアドレスがありません');
+        if (ipv6Count > 0 && ipv4Count === 0) issues.push(isEnglish ? 'No IPv4 addresses' : 'IPv4 のアドレスがありません');
     }
-    if (ipv4Count > 0 && ipv6Count === 0) issues.push(isEnglish ? 'No IPv6 addresses' : 'IPv6 のアドレスがありません');
-    if (ipv6Count > 0 && ipv4Count === 0) issues.push(isEnglish ? 'No IPv4 addresses' : 'IPv4 のアドレスがありません');
+    const incompleteNote = unknownNames.length > 0
+        ? (isEnglish
+            ? `Incomplete: no address is known for ${unknownNames.join(', ')}`
+            : `確認不完全（アドレス不明の NS 名: ${unknownNames.join('、')}）`)
+        : '';
     const counts = isEnglish
         ? `${rows.length} NS names, ${addresses.length} addresses (IPv4 ${ipv4Count}, IPv6 ${ipv6Count}), ${networks.length} networks`
         : `NS 名 ${rows.length}、アドレス ${addresses.length}（IPv4 ${ipv4Count}・IPv6 ${ipv6Count}）、ネットワーク ${networks.length}`;
-    const checked = rows.length > 0 && (addresses.length > 0 || issues.length > 0);
+    const checked = rows.length > 0;
+    const findings = [...issues, ...(incompleteNote ? [incompleteNote] : [])];
     return {
-        checked, issues, networks, counts,
+        checked, issues, incompleteNote, networks, counts,
         text: !checked ? (isEnglish ? 'Not checked' : '未確認')
-            : issues.length > 0 ? issues.join(isEnglish ? '; ' : '、')
+            : findings.length > 0 ? findings.join(isEnglish ? '; ' : '、')
                 : (isEnglish ? `No issues (${counts})` : `問題なし（${counts}）`),
-        tone: !checked ? 'info' : issues.length > 0 ? 'warning' : 'success'
+        tone: !checked ? 'info' : findings.length > 0 ? 'warning' : 'success'
     };
 }
 
@@ -2510,13 +2520,14 @@ function renderNsRedundancy(rows, target) {
     const box = document.createElement('div');
     box.className = `parent-ns-comparison ${redundancy.tone === 'warning' ? 'match-fail' : 'match-success'}`;
     const lines = !redundancy.checked
-        ? [isEnglish ? 'Could not check redundancy because no delegated NS names or addresses are available.' : '委任先 NS 名やアドレスがないため、冗長性を確認できません。']
+        ? [isEnglish ? 'Could not check redundancy because no delegated NS names are available.' : '委任先 NS 名がないため、冗長性を確認できません。']
         : [
             redundancy.counts,
             ...(redundancy.networks.length > 0 ? [`${isEnglish ? 'Networks' : 'ネットワーク'}: ${redundancy.networks.join(', ')}`] : []),
-            ...(redundancy.issues.length > 0
-                ? redundancy.issues.map(issue => `⚠️ ${issue}`)
-                : [isEnglish ? '✅ No redundancy issues were found.' : '✅ 冗長性の問題は見つかりませんでした。'])
+            ...redundancy.issues.map(issue => `⚠️ ${issue}`),
+            ...(redundancy.incompleteNote ? [`⚠️ ${redundancy.incompleteNote}`] : []),
+            ...(redundancy.issues.length === 0 && !redundancy.incompleteNote
+                ? [isEnglish ? '✅ No redundancy issues were found.' : '✅ 冗長性の問題は見つかりませんでした。'] : [])
         ];
     lines.forEach(line => {
         const row = document.createElement('p');

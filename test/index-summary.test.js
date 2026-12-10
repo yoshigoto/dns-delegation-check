@@ -1889,3 +1889,19 @@ test('TCP で応答しない委任先を、ログのチップ・所見・要点�
     assert.deepEqual([item.children[1].textContent, item.className], ['応答なし 1/2 台', 'summary-item warning']);
     assert.match(getElementText(panel), /TCP_NOT_RESPONDING[\s\S]*192\.0\.2\.20 \(ns1\.example\.com\): TCP での SOA の問い合わせに応答がありません（TIMEOUT）。/);
 });
+
+test('アドレスも Glue もない NS 名がある場合は、冗長性の確認が不完全であることを要点と詳細に示す', () => {
+    const { context } = loadPage('ja');
+    const rows = [
+        { name: 'ns1.example.com', ips: ['192.0.2.1', '2001:db8::1'], glue: [] },
+        { name: 'ns2.example.com', ips: [], glue: [] }
+    ];
+    const result = context.summarizeNsRedundancy(rows);
+    assert.deepEqual([result.tone, result.text], ['warning', '確認不完全（アドレス不明の NS 名: ns2.example.com）']);
+
+    const target = createElement();
+    context.renderNsRedundancy(rows, target);
+    const text = getElementText(target);
+    assert.match(text, /⚠️ 確認不完全（アドレス不明の NS 名: ns2\.example\.com）/);
+    assert.doesNotMatch(text, /冗長性の問題は見つかりませんでした/);
+});
