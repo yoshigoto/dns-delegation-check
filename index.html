@@ -820,6 +820,7 @@ function translateDetail(detail, status = '') {
         LAME_DELEGATION_SOA_OWNER_MISMATCH: 'The SOA record owner name does not match the zone name.',
         GLUE_COMPARISON_INCOMPLETE: 'The delegated server did not provide all authoritative A/AAAA answers needed to compare glue.',
         ADDRESS_LIMIT_EXCEEDED: 'The limit on additional name servers or addresses was exceeded, so this server was not queried. The comparison is incomplete.',
+        EDNS_NOT_SUPPORTED: 'The server returned FORMERR to a query with EDNS, so the query was retried without EDNS.',
         SOA_COMPARISON_INCOMPLETE: 'SOA data was incomplete and could not be compared across authoritative servers.',
         COLOCATED_DELEGATION: 'The parent and child zones are hosted by the same authoritative servers, so their delegation data cannot be compared.',
         NETWORK_ERROR: 'A network or DNS response processing error occurred.',
@@ -1011,6 +1012,12 @@ function lameDelegationDetail(reason) {
     return isEnglish
         ? `This delegated server ${response}, so it does not serve the zone (lame delegation). Depending on the DNS provider, a third party could create the zone there and take over the delegation. Remove the delegation at the parent (registrar) if it is not needed, or set up the zone at the DNS provider.`
         : `この委任先は${response}。ゾーンを提供していない状態（lame delegation）です。DNS 事業者によっては、第三者がこのゾーンを作成して委任を乗っ取れるおそれがあります。不要な委任なら親（レジストラ）の登録から削除し、必要なら DNS 事業者でゾーンを設定してください。`;
+}
+
+function ednsFallbackDetail() {
+    return isEnglish
+        ? 'The server returned FORMERR to a query with EDNS (RFC 6891), so the query was retried without EDNS. A server without EDNS cannot return UDP responses larger than 512 bytes or DNSSEC data, which can slow down or break resolution. Check the server software and any devices in the path, such as firewalls.'
+        : 'EDNS（RFC 6891）付きの問い合わせに FORMERR を返したため、EDNS なしで再試行しました。EDNS に対応していない権威サーバーは、UDP で 512 バイトを超える応答や DNSSEC の情報を返せないため、名前解決が遅くなったり失敗したりすることがあります。サーバーのソフトウェアや、途中の機器（ファイアウォールなど）の設定を確認してください。';
 }
 
 function nsResolutionDetail(resolution) {
@@ -1284,6 +1291,11 @@ function buildSummary(
         seenFindings.add(key);
         return true;
     });
+    // EDNS なしで再試行したサーバーは、ステータスとは別に所見として示す
+    new Map(logData.filter(item => item.ednsFallback).map(item => [item.server, item])).forEach(item => findings.push({
+        status: 'EDNS_NOT_SUPPORTED', server: item.server, serverName: item.serverName,
+        detail: 'EDNS 付きの問い合わせに FORMERR を返したため、EDNS なしで再試行しました。'
+    }));
 
     // 判定バナーは、優先度順の規則のうち最初に当てはまるものを使う。どれにも当てはまらなければ正常。
     // 先頭の規則ほど優先され、入力名がゾーン頂点として確定できたかどうかで規則を分けている。
@@ -1641,6 +1653,10 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
                 chips.push(createCheckChip(
                     isEnglish ? 'Delegation hijack risk' : '委任の乗っ取りの危険', false, lameDelegationDetail(node.lameDelegation)
                 ));
+            }
+
+            if (node.ednsFallback) {
+                chips.push(createCheckChip(isEnglish ? 'EDNS not supported' : 'EDNS 非対応', false, ednsFallbackDetail()));
             }
 
             if (node.nsMatch) {

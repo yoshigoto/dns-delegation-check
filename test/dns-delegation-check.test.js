@@ -1840,6 +1840,23 @@ test('委任先がゾーンを提供していない応答だけを lame delegati
         });
     }
 });
+
+test('NS・SOA の問い合わせを EDNS なしで再試行したサーバーを EDNS 非対応として示す', async t => {
+    const zone = 'child.example.com';
+    for (const [title, fallbackType, expected] of [['NS', 'NS', true], ['SOA', 'SOA', true], ['再試行なし', null, undefined]]) {
+        await t.test(title, async () => {
+            const [log] = await traceDomain(zone, ['192.0.2.20'], new Map(), null, 2, [], {}, {
+                resolveServerIPs: async () => null,
+                queryDirectlyUDP: async (name, ip, cache, type) => ({
+                    rcode: 'NOERROR', flags: 1024,
+                    answers: type === 'NS' ? [{ type, name: zone, data: `ns1.${zone}` }] : [],
+                    ...(type === fallbackType ? { retryWithoutEdns: true } : {})
+                })
+            }, {}, zone);
+            assert.equal(log.ednsFallback, expected);
+        });
+    }
+});
 test('タイムアウトの診断に再送を含む送信回数を示す', async () => {
     const trace = response => traceDomain('child.example.com', ['192.0.2.20'], new Map(), null, 1, [], {}, {
         resolveServerIPs: async () => null,

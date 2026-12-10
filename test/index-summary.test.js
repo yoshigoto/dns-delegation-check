@@ -1566,6 +1566,23 @@ test('ゾーンを提供していない委任先と、ドメインが存在し�
     }
 });
 
+test('EDNS なしで再試行したサーバーを、ログのチップと所見に EDNS 非対応として日英で示す', () => {
+    for (const [lang, chipLabel, findingText] of [
+        ['ja', '⚠️ EDNS 非対応', /EDNS_NOT_SUPPORTED[\s\S]*192\.0\.2\.20 \(ns1\.example\.com\): EDNS 付きの問い合わせに FORMERR を返したため/],
+        ['en', '⚠️ EDNS not supported', /EDNS_NOT_SUPPORTED[\s\S]*192\.0\.2\.20 \(ns1\.example\.com\): The server returned FORMERR/]
+    ]) {
+        const { context, elements } = loadPage(lang);
+        const log = { server: '192.0.2.20', serverName: 'ns1.example.com', parent: null, status: 'SUCCESS', ednsFallback: true };
+        const target = createElement();
+        context.renderLogTree([log], target);
+        const chip = collectElements(target).find(element => element.className === 'check-chip match-fail');
+        assert.equal(chip.children[0].textContent, chipLabel);
+
+        context.buildSummary([{ status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' }, log]);
+        assert.match(getElementText(elements.get('summary-panel')), findingText);
+    }
+});
+
 test('非権威応答や DNS エラーを Glue の比較不能の理由として日英で表示する', () => {
     for (const [lang, nonAuthoritativeText, refusedText] of [
         ['ja', /A: 比較不能（理由：非権威応答 \(AA=0\)）/, /AAAA: 比較不能（理由：REFUSED）/],

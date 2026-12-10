@@ -1050,6 +1050,8 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         const visitedOnPath = new Set([...visitedServerIPs, serverIp]);
 
         const res = await queryUDP(domain, serverIp, dnsResponseCache, 'NS');
+        // EDNS 付きの問い合わせに FORMERR を返し、EDNS なしで再試行したサーバーは EDNS 非対応として示す。
+        if (res.retryWithoutEdns) logEntry.ednsFallback = true;
 
         if (res.error === 'TIMEOUT') {
             logEntry.status = 'LAME_DELEGATION_TIMEOUT';
@@ -1097,6 +1099,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         if (currentDepth > 1) {
             const soaName = normalizeDnsName(currentZone || domain);
             const soaRes = await queryUDP(soaName, serverIp, dnsResponseCache, 'SOA');
+            if (soaRes.retryWithoutEdns) logEntry.ednsFallback = true;
             const soaCacheNote = soaRes.isCached ? ' (キャッシュ再利用)' : '';
             if (soaRes.error) {
                 if (soaRes.error === 'TIMEOUT') {
