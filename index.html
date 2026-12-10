@@ -1657,7 +1657,8 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
 
             const hasAddressNotes = (node.fallbackAddressNotes && node.fallbackAddressNotes.length > 0) ||
                 (Array.isArray(node.addressSelectionNotes) && node.addressSelectionNotes.length > 0);
-            const rfc9471NotAdopted = !!node.rfc9471 && node.rfc9471.includes('採用しません');
+            // サーバーの注記は、sibling glue と unrelated のアドレスを「採用せず、名前解決を行います」と示す
+            const rfc9471NotAdopted = !!node.rfc9471 && node.rfc9471.includes('採用せず');
             if (node.rfc9471 || hasAddressNotes) {
                 // 参考情報は 1 つの注記にまとめ、採用されなかった IP アドレスや代替採用があるときだけ開く
                 chips.push(createCheckChip(

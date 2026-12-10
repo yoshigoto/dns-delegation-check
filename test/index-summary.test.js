@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { summarizeRfc9471Referral } from '../dns-delegation-check.js';
 
 function createElement() {
     return {
@@ -800,6 +801,14 @@ test('domain クエリは localStorage より優先される', async () => {
     assert.equal(localStorageValues.get('dns-delegation-check-domain'), 'query.example.com');
 });
 
+// 画面はサーバーが返す日本語の注記で不採用を判定するため、注記はサーバーの関数で作る
+const referralNsRecords = ['ns1.example.com', 'ns.sibling.com', 'ns.example.net']
+    .map(data => ({ type: 'NS', name: 'example.com', data }));
+const inDomainGlue = { type: 'A', name: 'ns1.example.com', data: '192.0.2.1' };
+const siblingGlue = { type: 'A', name: 'ns.sibling.com', data: '192.0.2.2' };
+const unrelatedAddress = { type: 'A', name: 'ns.example.net', data: '192.0.2.3' };
+const referralNote = additionals => summarizeRfc9471Referral(referralNsRecords, additionals, '', 'com');
+
 test('ADDITIONAL の IP アドレス採用を委任ログの専用ボックスにだけ表示する', () => {
     const { renderLogTree } = loadPageWithSearch();
     const target = createElement();
@@ -813,7 +822,7 @@ test('ADDITIONAL の IP アドレス採用を委任ログの専用ボックス�
         {
             server: '192.0.2.3', parent: null, status: 'DELEGATED',
             detail: 'AUTHORITY SECTION に NS レコード。',
-            rfc9471: 'RFC 9499 で Unrelated と分類されるアドレスは採用しません。',
+            rfc9471: referralNote([unrelatedAddress]),
             fallbackAddressNotes: []
         }
     ], target);
@@ -832,6 +841,23 @@ test('ADDITIONAL の IP アドレス採用を委任ログの専用ボックス�
     assert.equal(elements.filter(element => element.className === 'rfc9471-box match-fail').length, 1);
     assert.match(elements.find(element => element.className === 'rfc9471-box match-fail').innerText, /RFC 9471 \/ RFC 9499 確認結果/);
     assert.ok(elements.filter(element => element.className === 'server-detail').every(element => !element.textContent.includes('ADDITIONAL SECTION')));
+});
+
+test('サーバーの注記が sibling glue や unrelated のアドレスを採用しなかったことを示すときは、警告として開く', () => {
+    const { renderLogTree } = loadPageWithSearch();
+    const target = createElement();
+    renderLogTree([[inDomainGlue], [inDomainGlue, siblingGlue], [inDomainGlue, unrelatedAddress]]
+        .map((additionals, index) => ({
+            server: `192.0.2.${10 + index}`, parent: null, status: 'DELEGATED',
+            detail: 'AUTHORITY SECTION に NS レコード。', rfc9471: referralNote(additionals)
+        })), target);
+
+    const chips = collectElements(target).filter(element => element.className === 'check-chip note-info');
+    assert.deepEqual(chips.map(chip => [chip.open === true, chip.children[1].children[0].className]), [
+        [false, 'rfc9471-box match-success'],
+        [true, 'rfc9471-box match-fail'],
+        [true, 'rfc9471-box match-fail']
+    ]);
 });
 
 test('委任追跡ログで他の子権威サーバーと異なる NS 名を強調する', () => {
