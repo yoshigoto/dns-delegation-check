@@ -1113,6 +1113,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
     }
 
     const queriedServerLogs = [];
+    const tcpChecks = [];
     // 照合だけの項目は、ほかの親サーバーの下で問い合わせ済みの委任先について、この親の委任 (NS 名と Glue) と照合する。
     // サーバー自体の応答 (SOA、子サーバー間の比較、lame・EDNS の判定、その先の追跡) は、問い合わせ済みの項目で示す。
     const comparisonOnly = dependencies.comparisonOnly === true;
@@ -1132,6 +1133,16 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         };
         queriedServerLogs.push(logEntry);
         const visitedOnPath = new Set([...visitedServerIPs, serverIp]);
+        // 委任先が TCP でも応答するかを、UDP の問い合わせと並行して確認する (RFC 7766、RFC 9210)。
+        // UDP で応答がない場合も確認し、どの経路で終わっても結果を記録する (traceDomain の最後で待つ)。
+        // 応答キャッシュのキーは UDP と TCP を区別しないため、UDP の応答を再利用しないよう専用のキャッシュを使う。
+        // 宛先制限・送信数の上限・中断では TCP の到達性を判定できないため、結果を記録しない。
+        if (isChildServer && queryTCP) {
+            tcpChecks.push(queryTCP(normalizeDnsName(currentZone || domain), serverIp, new Map(), 'SOA').then(response => {
+                if (['BLOCKED_ADDRESS', 'QUERY_LIMIT_EXCEEDED', 'ABORTED'].includes(response.error)) return;
+                logEntry.tcpCheck = response.error ? { success: false, error: response.error } : { success: true };
+            }));
+        }
 
         const res = await queryInTrace(domain, serverIp, dnsResponseCache, 'NS');
         // EDNS 付きの問い合わせに FORMERR を返し、EDNS なしで再試行したサーバーは EDNS 非対応として示す。
@@ -1177,13 +1188,6 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         }
 
         if (isChildServer) logEntry.childNsRrset = [];
-        // 委任先が TCP でも応答するかを、SOA の問い合わせと並行して確認する (RFC 7766、RFC 9210)。
-        // 応答キャッシュのキーは UDP と TCP を区別しないため、UDP の応答を再利用しないよう専用のキャッシュを使う。
-        const tcpCheck = isChildServer && queryTCP
-            ? queryTCP(normalizeDnsName(currentZone || domain), serverIp, new Map(), 'SOA').then(response =>
-                ['QUERY_LIMIT_EXCEEDED', 'ABORTED'].includes(response.error) ? null
-                    : response.error ? { success: false, error: response.error } : { success: true })
-            : null;
 
         let soaFailureStatus = null;
         let soaFailureDetail = '';
@@ -1252,11 +1256,6 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
                 logEntry.soaMatch.cached = !!soaRes.isCached;
                 if (soaFailureStatus) logEntry.soaMatch.failure = { status: soaFailureStatus, detail: soaFailureDetail };
             }
-        }
-
-        if (tcpCheck) {
-            const tcpResult = await tcpCheck;
-            if (tcpResult) logEntry.tcpCheck = tcpResult;
         }
 
         const pushLogEntry = () => {
@@ -1443,6 +1442,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         }
         return results;
     }));
+    await Promise.all(tcpChecks);
     summarizeSoaResponses(queriedServerLogs);
     return serverResults.flat();
 }

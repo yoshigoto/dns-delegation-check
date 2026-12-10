@@ -1963,3 +1963,23 @@ test('委任先が TCP でも応答するかを、専用のキャッシュを使
         });
     }
 });
+
+test('UDP で応答しない委任先や REFUSED を返す委任先も TCP での応答を確認し、宛先制限では判定しない', async t => {
+    const zone = 'child.example.com';
+    const cases = [
+        ['UDP でタイムアウト', { error: 'TIMEOUT' }, async () => ({ error: 'TIMEOUT' }), { success: false, error: 'TIMEOUT' }],
+        ['UDP で REFUSED', { rcode: 'REFUSED', flags: 0 }, async () => ({ rcode: 'REFUSED', flags: 0 }), { success: true }],
+        ['宛先制限', { error: 'TIMEOUT' }, async () => assert.fail('拒否した宛先には送信しない'), undefined, () => false]
+    ];
+    for (const [title, udpResponse, tcp, expected, isAllowedServerIP] of cases) {
+        await t.test(title, async () => {
+            const [log] = await traceDomain(zone, ['192.0.2.20'], new Map(), null, 2, [], {}, {
+                resolveServerIPs: async () => null,
+                queryDirectlyUDP: async () => udpResponse,
+                queryDirectlyTCP: tcp,
+                ...(isAllowedServerIP ? { isAllowedServerIP } : {})
+            }, {}, zone);
+            assert.deepEqual(log.tcpCheck, expected);
+        });
+    }
+});
