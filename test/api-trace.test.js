@@ -566,7 +566,8 @@ test('POST /api/trace は CNAME による探索終了を空の委任追跡ログ
     await withServer(t, fixture.dependencies, async baseUrl => {
         const body = await requestTrace(baseUrl);
         assert.equal(body.parentDelegationUnavailable, false);
-        assert.equal(body.zoneApexLog.at(-1).status, 'CNAME_FOUND');
+        assert.equal(body.zoneApexLog.at(-1).status, 'DELEGATED_CNAME_FOUND');
+        assert.match(body.zoneApexLog.at(-1).detail, /example\.com -> alias\.example\.net/);
         assert.deepEqual(body.traceLog, []);
         assert.deepEqual(body.parentGlueInfos, []);
         assert.equal(fixture.queries.length, 3);

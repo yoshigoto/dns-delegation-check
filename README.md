@@ -73,6 +73,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 | `QUERY_LIMIT_EXCEEDED` | 1 回の検査で送信できる DNS メッセージ数の上限に達した |
 | `ZONE_APEX_LOOKUP_TIMEOUT` | ゾーン頂点の探索が 30 秒以内に完了しなかった |
 | `CNAME_FOUND` | 入力名が CNAME のため、委任検査を終了した |
+| `DELEGATED_CNAME_FOUND` | 親が入力名への委任を返した一方、委任先が同じ名前の CNAME を返した。ゾーン頂点に CNAME が設定されているとは断定せず、ゾーン設定または委任先の応答の確認を促す。参照先は追跡せず、委任検査を終了する |
 | `DNAME_FOUND` | DNAME が見つかり、ゾーン頂点を確定できなかった |
 | `EDNS_NOT_SUPPORTED` | 権威サーバーが EDNS 付きの問い合わせに FORMERR を返し、EDNS なしで再試行した（「検出された所見」にだけ表示し、ログのステータスは変えない） |
 | `TCP_NOT_RESPONDING` | 委任先の権威サーバーが TCP での SOA の問い合わせに応答しなかった（「検出された所見」にだけ表示し、ログのステータスは変えない） |

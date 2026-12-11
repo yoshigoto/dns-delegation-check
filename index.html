@@ -799,6 +799,11 @@ function translateDetail(detail, status = '') {
         const match = detail.match(/^(.+?) への委任 NS は見つかりませんでした。/);
         return `No delegation NS records were found${match ? ` for ${match[1]}` : ''}. If an ancestor zone is identified, its delegation will be checked.`;
     }
+    if (status === 'DELEGATED_CNAME_FOUND') {
+        const match = detail.match(/入力名の CNAME \(([^ ]+) -> ([^)]+)\)/);
+        const server = detail.match(/\(([^()]*)\)$/);
+        return `The parent delegated this name, but a delegated server returned a CNAME${match ? ` (${match[1]} -> ${match[2]})` : ''}. A normal zone apex cannot have a CNAME alongside SOA and NS records. Check the zone configuration or the delegated server's response. The CNAME target was not followed; the delegation check stopped.${server ? ` (${server[1]})` : ''}`;
+    }
     if (status === 'LAME_DELEGATION_TIMEOUT') {
         // 日本語の詳細に付く送信回数とキャッシュ再利用の注記を英語でも残す
         const attempts = detail.match(/\((\d+) 回送信\)/);
@@ -829,6 +834,7 @@ function translateDetail(detail, status = '') {
         COLOCATED_DELEGATION: 'The parent and child zones are hosted by the same authoritative servers, so their delegation data cannot be compared.',
         NETWORK_ERROR: 'A network or DNS response processing error occurred.',
         CNAME_FOUND: 'The input name is a CNAME and is not eligible for delegation checks.',
+        DELEGATED_CNAME_FOUND: 'The parent delegated this name, but a delegated server returned a CNAME.',
         DNAME_FOUND: 'A DNAME record prevents the zone apex from being determined.',
         ADDRESS_RECORD_FOUND: 'The input name is a host with an A or AAAA record, not a zone apex.',
         SUCCESS: 'The delegation is correct.',
@@ -1099,6 +1105,7 @@ function buildSummary(
     const missingAuthorityNsCount = logData.filter(item => item.status === 'LAME_DELEGATION_NO_AUTHORITY_NS').length;
     const maxDepthCount = logData.filter(item => item.status === 'LAME_DELEGATION_MAX_DEPTH').length;
     const cnameFound = logData.some(item => item.status === 'CNAME_FOUND');
+    const delegatedCnameFound = logData.some(item => item.status === 'DELEGATED_CNAME_FOUND');
     const dnameFound = logData.some(item => item.status === 'DNAME_FOUND');
     const addressRecordFound = logData.some(item => item.status === 'ADDRESS_RECORD_FOUND');
     const noDelegationForQname = logData.some(item => item.status === 'NO_DELEGATION_FOR_QNAME');
@@ -1350,6 +1357,11 @@ function buildSummary(
             when: queryLimitExceeded,
             ja: '⚠️  要確認: DNS メッセージ送信数が上限に達したため、検査結果は不完全です',
             en: '⚠️ Review needed: The DNS transmission limit was reached; results are incomplete.'
+        },
+        {
+            when: !isApexDetermined && delegatedCnameFound,
+            ja: '⚠️  要確認: 入力名への委任がある一方、委任先が CNAME を返しました。ゾーン設定または委任先の応答を確認してください',
+            en: '⚠️ Review needed: The parent delegated this name, but a delegated server returned a CNAME. Check the zone configuration or the delegated server response.'
         },
         {
             when: !isApexDetermined && cnameFound,
@@ -1641,7 +1653,7 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
             if (node.status === 'COLOCATED_DELEGATION') typeKey = 'COLOCATED';
             if (node.status && node.status.startsWith('LAME_DELEGATION')) typeKey = 'LAME';
             if (['SOA_COMPARISON_INCOMPLETE', 'GLUE_COMPARISON_INCOMPLETE', 'ADDRESS_LIMIT_EXCEEDED'].includes(node.status)) typeKey = 'WARNING';
-            if (node.status === 'ERROR' || node.status === 'NETWORK_ERROR' || node.status === 'ADDRESS_RECORD_FOUND' || node.status === 'NO_DELEGATION_FOR_QNAME' || node.status === 'ZONE_APEX_LOOKUP_TIMEOUT' || node.status === 'QUERY_LIMIT_EXCEEDED' || node.status === 'UNEXPECTED_RESPONSE') typeKey = 'ERROR';
+            if (node.status === 'ERROR' || node.status === 'NETWORK_ERROR' || node.status === 'ADDRESS_RECORD_FOUND' || node.status === 'DELEGATED_CNAME_FOUND' || node.status === 'NO_DELEGATION_FOR_QNAME' || node.status === 'ZONE_APEX_LOOKUP_TIMEOUT' || node.status === 'QUERY_LIMIT_EXCEEDED' || node.status === 'UNEXPECTED_RESPONSE') typeKey = 'ERROR';
             if (isZoneApexLog && (node.status === 'NETWORK_ERROR' || node.status === 'UNEXPECTED_RESPONSE' || node.status === 'NO_DELEGATION_FOR_QNAME')) typeKey = 'WARNING';
 
             const itemBlock = document.createElement('div');
@@ -2766,10 +2778,11 @@ function renderZoneApexPath(zoneApexLog, apexName, target) {
     const stepsByName = new Map();
     const problemStatuses = new Set([
         'ERROR', 'NETWORK_ERROR', 'UNEXPECTED_RESPONSE', 'QUERY_LIMIT_EXCEEDED', 'ZONE_APEX_LOOKUP_TIMEOUT',
-        'NO_DELEGATION_FOR_QNAME'
+        'NO_DELEGATION_FOR_QNAME', 'DELEGATED_CNAME_FOUND'
     ]);
     const specialLabels = {
         CNAME_FOUND: 'CNAME',
+        DELEGATED_CNAME_FOUND: isEnglish ? 'CNAME at delegated name' : '委任先で CNAME',
         DNAME_FOUND: 'DNAME',
         ADDRESS_RECORD_FOUND: 'A/AAAA'
     };
@@ -2785,7 +2798,7 @@ function renderZoneApexPath(zoneApexLog, apexName, target) {
         else if (item.status === 'COLOCATED_DELEGATION') step.colocated = true;
         else if (item.status === 'AUTHORITATIVE_NO_DELEGATION') step.noDelegation = true;
         else if (specialLabels[item.status]) step.special = specialLabels[item.status];
-        else if (problemStatuses.has(item.status) || (item.status || '').startsWith('LAME_DELEGATION')) step.problem = true;
+        if (problemStatuses.has(item.status) || (item.status || '').startsWith('LAME_DELEGATION')) step.problem = true;
         if (item.status === 'NO_DELEGATION_FOR_QNAME') step.noDelegation = true;
     });
     if (steps.length === 0) return;
@@ -2850,7 +2863,7 @@ function buildDualLogView(
         // 探索の詳細は折りたたみ、頂点名・ログ件数・警告数を 1 行で示す。問題があるときだけ開く。
         const problemStatuses = new Set([
             'ERROR', 'NETWORK_ERROR', 'ADDRESS_RECORD_FOUND', 'NO_DELEGATION_FOR_QNAME', 'ZONE_APEX_LOOKUP_TIMEOUT',
-            'QUERY_LIMIT_EXCEEDED', 'UNEXPECTED_RESPONSE', 'CNAME_FOUND', 'DNAME_FOUND'
+            'QUERY_LIMIT_EXCEEDED', 'UNEXPECTED_RESPONSE', 'CNAME_FOUND', 'DELEGATED_CNAME_FOUND', 'DNAME_FOUND'
         ]);
         const problemCount = zoneApexLog.filter(item =>
             item.status && (item.status.startsWith('LAME_DELEGATION') || problemStatuses.has(item.status))).length;
