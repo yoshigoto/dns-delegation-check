@@ -1901,12 +1901,25 @@ test('委任先 NS の冗長性を、NS 名の数・アドレスの共有・ネ�
         return [result.tone, result.text];
     };
 
-    assert.deepEqual(check([
+    const healthyRows = [
         row('ns1.example.com', ['192.0.2.1', '2001:db8::1']),
         row('ns2.example.net', [], ['198.51.100.1', '2001:db8:1::1'])
-    ]), ['success', '問題なし（NS 名 2、アドレス 4（IPv4 2・IPv6 2）、ネットワーク 4）']);
+    ];
+    const counts = 'NS 名: 2 件、アドレス: 4 個（IPv4: 2 個・IPv6: 2 個）、ネットワーク: 4 個';
+    assert.deepEqual(check(healthyRows), ['success', `問題なし（${counts}）`]);
+    const target = createElement();
+    context.renderNsRedundancy(healthyRows, target);
+    assert.equal(target.children[2].children[0].textContent, counts);
+    const healthyPage = loadPage('ja');
+    healthyPage.context.buildSummary([{ status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' }], false, null, null, healthyRows);
+    const healthyItem = healthyPage.elements.get('summary-panel').children[2].children.find(element => element.children[0].textContent === 'NS の冗長性');
+    assert.equal(healthyItem.children[1].textContent, `問題なし（${counts}）`);
     assert.deepEqual(check([row('ns1.example.com', ['192.0.2.1'])]),
         ['warning', 'NS 名が 1 つだけです、すべてのアドレスが同じネットワーク（192.0.2.0/24）にあります、IPv6 のアドレスがありません']);
+    const warningTarget = createElement();
+    context.renderNsRedundancy([row('ns1.example.com', ['192.0.2.1'])], warningTarget);
+    assert.equal(warningTarget.children[2].children[0].textContent,
+        'NS 名: 1 件、アドレス: 1 個（IPv4: 1 個・IPv6: 0 個）、ネットワーク: 1 個');
     // 圧縮表記の IPv6 も /48 で同じネットワークとみなす
     assert.deepEqual(check([row('ns1.example.com', ['2001:db8::1']), row('ns2.example.com', ['2001:db8:0:1::1'])]),
         ['warning', 'すべてのアドレスが同じネットワーク（2001:db8:0::/48）にあります、IPv4 のアドレスがありません']);
@@ -1918,6 +1931,19 @@ test('委任先 NS の冗長性を、NS 名の数・アドレスの共有・ネ�
     const item = elements.get('summary-panel').children[2].children.find(element => element.children[0].textContent === 'NS の冗長性');
     assert.equal(item.className, 'summary-item warning');
     assert.match(item.children[1].textContent, /^NS 名が 1 つだけです/);
+});
+
+test('NS の冗長性の件数を英語でも項目と区別して表示する', () => {
+    const { context } = loadPage('en');
+    const rows = [
+        { name: 'ns1.example.com', ips: ['192.0.2.1', '2001:db8::1'], glue: [] },
+        { name: 'ns2.example.com', ips: ['198.51.100.1', '2001:db8:1::1'], glue: [] }
+    ];
+    const counts = 'NS names: 2, addresses: 4 (IPv4: 2 addresses, IPv6: 2 addresses), networks: 4';
+    assert.equal(context.summarizeNsRedundancy(rows).text, `No issues (${counts})`);
+    const target = createElement();
+    context.renderNsRedundancy(rows, target);
+    assert.equal(target.children[2].children[0].textContent, counts);
 });
 
 test('TCP で応答しない委任先を、ログのチップ・所見・要点に表示する', () => {
