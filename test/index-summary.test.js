@@ -860,7 +860,11 @@ test('ADDITIONAL の IP アドレス採用を委任ログの専用ボックス�
     assert.match(boxes[0].innerText, /IP アドレスの採用元:\rNS 名の名前解決に失敗したため、親の ADDITIONAL SECTION から採用しました。\rns\.example\.net: \[192\.0\.2\.2\]/);
     assert.equal(elements.filter(element => element.className === 'rfc9471-box match-success').length, 1);
     assert.equal(elements.filter(element => element.className === 'rfc9471-box match-fail').length, 1);
-    assert.match(elements.find(element => element.className === 'rfc9471-box match-fail').innerText, /RFC 9471 \/ RFC 9499 確認結果/);
+    const unrelatedText = elements.find(element => element.className === 'rfc9471-box match-fail').innerText;
+    assert.match(unrelatedText, /RFC 9471 \/ RFC 9499 確認結果/);
+    assert.match(unrelatedText, /偽装された IP アドレスを使わせる攻撃/);
+    const { context: english } = loadPage('en');
+    assert.match(english.translateRfc9471(referralNote([unrelatedAddress])), /To prevent attacks using forged addresses/);
     assert.ok(elements.filter(element => element.className === 'server-detail').every(element => !element.textContent.includes('ADDITIONAL SECTION')));
 });
 
@@ -1139,6 +1143,7 @@ test('親の権威サーバー応答に NS 名ごとの親子照合表を表示�
     assert.equal(headers[1].textContent, 'この NS 名を返した親サーバー数');
     assert.equal(headers[3].textContent, '取得した IP アドレス');
     assert.match(getElementText(target), /親の Glue と取得した IP アドレスの照合結果/);
+    assert.match(getElementText(target), /親の応答にある A\/AAAA レコードに含まれる IP アドレス/);
     const rows = table.children[1].children.map(row => row.children.map(cell => getElementText(cell).trim().replace(/\s*\n\s*/g, ' ')));
     assert.deepEqual(rows, [
         ['ns1.example.com', '2/2 台', '192.0.2.1 (in-domain)', '192.0.2.1', '✅ Glue と一致'],
@@ -1174,7 +1179,7 @@ test('概要は調査に影響した要因を 1 行にまとめ、所見と親�
     const items = summaryPanel.children[2].children;
     const valueOf = label => items.find(item => item.children[0].textContent === label).children[1].textContent;
     assert.equal(valueOf('親子間の NS 名の照合'), '不一致（1/2 台）');
-    assert.equal(valueOf('委任先 NS のアドレス（Glue・名前解決）'), '未確認');
+    assert.equal(valueOf('委任先 NS の IP アドレス（Glue・名前解決）'), '未確認');
     assert.equal(valueOf('調査に影響した要因'), '通信エラー 1 件');
     assert.ok(!items.some(item => item.children[0].textContent === '予期しない DNS 応答'));
     const findings = getElementText(summaryPanel.children[4]);
@@ -1297,12 +1302,18 @@ test('ゾーン頂点探索の NS 名前解決の原因を日英で区別して�
     }
 });
 
+test('別名の参照先の IP アドレスを取得できない場合も参照先の名前と区別する', () => {
+    const { context } = loadPage('ja');
+    assert.equal(context.nsAliasDetail({ canonicalName: 'target.example.net', resolvedIps: [] }),
+        'CNAME → target.example.net (別名の参照先の IP アドレス未取得)。NS レコードには別名を指定できません。');
+});
+
 test('循環経路とアドレス取得の成否を日英で表示し、照合結果と区別する', () => {
     const nsName = 'ns.a.test';
     const circularDependencies = [[{ zone: 'a.test', nsName: 'ns.b.test' }, { zone: 'b.test', nsName }]];
     for (const [lang, path, failed, succeeded, count] of [
         ['ja', /a\.test への到達に ns\.b\.test の解決が必要 → b\.test への到達に ns\.a\.test の解決が必要/,
-            /アドレスは取得できませんでした/, /アドレスは取得できました/, /循環依存 1 件/],
+            /IP アドレスは取得できませんでした/, /IP アドレスは取得できました/, /循環依存 1 件/],
         ['en', /a\.test requires ns\.b\.test → b\.test requires ns\.a\.test/,
             /no address was obtained/, /an address was still obtained/, /Circular dependency \(1\)/]
     ]) {
@@ -1465,7 +1476,7 @@ test('概要の NS アドレス項目は親子照合表の判定と同じ結果�
     ];
     buildDualLogView([{ status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.org。' }], traceLog, target, false, [info]);
 
-    const item = summaryPanel.children[2].children.find(element => element.children[0].textContent === '委任先 NS のアドレス（Glue・名前解決）');
+    const item = summaryPanel.children[2].children.find(element => element.children[0].textContent === '委任先 NS の IP アドレス（Glue・名前解決）');
     assert.equal(item.children[1].textContent, 'NS 名 4 件: Glue と一致 2 件、名前解決で取得 1 件、IP アドレスを取得できず 1 件');
     assert.equal(item.className, 'summary-item warning');
 
@@ -1660,7 +1671,7 @@ test('レコード種別ごとの情報がない場合も、子のアドレス�
 
 test('親サーバー間の Glue は NS アドレスの内訳とは別に表示する', () => {
     for (const [lang, addressLabel, glueLabel, addressText, glueText] of [
-        ['ja', '委任先 NS のアドレス（Glue・名前解決）', '親サーバー間の Glue アドレス',
+        ['ja', '委任先 NS の IP アドレス（Glue・名前解決）', '親サーバー間の Glue の IP アドレス',
             'NS 名 2 件: Glue と一致 1 件、名前解決で取得 1 件', '不一致の NS 名: 1 件'],
         ['en', 'Delegation NS addresses (glue / resolution)', 'Glue addresses across parent servers',
             '2 NS names: Matches glue (1), Resolved by name (1)', 'NS names with mismatched glue: 1']
@@ -1688,8 +1699,8 @@ test('親サーバー間の Glue は NS アドレスの内訳とは別に表示�
 
 test('親サーバー間の NS 名と Glue アドレスを区別して表示し、それぞれの根拠へ移動する', () => {
     for (const [lang, nsLabel, glueLabel, match, mismatch, nsNote, glueNote] of [
-        ['ja', '親サーバー間の委任先 NS 名', '親サーバー間の Glue アドレス', '一致', '不一致の NS 名: 1 件',
-            'NS のアドレスや TTL は比較しません', '親サーバー間の Glue 比較とは別の判定です'],
+        ['ja', '親サーバー間の委任先 NS 名', '親サーバー間の Glue の IP アドレス', '一致', '不一致の NS 名: 1 件',
+            'NS の IP アドレスや TTL は比較しません', '親サーバー間の Glue 比較とは別の判定です'],
         ['en', 'Delegated NS names across parent servers', 'Glue addresses across parent servers', 'Match', 'NS names with mismatched glue: 1',
             'does not compare the NS addresses or TTLs', 'This differs from the glue comparison across parent servers']
     ]) {
@@ -1905,7 +1916,7 @@ test('委任先 NS の冗長性を、NS 名の数・アドレスの共有・ネ�
         row('ns1.example.com', ['192.0.2.1', '2001:db8::1']),
         row('ns2.example.net', [], ['198.51.100.1', '2001:db8:1::1'])
     ];
-    const counts = 'NS 名: 2 件、アドレス: 4 個（IPv4: 2 個・IPv6: 2 個）、ネットワーク: 4 個';
+    const counts = 'NS 名: 2 件、IP アドレス: 4 個（IPv4 アドレス: 2 個・IPv6 アドレス: 2 個）、ネットワーク: 4 個';
     assert.deepEqual(check(healthyRows), ['success', `問題なし（${counts}）`]);
     const target = createElement();
     context.renderNsRedundancy(healthyRows, target);
@@ -1915,16 +1926,16 @@ test('委任先 NS の冗長性を、NS 名の数・アドレスの共有・ネ�
     const healthyItem = healthyPage.elements.get('summary-panel').children[2].children.find(element => element.children[0].textContent === 'NS の冗長性');
     assert.equal(healthyItem.children[1].textContent, `問題なし（${counts}）`);
     assert.deepEqual(check([row('ns1.example.com', ['192.0.2.1'])]),
-        ['warning', 'NS 名が 1 つだけです、すべてのアドレスが同じネットワーク（192.0.2.0/24）にあります、IPv6 のアドレスがありません']);
+        ['warning', 'NS 名が 1 つだけです、すべての IP アドレスが同じネットワーク（192.0.2.0/24）にあります、IPv6 アドレスがありません']);
     const warningTarget = createElement();
     context.renderNsRedundancy([row('ns1.example.com', ['192.0.2.1'])], warningTarget);
     assert.equal(warningTarget.children[2].children[0].textContent,
-        'NS 名: 1 件、アドレス: 1 個（IPv4: 1 個・IPv6: 0 個）、ネットワーク: 1 個');
+        'NS 名: 1 件、IP アドレス: 1 個（IPv4 アドレス: 1 個・IPv6 アドレス: 0 個）、ネットワーク: 1 個');
     // 圧縮表記の IPv6 も /48 で同じネットワークとみなす
     assert.deepEqual(check([row('ns1.example.com', ['2001:db8::1']), row('ns2.example.com', ['2001:db8:0:1::1'])]),
-        ['warning', 'すべてのアドレスが同じネットワーク（2001:db8:0::/48）にあります、IPv4 のアドレスがありません']);
+        ['warning', 'すべての IP アドレスが同じネットワーク（2001:db8:0::/48）にあります、IPv4 アドレスがありません']);
     assert.equal(check([row('ns1.example.com', ['192.0.2.1']), row('ns2.example.com', ['192.0.2.1'])])[1],
-        'ns1.example.com、ns2.example.com が同じアドレス 192.0.2.1 を使っています、すべてのアドレスが同じネットワーク（192.0.2.0/24）にあります、IPv6 のアドレスがありません');
+        'ns1.example.com、ns2.example.com が同じ IP アドレス 192.0.2.1 を使っています、すべての IP アドレスが同じネットワーク（192.0.2.0/24）にあります、IPv6 アドレスがありません');
 
     context.buildSummary([{ status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' }], false, null, null,
         [row('ns1.example.com', ['192.0.2.1'])]);
@@ -1973,12 +1984,12 @@ test('アドレスも Glue もない NS 名がある場合は、冗長性の確�
         { name: 'ns2.example.com', ips: [], glue: [] }
     ];
     const result = context.summarizeNsRedundancy(rows);
-    assert.deepEqual([result.tone, result.text], ['warning', '確認不完全（アドレスを確認できない NS 名: ns2.example.com）']);
+    assert.deepEqual([result.tone, result.text], ['warning', '確認不完全（IP アドレスを確認できない NS 名: ns2.example.com）']);
 
     const target = createElement();
     context.renderNsRedundancy(rows, target);
     const text = getElementText(target);
-    assert.match(text, /⚠️ 確認不完全（アドレスを確認できない NS 名: ns2\.example\.com）/);
+    assert.match(text, /⚠️ 確認不完全（IP アドレスを確認できない NS 名: ns2\.example\.com）/);
     assert.doesNotMatch(text, /冗長性の問題は見つかりませんでした/);
 });
 
@@ -1989,5 +2000,5 @@ test('A・AAAA の一部を確認できなかった NS 名がある場合も、�
         { name: 'ns1.example.com', ips: ['192.0.2.1'], glue: [{ address: '192.0.2.1' }, { address: '2001:db8::1' }], status: 'INCOMPLETE' },
         { name: 'ns2.example.com', ips: ['192.0.2.2'], glue: [], status: 'RESOLVED' }
     ]);
-    assert.deepEqual([result.tone, result.text], ['warning', '確認不完全（アドレスを確認できない NS 名: ns1.example.com）']);
+    assert.deepEqual([result.tone, result.text], ['warning', '確認不完全（IP アドレスを確認できない NS 名: ns1.example.com）']);
 });
