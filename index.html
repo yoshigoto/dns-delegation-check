@@ -2508,8 +2508,8 @@ function summarizeNsRedundancy(rows) {
             : `確認不完全（アドレスを確認できない NS 名: ${unknownNames.join('、')}）`)
         : '';
     const counts = isEnglish
-        ? `${rows.length} NS names, ${addresses.length} addresses (IPv4 ${ipv4Count}, IPv6 ${ipv6Count}), ${networks.length} networks`
-        : `NS 名 ${rows.length}、アドレス ${addresses.length}（IPv4 ${ipv4Count}・IPv6 ${ipv6Count}）、ネットワーク ${networks.length}`;
+        ? `NS names: ${rows.length}, addresses: ${addresses.length} (IPv4: ${ipv4Count} addresses, IPv6: ${ipv6Count} addresses), networks: ${networks.length}`
+        : `NS 名: ${rows.length} 件、アドレス: ${addresses.length} 個（IPv4: ${ipv4Count} 個・IPv6: ${ipv6Count} 個）、ネットワーク: ${networks.length} 個`;
     const checked = rows.length > 0;
     const findings = [...issues, ...(incompleteNote ? [incompleteNote] : [])];
     return {
