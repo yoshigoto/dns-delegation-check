@@ -865,6 +865,25 @@ test('委任先応答の CNAME が入力名と異なる場合は頂点の警告�
     assert.equal(result.explorationLogs.at(-1).status, 'CNAME_FOUND');
 });
 
+test('委任先応答の CNAME チェーンは順序によらず入力名を優先する', async t => {
+    const alias = { type: 'CNAME', name: 'alias.example.net', data: 'target.example.org' };
+    const delegatedName = { type: 'CNAME', name: 'EXAMPLE.COM.', data: 'alias.example.net' };
+    for (const answers of [[alias, delegatedName], [delegatedName, alias]]) {
+        await t.test(answers[0].name, async () => {
+            const dependencies = createZoneApexTestDependencies([
+                { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: referralResponse('com', 'ns.com', '192.0.2.2') },
+                { qname: 'example.com', serverIp: '192.0.2.2', qType: 'NS', value: referralResponse('example.com', 'ns.example.com', '192.0.2.3') },
+                { qname: 'example.com', serverIp: '192.0.2.3', qType: 'NS', value: { flags: 1024, answers, authorities: [] } }
+            ]);
+
+            const result = await getZoneApex('example.com', new Map(), dependencies);
+            assert.equal(result.zoneApex, '');
+            assert.equal(result.explorationLogs.at(-1).status, 'DELEGATED_CNAME_FOUND');
+            assert.match(result.explorationLogs.at(-1).detail, /example\.com -> alias\.example\.net/);
+        });
+    }
+});
+
 test('親子同居のゾーン頂点探索ログを親子階層で保持する', async () => {
     const dependencies = createZoneApexTestDependencies([
         { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: referralResponse('com', 'ns.com', '192.0.2.2') },

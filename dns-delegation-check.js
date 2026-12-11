@@ -1038,16 +1038,19 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
                 if (logExplorationError(childResponse, qname, 'NS', serverIp, currentNs, delegationLog.id)) continue;
                 if (hasCnameOrDname) continue;
 
-                const childCnameRecord = (childResponse.answers || []).find(record => record.type === 'CNAME');
+                const childAnswers = childResponse.answers || [];
+                const delegatedCnameRecord = childAnswers.find(record =>
+                    record.type === 'CNAME' && normalizeDnsName(record.name) === qname
+                );
+                const childCnameRecord = delegatedCnameRecord || childAnswers.find(record => record.type === 'CNAME');
                 const childDnameRecord = (childResponse.answers || []).find(record => record.type === 'DNAME');
                 if (childCnameRecord || childDnameRecord) {
-                    const delegatedCname = childCnameRecord && normalizeDnsName(childCnameRecord.name) === qname;
-                    const detail = delegatedCname
+                    const detail = delegatedCnameRecord
                         ? `委任先で入力名の CNAME (${qname} -> ${normalizeDnsName(childCnameRecord.data)}) を検出しました。親にはこの名前への委任があります。正常なゾーン頂点では CNAME は SOA・NS と共存できません。ゾーン設定または委任先の応答を確認してください。CNAME の参照先は追跡せず、委任の検査を終了します。 (${serverIp})`
                         : childCnameRecord
                         ? `入力名は CNAME (${normalizeDnsName(childCnameRecord.name)} -> ${normalizeDnsName(childCnameRecord.data)}) です。CNAME の参照先は追跡せず、委任の検査を終了します。 (${serverIp})`
                         : `回答に DNAME が含まれており、ゾーン頂点を確定できませんでした。 (${serverIp})`;
-                    pushExplorationLog(delegatedCname ? 'DELEGATED_CNAME_FOUND' : childCnameRecord ? 'CNAME_FOUND' : 'DNAME_FOUND', detail, currentNs, currentNs, { parentLogId: delegationLog.id });
+                    pushExplorationLog(delegatedCnameRecord ? 'DELEGATED_CNAME_FOUND' : childCnameRecord ? 'CNAME_FOUND' : 'DNAME_FOUND', detail, currentNs, currentNs, { parentLogId: delegationLog.id });
                     hasCnameOrDname = true;
                 }
             }
