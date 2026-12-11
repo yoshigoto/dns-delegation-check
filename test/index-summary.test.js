@@ -1033,6 +1033,10 @@ test('verdictがゾーン頂点探索と委任追跡の結果を概要表示す�
     ]), '⚠️  検査対象外: 入力名は CNAME (別名) なので、ゾーン名を指定してください');
 
     assert.equal(renderVerdict([
+        { status: 'DELEGATED_CNAME_FOUND', detail: '委任先で入力名の CNAME (example.com -> alias.example.net) を検出しました。' }
+    ]), '⚠️  要確認: 入力名への委任がある一方、委任先が CNAME を返しました。ゾーン設定または委任先の応答を確認してください');
+
+    assert.equal(renderVerdict([
         { status: 'LAME_DELEGATION_NO_NS_IP_ADDRESS', detail: '委任先 NS の IP アドレスを取得できず、ゾーン頂点を確認できません。' }
     ]), '⚠️  要確認: ゾーン頂点を確定できませんでした');
 
@@ -1809,6 +1813,31 @@ test('ゾーン頂点探索ログの先頭に、名前ごとにまとめた探�
     const nested = elements.find(element => element.className === 'log-collapsible nested');
     assert.equal(nested.children[0].textContent, 'サーバー別のログ（7 件）');
     assert.equal(nested.open, true);
+});
+
+test('委任先の CNAME を日英の警告と探索ログに表示する', () => {
+    const detail = '委任先で入力名の CNAME (example.com -> alias.example.net) を検出しました。親にはこの名前への委任があります。正常なゾーン頂点では CNAME は SOA・NS と共存できません。ゾーン設定または委任先の応答を確認してください。CNAME の参照先は追跡せず、委任の検査を終了します。 (9.9.9.9)';
+    const log = [
+        { id: 'referral', server: 'ns.com', parent: null, status: 'FOLLOW_DELEGATION', qname: 'example.com' },
+        { server: 'ns.example.com', parentLogId: 'referral', status: 'DELEGATED_CNAME_FOUND', qname: 'example.com', detail }
+    ];
+    for (const [lang, verdict, label] of [
+        ['ja', '要確認: 入力名への委任がある一方、委任先が CNAME を返しました', 'example.com 委任先で CNAME ⚠️'],
+        ['en', 'Review needed: The parent delegated this name, but a delegated server returned a CNAME', 'example.com CNAME at delegated name ⚠️']
+    ]) {
+        const { context, elements } = loadPage(lang);
+        context.buildSummary(log);
+        assert.match(elements.get('summary-panel').children[0].textContent, new RegExp(verdict));
+        const translated = context.translateDetail(detail, 'DELEGATED_CNAME_FOUND');
+        assert.match(translated, /example\.com -> alias\.example\.net/);
+        if (lang === 'en') assert.match(translated, /Check the zone configuration or the delegated server's response/);
+        else assert.equal(translated, detail);
+        const target = createElement();
+        context.buildDualLogView(log, [], target);
+        const elementsInLog = collectElements(target);
+        assert.ok(elementsInLog.some(element => element.className.includes('path-step') && element.textContent === label && element.className.includes('problem')));
+        assert.ok(elementsInLog.some(element => element.className === 'server-status ERROR-bg status-badge' && element.textContent === 'DELEGATED_CNAME_FOUND'));
+    }
 });
 
 test('探索の流れは qname がないログでは表示せず、問題がなければサーバー別の応答を閉じる', () => {
