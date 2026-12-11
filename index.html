@@ -851,7 +851,8 @@ function translateDetail(detail, status = '') {
 }
 
 function translateRfc9471(detail) {
-    if (!isEnglish || !detail) return detail;
+    if (!detail) return detail;
+    if (!isEnglish) return detail.replace('偽装アドレスを使わせる攻撃', '偽装された IP アドレスを使わせる攻撃');
     return detail
         .replace('UDP 応答は TC=1 のため TCP で再取得しました。', 'The UDP response was truncated (TC=1); retried over TCP.')
         .replace('UDP 応答は TC=0 でした。', 'The UDP response was not truncated (TC=0).')
@@ -984,8 +985,8 @@ function buildGlueMatchText(glueMatch) {
 function nsCircularDependencyDetail({ circularDependencies, resolvedIps }) {
     if (!circularDependencies?.length) return '';
     const outcome = resolvedIps?.length
-        ? (isEnglish ? 'an address was still obtained' : 'アドレスは取得できました')
-        : (isEnglish ? 'no address was obtained' : 'アドレスは取得できませんでした');
+        ? (isEnglish ? 'an address was still obtained' : 'IP アドレスは取得できました')
+        : (isEnglish ? 'no address was obtained' : 'IP アドレスは取得できませんでした');
     const paths = circularDependencies.map(cycle => cycle.map(({ zone, nsName }) =>
         isEnglish ? `${zone} requires ${nsName}` : `${zone} への到達に ${nsName} の解決が必要`
     ).join(' → '));
@@ -995,7 +996,7 @@ function nsCircularDependencyDetail({ circularDependencies, resolvedIps }) {
 function nsAliasDetail({ canonicalName, resolvedIps }) {
     const outcome = resolvedIps?.length
         ? resolvedIps.join(', ')
-        : (isEnglish ? 'no address obtained for the target' : '別名の参照先のアドレス未取得');
+        : (isEnglish ? 'no address obtained for the target' : '別名の参照先の IP アドレス未取得');
     const reason = isEnglish ? '. NS records must not point to aliases.' : '。NS レコードには別名を指定できません。';
     return `CNAME → ${canonicalName} (${outcome})${reason}`;
 }
@@ -1249,13 +1250,13 @@ function buildSummary(
             target: 'panel-trace'
         },
         {
-            label: isEnglish ? 'Delegation NS addresses (glue / resolution)' : '委任先 NS のアドレス（Glue・名前解決）',
+            label: isEnglish ? 'Delegation NS addresses (glue / resolution)' : '委任先 NS の IP アドレス（Glue・名前解決）',
             value: glueCheck.text,
             tone: glueCheck.tone,
             target: 'parent-address-comparison'
         },
         {
-            label: isEnglish ? 'Glue addresses across parent servers' : '親サーバー間の Glue アドレス',
+            label: isEnglish ? 'Glue addresses across parent servers' : '親サーバー間の Glue の IP アドレス',
             value: glueConsistency.text,
             tone: glueConsistency.tone,
             target: 'parent-address-comparison'
@@ -2222,7 +2223,7 @@ function renderGlueInfo(
     comparisonNote.className = 'glue-note';
     comparisonNote.textContent = isEnglish
         ? 'Compares the sets of delegated NS names (NS RRsets) returned by parent authoritative servers, ignoring order, case and trailing dots. This does not compare the NS addresses or TTLs.'
-        : '親の権威サーバーが返した委任先 NS 名の集合（NS RRset）を比較します。順序・大文字小文字・末尾のドットは区別せず、NS のアドレスや TTL は比較しません。';
+        : '親の権威サーバーが返した委任先 NS 名の集合（NS RRset）を比較します。順序・大文字小文字・末尾のドットは区別せず、NS の IP アドレスや TTL は比較しません。';
     target.appendChild(comparisonNote);
 
     if (parentNsComparison) renderParentNsRrsetComparison(parentNsComparison, target, infos);
@@ -2488,7 +2489,7 @@ function summarizeNsRedundancy(rows) {
     if (rows.length === 1) issues.push(isEnglish ? 'Only one NS name' : 'NS 名が 1 つだけです');
     namesByAddress.forEach((names, address) => {
         if (names.length > 1) {
-            issues.push(isEnglish ? `${names.join(', ')} share the address ${address}` : `${names.join('、')} が同じアドレス ${address} を使っています`);
+            issues.push(isEnglish ? `${names.join(', ')} share the address ${address}` : `${names.join('、')} が同じ IP アドレス ${address} を使っています`);
         }
     });
     // アドレスも Glue もない NS 名や、A・AAAA の一部を権威応答で確認できなかった NS 名 (照合が不完全) があると、
@@ -2497,19 +2498,19 @@ function summarizeNsRedundancy(rows) {
         ['INCOMPLETE', 'MISMATCH_INCOMPLETE'].includes(row.status)).map(row => row.name);
     if (unknownNames.length === 0) {
         if (addresses.length > 0 && networks.length < 2) {
-            issues.push(isEnglish ? `All addresses are in the same network (${networks[0]})` : `すべてのアドレスが同じネットワーク（${networks[0]}）にあります`);
+            issues.push(isEnglish ? `All addresses are in the same network (${networks[0]})` : `すべての IP アドレスが同じネットワーク（${networks[0]}）にあります`);
         }
-        if (ipv4Count > 0 && ipv6Count === 0) issues.push(isEnglish ? 'No IPv6 addresses' : 'IPv6 のアドレスがありません');
-        if (ipv6Count > 0 && ipv4Count === 0) issues.push(isEnglish ? 'No IPv4 addresses' : 'IPv4 のアドレスがありません');
+        if (ipv4Count > 0 && ipv6Count === 0) issues.push(isEnglish ? 'No IPv6 addresses' : 'IPv6 アドレスがありません');
+        if (ipv6Count > 0 && ipv4Count === 0) issues.push(isEnglish ? 'No IPv4 addresses' : 'IPv4 アドレスがありません');
     }
     const incompleteNote = unknownNames.length > 0
         ? (isEnglish
             ? `Incomplete: some or all addresses are unknown for ${unknownNames.join(', ')}`
-            : `確認不完全（アドレスを確認できない NS 名: ${unknownNames.join('、')}）`)
+            : `確認不完全（IP アドレスを確認できない NS 名: ${unknownNames.join('、')}）`)
         : '';
     const counts = isEnglish
         ? `NS names: ${rows.length}, addresses: ${addresses.length} (IPv4: ${ipv4Count} addresses, IPv6: ${ipv6Count} addresses), networks: ${networks.length}`
-        : `NS 名: ${rows.length} 件、アドレス: ${addresses.length} 個（IPv4: ${ipv4Count} 個・IPv6: ${ipv6Count} 個）、ネットワーク: ${networks.length} 個`;
+        : `NS 名: ${rows.length} 件、IP アドレス: ${addresses.length} 個（IPv4 アドレス: ${ipv4Count} 個・IPv6 アドレス: ${ipv6Count} 個）、ネットワーク: ${networks.length} 個`;
     const checked = rows.length > 0;
     const findings = [...issues, ...(incompleteNote ? [incompleteNote] : [])];
     return {
@@ -2532,7 +2533,7 @@ function renderNsRedundancy(rows, target) {
     note.className = 'glue-note';
     note.textContent = isEnglish
         ? 'RFC 1034 requires a zone to be served by at least two servers, and RFC 2182 recommends spreading them across networks and locations. Addresses are the IP addresses obtained for each NS name, or the parent glue if none were obtained. Networks are distinguished by IPv4 /24 and IPv6 /48.'
-        : 'RFC 1034 はゾーンを 2 台以上のサーバーで提供することを求め、RFC 2182 はサーバーをネットワークや地理的に分散することを推奨しています。NS 名ごとのアドレスは、取得した IP アドレス（取得できなければ親の Glue）を使い、ネットワークは IPv4 の /24、IPv6 の /48 で区別します。';
+        : 'RFC 1034 はゾーンを 2 台以上のサーバーで提供することを求め、RFC 2182 はサーバーをネットワークや地理的に分散することを推奨しています。NS 名ごとに取得した IP アドレス（取得できなければ親の Glue に含まれる IP アドレス）を使い、ネットワークは IPv4 の /24、IPv6 の /48 で区別します。';
     target.appendChild(note);
     const box = document.createElement('div');
     box.className = `parent-ns-comparison ${redundancy.tone === 'warning' ? 'match-fail' : 'match-success'}`;
@@ -2603,13 +2604,13 @@ function renderParentChildComparison(rows, target) {
     const title = document.createElement('h3');
     title.className = 'response-subsection-title';
     title.id = 'parent-address-comparison';
-    title.textContent = isEnglish ? 'Delegated NS address comparison' : '委任先 NS ごとのアドレス照合';
+    title.textContent = isEnglish ? 'Delegated NS address comparison' : '委任先 NS ごとの IP アドレス照合';
     target.appendChild(title);
 
     if (rows.length === 0) {
         const message = document.createElement('div');
         message.className = 'empty-log';
-        message.textContent = isEnglish ? 'No delegated NS names available for address comparison.' : 'アドレスを照合できる委任先 NS 名がありません。';
+        message.textContent = isEnglish ? 'No delegated NS names available for address comparison.' : 'IP アドレスを照合できる委任先 NS 名がありません。';
         target.appendChild(message);
         return;
     }
@@ -2625,8 +2626,8 @@ function renderParentChildComparison(rows, target) {
         : [
             ['NS 名', '親の委任に含まれるネームサーバー名です。'],
             ['この NS 名を返した親サーバー数', 'この NS 名を返した台数 / 比較に使える応答を返した親サーバー数です。'],
-            ['親の Glue（RFC 9499 分類）', '親の応答にある A/AAAA アドレスとその分類です。一部のサーバーだけが返したアドレスには、返した台数 / この NS 名を委任として返し、ADDITIONAL SECTION を取得できた台数を表示します。'],
-            ['取得した IP アドレス', '親の Glue を採用した NS は、委任先サーバーの権威応答で確認したアドレスを表示します。A または AAAA の権威応答を取得できなかった場合は、そのレコード種別を比較不能とし、通常の名前解決結果で代用しません。親の Glue を採用しなかった NS は、名前解決結果を表示します。'],
+            ['親の Glue（RFC 9499 分類）', '親の応答にある A/AAAA レコードに含まれる IP アドレスとその分類です。一部のサーバーだけが返した IP アドレスには、返した台数 / この NS 名を委任として返し、ADDITIONAL SECTION を取得できた台数を表示します。'],
+            ['取得した IP アドレス', '親の Glue を採用した NS は、委任先サーバーの権威応答で確認した IP アドレスを表示します。A または AAAA の権威応答を取得できなかった場合は、そのレコード種別を比較不能とし、通常の名前解決結果で代用しません。親の Glue を採用しなかった NS は、名前解決結果を表示します。'],
             ['照合・名前解決の結果', '親の Glue と取得した IP アドレスの照合結果、名前解決の結果、または照合・名前解決を実施しなかったことを示します。親サーバー間の Glue 比較とは別の判定です。']
         ];
     const notes = document.createElement('ul');
