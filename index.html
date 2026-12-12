@@ -239,13 +239,6 @@
         .parent-ns-comparison .missing-ns-rrset-list li {
             margin: 4px 0;
         }
-        .ns-difference {
-            padding: 0 2px;
-            border-radius: 2px;
-            color: #842029;
-            background: #f8d7da;
-            font-weight: 700;
-        }
         .parent-ns-rrset {
             font-size: 0.85rem;
             overflow-wrap: anywhere;
@@ -1609,7 +1602,6 @@ function createCheckChip(label, success, body, { suffix = '', open = success ===
 
 function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison = null) {
     let childNsMatchShown = false;
-    let childNsComparisonShown = false;
     const shownSoaKeys = new Set();
     const nodes = logData.map((item, index) => ({
         ...item,
@@ -1748,46 +1740,15 @@ function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison
                     chips.push(createCheckChip(childNsLabel, true, null, {
                         suffix: isEnglish ? '(same as above)' : '(上と同一)'
                     }));
+                } else if (childNsMatches) {
+                    childNsMatchShown = true;
+                    chips.push(createCheckChip(childNsLabel, true, null));
                 } else {
-                    childNsMatchShown = childNsMatchShown || childNsMatches;
-                    const differingNsNames = new Set(node.childNsInfo.differingNsNames || []);
                     chips.push(createCheckChip(childNsLabel, childNsMatches, content => {
-                        if (node.childNsInfo.nsRrset.length === 0) {
-                            const empty = document.createElement('span');
-                            empty.textContent = isEnglish ? '(none)' : '(なし)';
-                            content.appendChild(empty);
-                        } else {
-                            node.childNsInfo.nsRrset.forEach((nsName, index) => {
-                                if (index > 0) {
-                                    const separator = document.createElement('span');
-                                    separator.textContent = ', ';
-                                    content.appendChild(separator);
-                                }
-                                const name = document.createElement('span');
-                                name.className = differingNsNames.has(nsName) ? 'ns-difference' : '';
-                                name.textContent = nsName;
-                                content.appendChild(name);
-                            });
-                        }
-
-                        if (!childNsMatches) {
-                            if (childNsComparison && !childNsComparisonShown) {
-                                renderChildNsRrsetComparison(childNsComparison, content);
-                                childNsComparisonShown = true;
-                            } else {
-                                const reason = document.createElement('p');
-                                reason.textContent = childNsRrsetComparisonSummary(
-                                    childNsComparison || { status: node.childNsInfo.comparisonStatus }
-                                );
-                                content.appendChild(reason);
-                                const differingNames = node.childNsInfo.differingNsNames || [];
-                                if (differingNames.length > 0) {
-                                    const differences = document.createElement('p');
-                                    differences.textContent = `${isEnglish ? 'NS names that differ between servers' : 'サーバー間で異なる NS 名'}: ${differingNames.join(', ')}`;
-                                    content.appendChild(differences);
-                                }
-                            }
-                        }
+                        renderChildNsRrsetResult(childNsComparison || {
+                            status: node.childNsInfo.comparisonStatus,
+                            differingNsNames: node.childNsInfo.differingNsNames
+                        }, content);
                     }));
                 }
             }
@@ -2078,13 +2039,23 @@ function childNsRrsetComparisonSummary(comparison) {
     return summaryText[comparison.status] || summaryText.NO_RRSET;
 }
 
+function renderChildNsRrsetResult(comparison, target) {
+    const summary = document.createElement('p');
+    summary.textContent = childNsRrsetComparisonSummary(comparison);
+    target.appendChild(summary);
+
+    if ((comparison.differingNsNames || []).length > 0) {
+        const row = document.createElement('p');
+        row.textContent = `${isEnglish ? 'NS names that differ between servers' : 'サーバー間で異なる NS 名'}: ${comparison.differingNsNames.join(', ')}`;
+        target.appendChild(row);
+    }
+}
+
 function renderChildNsRrsetComparison(comparison, target) {
     const box = document.createElement('div');
     const hasInvalidNs = (comparison.invalidNsNames || []).length > 0;
     box.className = `parent-ns-comparison ${comparison.status === 'MATCH' && !hasInvalidNs ? 'match-success' : 'match-fail'}`;
-    const summary = document.createElement('p');
-    summary.textContent = childNsRrsetComparisonSummary(comparison);
-    box.appendChild(summary);
+    renderChildNsRrsetResult(comparison, box);
 
     const responded = isEnglish ? 'Responded' : '応答あり';
     const blocks = comparison.groups.map((group, index) => ({
@@ -2103,12 +2074,6 @@ function renderChildNsRrsetComparison(comparison, target) {
     });
     blocks.push(...buildUnavailableBlocks(comparison.unavailableServers, 2));
     if (blocks.length > 0) appendComparisonTable(box, ['RRset', isEnglish ? 'NS names' : 'NS 名'], blocks, true);
-
-    if ((comparison.differingNsNames || []).length > 0) {
-        const row = document.createElement('p');
-        row.textContent = `${isEnglish ? 'NS names that differ between servers' : 'サーバー間で異なる NS 名'}: ${comparison.differingNsNames.join(', ')}`;
-        box.appendChild(row);
-    }
 
     if ((comparison.invalidNsNames || []).length > 0) {
         const row = document.createElement('p');
