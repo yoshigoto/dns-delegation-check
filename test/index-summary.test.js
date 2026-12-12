@@ -1339,7 +1339,9 @@ test('ゾーン頂点探索の NS 名前解決の原因を日英で区別して�
         const target = createElement();
         context.renderGlueInfo([], target, false, [{ glueInfo: infos[0], nsAddressResolutions: resolutions }], infos);
         const text = getElementText(target);
-        assert.match(text, /NXDOMAIN/);
+        assert.match(text, lang === 'ja'
+            ? /NXDOMAIN（NS 名がDNS上で存在しないとの応答）/
+            : /NXDOMAIN \(NS name reported nonexistent in DNS\)/);
         assert.match(text, nodata);
         assert.match(text, failed);
         assert.match(text, /CNAME → target\.example\.net \(192\.0\.2\.1\)/);
