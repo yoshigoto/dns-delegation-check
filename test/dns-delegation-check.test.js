@@ -1962,21 +1962,40 @@ test('NS・SOA の問い合わせを EDNS なしで再試行したサーバー�
         });
     }
 });
-test('タイムアウトの診断に再送を含む送信回数を示す', async () => {
+test('NS タイムアウトの診断にトランスポート・UDP 送信回数・キャッシュ再利用を示す', async () => {
     const trace = response => traceDomain('child.example.com', ['192.0.2.20'], new Map(), null, 1, [], {}, {
         resolveServerIPs: async () => null,
         queryDirectlyUDP: async () => response
     });
 
-    const retried = await trace({ error: 'TIMEOUT', udpAttempts: 3 });
+    const retried = await trace({ error: 'TIMEOUT', transport: 'udp', udpAttempts: 3 });
     assert.equal(retried[0].status, 'LAME_DELEGATION_TIMEOUT');
-    assert.equal(retried[0].detail, 'サーバーから応答がありません。(3 回送信)');
+    assert.equal(retried[0].detail, 'UDP での NS 問い合わせがタイムアウトしました。 (UDP 送信: 3 回)');
 
-    const cached = await trace({ error: 'TIMEOUT', udpAttempts: 3, isCached: true });
-    assert.equal(cached[0].detail, 'サーバーから応答がありません。(3 回送信)(キャッシュ再利用)');
+    const cached = await trace({ error: 'TIMEOUT', transport: 'udp', udpAttempts: 3, isCached: true });
+    assert.equal(cached[0].detail, 'UDP での NS 問い合わせがタイムアウトしました。 (UDP 送信: 3 回) (キャッシュした結果を再利用)');
 
     const single = await trace({ error: 'TIMEOUT' });
-    assert.equal(single[0].detail, 'サーバーから応答がありません。');
+    assert.equal(single[0].detail, 'NS 問い合わせがタイムアウトしました。');
+
+    const fallback = await trace({ error: 'TIMEOUT', transport: 'tcp', retryFrom: 'udp-truncated', udpAttempts: 2, isCached: true });
+    assert.equal(fallback[0].detail, 'UDP 応答が切り詰められ、TCP に切り替えた NS 問い合わせがタイムアウトしました。 (UDP 送信: 2 回) (キャッシュした結果を再利用)');
+});
+
+test('SOA のタイムアウトは追跡の結果に記録し、独立した TCP 応答確認と区別する', async () => {
+    const zone = 'child.example.com';
+    const ns = `ns1.${zone}`;
+    const soaTimeout = { error: 'TIMEOUT', transport: 'tcp', retryFrom: 'udp-truncated' };
+    const [log] = await traceDomain(zone, ['192.0.2.20'], new Map(), null, 2, [ns], {}, {
+        queryDirectlyUDP: async (name, ip, cache, type) => type === 'NS'
+            ? { rcode: 'NOERROR', flags: 1024, answers: [{ type: 'NS', name: zone, data: ns }] }
+            : soaTimeout,
+        queryDirectlyTCP: async () => ({ rcode: 'NOERROR' })
+    }, {}, zone);
+    assert.equal(log.status, 'LAME_DELEGATION_TIMEOUT');
+    assert.equal(log.soaMatch.failure.detail, 'UDP 応答が切り詰められ、TCP に切り替えた SOA 問い合わせがタイムアウトしました。');
+    assert.match(log.detail, /TCP に切り替えた SOA 問い合わせ/);
+    assert.deepEqual(log.tcpCheck, { success: true });
 });
 
 test('委任先が TCP でも応答するかを、専用のキャッシュを使った SOA の問い合わせで確認する', async t => {
@@ -2015,6 +2034,7 @@ test('UDP で応答しない委任先や REFUSED を返す委任先も TCP で�
     const zone = 'child.example.com';
     const cases = [
         ['UDP でタイムアウト', { error: 'TIMEOUT' }, async () => ({ error: 'TIMEOUT' }), { success: false, error: 'TIMEOUT' }],
+        ['UDP でタイムアウトしても独立した TCP 確認は成功', { error: 'TIMEOUT', transport: 'udp' }, async () => ({ rcode: 'NOERROR' }), { success: true }],
         ['UDP で REFUSED', { rcode: 'REFUSED', flags: 0 }, async () => ({ rcode: 'REFUSED', flags: 0 }), { success: true }],
         ['宛先制限', { error: 'TIMEOUT' }, async () => assert.fail('拒否した宛先には送信しない'), undefined, () => false]
     ];
@@ -2027,6 +2047,23 @@ test('UDP で応答しない委任先や REFUSED を返す委任先も TCP で�
                 ...(isAllowedServerIP ? { isAllowedServerIP } : {})
             }, {}, zone);
             assert.deepEqual(log.tcpCheck, expected);
+            if (udpResponse.error === 'TIMEOUT' && !isAllowedServerIP) assert.equal(log.status, 'LAME_DELEGATION_TIMEOUT');
         });
     }
+});
+
+test('独立した TCP 応答確認だけの失敗は追跡のタイムアウトにならない', async () => {
+    const zone = 'child.example.com';
+    const ns = `ns1.${zone}`;
+    const [log] = await traceDomain(zone, ['192.0.2.20'], new Map(), null, 2, [ns], {}, {
+        queryDirectlyUDP: async (name, ip, cache, type) => ({
+            rcode: 'NOERROR', flags: 1024,
+            answers: type === 'NS'
+                ? [{ type, name: zone, data: ns }]
+                : [{ type: 'SOA', name: zone, data: {} }]
+        }),
+        queryDirectlyTCP: async () => ({ error: 'TIMEOUT' })
+    }, {}, zone);
+    assert.equal(log.status, 'SUCCESS');
+    assert.deepEqual(log.tcpCheck, { success: false, error: 'TIMEOUT' });
 });

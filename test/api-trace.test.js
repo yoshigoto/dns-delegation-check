@@ -583,7 +583,7 @@ test('POST /api/trace はタイムアウトした子権威サーバーを比較�
         assert.equal(body.childNsComparison.respondingServerCount, 1);
         assert.deepEqual(body.childNsComparison.unavailableServers, [{
             server: '8.8.4.4', serverName: 'ns2.example.com',
-            error: 'LAME_DELEGATION_TIMEOUT', detail: 'サーバーから応答がありません。'
+            error: 'LAME_DELEGATION_TIMEOUT', detail: 'NS 問い合わせがタイムアウトしました。'
         }]);
         assert.deepEqual(body.childNsComparison.differingNsNames, []);
     });

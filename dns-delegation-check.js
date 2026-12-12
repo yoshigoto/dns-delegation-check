@@ -1088,6 +1088,16 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
     };
 }
 
+function formatQueryTimeoutDetail(type, response) {
+    const prefix = response.transport === 'tcp' && response.retryFrom === 'udp-truncated'
+        ? 'UDP 応答が切り詰められ、TCP に切り替えた '
+        : response.transport === 'tcp' ? 'TCP での '
+        : response.transport === 'udp' ? 'UDP での ' : '';
+    const attempts = response.udpAttempts > 1 ? ` (UDP 送信: ${response.udpAttempts} 回)` : '';
+    const cached = response.isCached ? ' (キャッシュした結果を再利用)' : '';
+    return `${prefix}${type} 問い合わせがタイムアウトしました。${attempts}${cached}`;
+}
+
 async function traceDomain(zoneName, servers, dnsResponseCache, parentIP = null, currentDepth = 1, expectedNSList = [], parentGlueMap = {}, dependencies = {}, serverNameMap = {}, currentZone = '', visitedServerIPs = []) {
     const resolveIPs = dependencies.resolveServerIPs || resolveServerIPs;
     const queryUDP = createQueryFunction(dependencies);
@@ -1156,9 +1166,7 @@ async function traceDomain(zoneName, servers, dnsResponseCache, parentIP = null,
 
         if (res.error === 'TIMEOUT') {
             logEntry.status = 'LAME_DELEGATION_TIMEOUT';
-            // dns-self-resolver は応答がなければ再送するため、何回送って無応答だったかを示す。
-            const attemptNote = res.udpAttempts > 1 ? `(${res.udpAttempts} 回送信)` : '';
-            logEntry.detail = `サーバーから応答がありません。${attemptNote}${res.isCached ? '(キャッシュ再利用)' : ''}`;
+            logEntry.detail = formatQueryTimeoutDetail('NS', res);
             results.push(logEntry);
             return results;
         }
@@ -1205,8 +1213,7 @@ async function traceDomain(zoneName, servers, dnsResponseCache, parentIP = null,
             if (soaRes.error) {
                 if (soaRes.error === 'TIMEOUT') {
                     soaFailureStatus = 'LAME_DELEGATION_TIMEOUT';
-                    const attemptNote = soaRes.udpAttempts > 1 ? `(${soaRes.udpAttempts} 回送信)` : '';
-                    soaFailureDetail = `SOA 問い合わせに応答がありません。${attemptNote}${soaCacheNote}`;
+                    soaFailureDetail = formatQueryTimeoutDetail('SOA', soaRes);
                 } else if (soaRes.error === 'BLOCKED_ADDRESS') {
                     soaFailureStatus = 'LAME_DELEGATION_NON_PUBLIC_ADDRESS';
                     soaFailureDetail = soaRes.detail;

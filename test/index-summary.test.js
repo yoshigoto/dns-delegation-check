@@ -429,6 +429,22 @@ test('英語表示は切替 URL にドメインを引き継ぎ、概要と詳細
         assert.equal(context.translateDetail(detail, 'LAME_DELEGATION_TIMEOUT'), expected);
         assert.equal(japaneseContext.translateDetail(detail, 'LAME_DELEGATION_TIMEOUT'), detail);
     }
+    for (const [detail, expected] of [
+        ['UDP での NS 問い合わせがタイムアウトしました。 (UDP 送信: 3 回) (キャッシュした結果を再利用)',
+            'The NS query over UDP timed out. (UDP transmissions: 3) (cached result reused)'],
+        ['UDP 応答が切り詰められ、TCP に切り替えた NS 問い合わせがタイムアウトしました。 (UDP 送信: 2 回)',
+            'The UDP response was truncated; the NS query timed out after switching to TCP. (UDP transmissions: 2)'],
+        ['委任は正常です。 UDP での SOA 問い合わせがタイムアウトしました。',
+            'The SOA query over UDP timed out.'],
+        ['UDP 応答が切り詰められ、TCP に切り替えた SOA 問い合わせがタイムアウトしました。',
+            'The UDP response was truncated; the SOA query timed out after switching to TCP.']
+    ]) {
+        assert.equal(context.translateDetail(detail, 'LAME_DELEGATION_TIMEOUT'), expected);
+        assert.equal(japaneseContext.translateDetail(detail, 'LAME_DELEGATION_TIMEOUT'), detail);
+    }
+    assert.equal(context.buildSoaMatchText({
+        failure: { status: 'LAME_DELEGATION_TIMEOUT', detail: 'UDP での SOA 問い合わせがタイムアウトしました。 (UDP 送信: 3 回) (キャッシュした結果を再利用)' }
+    }), '⚠️ The SOA query over UDP timed out. (UDP transmissions: 3) (cached result reused)');
 
     context.buildSummary([
         { status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' },
@@ -2415,6 +2431,7 @@ test('TCP で応答しない委任先を、ログのチップ・所見・要点�
     const chips = collectElements(target).filter(element => element.className.startsWith('check-chip'));
     assert.deepEqual(chips.map(chip => (chip.children[0] || chip).textContent), ['⚠️ TCP で応答なし', '✅ TCP で応答']);
     assert.match(getElementText(chips[0].children[1]), /理由: タイムアウト/);
+    assert.match(getElementText(chips[0].children[1]), /委任追跡の NS・SOA 問い合わせとは別の独立した確認/);
     assert.ok(chips[0].children[1].children.some(element => element.href === '#child-server-diagnostic-0'));
     const fullDetailsTarget = createElement();
     context.buildDualLogView([], logs.slice(1), fullDetailsTarget);
@@ -2426,6 +2443,25 @@ test('TCP で応答しない委任先を、ログのチップ・所見・要点�
     const item = panel.children[2].children.find(element => element.children[0].textContent === 'TCP での応答');
     assert.deepEqual([item.children[1].textContent, item.className], ['応答なし 1/2 台', 'summary-item warning']);
     assert.match(getElementText(panel), /TCP_NOT_RESPONDING[\s\S]*192\.0\.2\.20 \(ns1\.example\.com\): TCP での SOA の問い合わせに応答がありません（TIMEOUT）。/);
+});
+
+test('タイムアウトの理由と独立した TCP 応答確認を日英の委任追跡ログに表示する', () => {
+    const log = {
+        server: '192.0.2.20', parent: null, status: 'LAME_DELEGATION_TIMEOUT',
+        detail: 'UDP での NS 問い合わせがタイムアウトしました。 (UDP 送信: 3 回) (キャッシュした結果を再利用)',
+        tcpCheck: { success: false, error: 'TIMEOUT' }
+    };
+    for (const [language, reason, separate] of [
+        ['ja', /UDP での NS 問い合わせ.*UDP 送信: 3 回.*キャッシュした結果を再利用/, /委任追跡の NS・SOA 問い合わせとは別の独立した確認/],
+        ['en', /NS query over UDP timed out.*UDP transmissions: 3.*cached result reused/, /separate from the NS and SOA queries/]
+    ]) {
+        const { context } = loadPage(language);
+        const target = createElement();
+        context.renderLogTree([log], target);
+        const text = getElementText(target);
+        assert.match(text, reason);
+        assert.match(text, separate);
+    }
 });
 
 test('アドレスも Glue もない NS 名がある場合は、冗長性の確認が不完全であることを要点と詳細に示す', () => {

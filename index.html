@@ -802,7 +802,8 @@ function translateDetail(detail, status = '') {
         return `The parent delegated this name, but a delegated server returned a CNAME${match ? ` (${match[1]} -> ${match[2]})` : ''}. A normal zone apex cannot have a CNAME alongside SOA and NS records. Check the zone configuration or the delegated server's response. The CNAME target was not followed; the delegation check stopped.${server ? ` (${server[1]})` : ''}`;
     }
     if (status === 'LAME_DELEGATION_TIMEOUT') {
-        // 日本語の詳細に付く送信回数とキャッシュ再利用の注記を英語でも残す
+        const queryTimeout = detail.match(/(?:UDP 応答が切り詰められ、TCP に切り替えた |UDP での |TCP での )?(?:NS|SOA) 問い合わせがタイムアウトしました。(?: \(UDP 送信: \d+ 回\))?(?: \(キャッシュした結果を再利用\))?/);
+        if (queryTimeout) return translateQueryTimeoutDetail(queryTimeout[0]);
         const attempts = detail.match(/\((\d+) 回送信\)/);
         return 'The server did not respond.' +
             (attempts ? ` (${attempts[1]} attempts)` : '') +
@@ -869,9 +870,19 @@ function formatSoaRecordText(record) {
     return `${isEnglish ? 'SOA data' : 'SOA 内容'}: Owner=${record.owner || missing}, MNAME=${record.mname || missing}, RNAME=${record.rname || missing}, SERIAL=${value('serial')}, REFRESH=${value('refresh')}, RETRY=${value('retry')}, EXPIRE=${value('expire')}, MINIMUM=${value('minimum')}, TTL=${value('ttl')}`;
 }
 
+function translateQueryTimeoutDetail(detail) {
+    return detail
+        .replace(/UDP 応答が切り詰められ、TCP に切り替えた (NS|SOA) 問い合わせがタイムアウトしました。/, 'The UDP response was truncated; the $1 query timed out after switching to TCP.')
+        .replace(/UDP での (NS|SOA) 問い合わせがタイムアウトしました。/, 'The $1 query over UDP timed out.')
+        .replace(/TCP での (NS|SOA) 問い合わせがタイムアウトしました。/, 'The $1 query over TCP timed out.')
+        .replace(/(NS|SOA) 問い合わせがタイムアウトしました。/, 'The $1 query timed out.')
+        .replace(/\(UDP 送信: (\d+) 回\)/, '(UDP transmissions: $1)')
+        .replace('(キャッシュした結果を再利用)', '(cached result reused)');
+}
+
 function translateSoaFailureDetail(detail) {
     if (!isEnglish || !detail) return detail;
-    return detail
+    return translateQueryTimeoutDetail(detail)
         .replace('SOA 問い合わせに応答がありません。', 'No response to the SOA query.')
         .replace('SOA 問い合わせエラー:', 'SOA query error:')
         .replace('SOA 問い合わせが予期しない応答を返しました', 'Unexpected SOA query response')
@@ -1123,8 +1134,8 @@ function tcpFailureDetail(error) {
 function tcpFailureSummary(error) {
     const reason = error === 'TIMEOUT' ? (isEnglish ? 'timeout' : 'タイムアウト') : error;
     return isEnglish
-        ? `No response to the SOA query over TCP (reason: ${reason}).`
-        : `TCP での SOA 問い合わせに応答がありません（理由: ${reason}）。`;
+        ? `No response to the SOA query over TCP (reason: ${reason}). This check is separate from the NS and SOA queries used for delegation tracing.`
+        : `TCP での SOA 問い合わせに応答がありません（理由: ${reason}）。これは委任追跡の NS・SOA 問い合わせとは別の独立した確認です。`;
 }
 
 function nsResolutionDetail(resolution) {
