@@ -1514,6 +1514,55 @@ test('探索ログの NS 名前解決は NS 名・委任元・原因を親の応
     assert.match(detailText, /NXDOMAIN/);
 });
 
+test('委任追跡の途中の NS 名前解決も該当する親応答詳細へリンクする', () => {
+    const { buildDualLogView } = loadPageWithSearch();
+    const target = createElement();
+    const traceLog = [
+        {
+            server: '192.0.2.1',
+            serverName: 'a.root',
+            parent: null,
+            status: 'FOLLOW_DELEGATION',
+            qname: 'example.com',
+            nsAddressResolutions: [{
+                nsName: 'ns.alias.example.net',
+                status: 'CNAME',
+                canonicalName: 'target.example.net',
+                resolvedIps: ['192.0.2.10'],
+                referralServer: '192.0.2.1'
+            }]
+        },
+        {
+            server: '192.0.2.20',
+            serverName: 'a.gtld',
+            parent: '192.0.2.1',
+            status: 'FOLLOW_DELEGATION',
+            qname: 'example.com',
+            nsAddressResolutions: [{
+                nsName: 'ns.final.example.com',
+                status: 'RESOLVED',
+                resolvedIps: ['192.0.2.30'],
+                referralServer: '192.0.2.20'
+            }]
+        }
+    ];
+    buildDualLogView([], traceLog, target);
+
+    const elements = collectElements(target);
+    const chip = elements.find(element =>
+        element.className === 'check-chip match-fail' && getElementText(element).includes('NS 名前解決'));
+    assert.ok(chip);
+    assert.ok(collectElements(chip.children[1]).some(element =>
+        element.className === 'log-detail-link' &&
+        element.href === '#parent-ns-resolution-trace-0'));
+    const details = elements.find(element => element.id === 'parent-ns-resolution-trace-0');
+    assert.ok(details);
+    assert.match(getElementText(details), /ns\.alias\.example\.net/);
+    assert.match(getElementText(details), /委任元: 192\.0\.2\.1/);
+    assert.match(getElementText(details), /CNAME → target\.example\.net/);
+    assert.doesNotMatch(getElementText(details), /ns\.final\.example\.com/);
+});
+
 test('別名の参照先の IP アドレスを取得できない場合も参照先の名前と区別する', () => {
     const { context } = loadPage('ja');
     assert.equal(context.nsAliasDetail({ canonicalName: 'target.example.net', resolvedIps: [] }),
@@ -1751,6 +1800,24 @@ test('Glue のログは短い判定を示し、A/AAAA ごとの失敗理由は�
         assert.ok(childDetails);
         assert.match(getElementText(childDetails), timeoutText);
         assert.match(getElementText(childDetails), mismatchText);
+
+        const nonAuthoritativeTarget = createElement();
+        const nonAuthoritativeMatch = {
+            ...glueMatch,
+            records: glueMatch.records.map(record => record.type === 'AAAA'
+                ? { ...record, error: 'NON_AUTHORITATIVE' }
+                : record)
+        };
+        buildDualLogView([], [{
+            server: '192.0.2.2', parent: '192.0.2.1', status: 'GLUE_COMPARISON_INCOMPLETE',
+            glueMatches: [nonAuthoritativeMatch]
+        }], nonAuthoritativeTarget);
+        const nonAuthoritativeDetails = collectElements(nonAuthoritativeTarget)
+            .find(element => element.id === 'child-server-diagnostic-0');
+        assert.match(getElementText(nonAuthoritativeDetails), lang === 'ja'
+            ? /非権威応答 \(AA=0\)/
+            : /non-authoritative response \(AA=0\)/);
+
         assert.match(summarizeNsAddressRows(buildNsAddressRows(info, [{ glueMatches: [glueMatch] }])).text, summaryText);
         const [incomplete] = buildNsAddressRows(info, [{ glueMatches: [{ ...glueMatch, status: 'INCOMPLETE' }] }]);
         assert.equal(incomplete.status, 'INCOMPLETE');
