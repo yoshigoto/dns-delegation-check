@@ -2431,7 +2431,7 @@ test('TCP で応答しない委任先を、ログのチップ・所見・要点�
     const chips = collectElements(target).filter(element => element.className.startsWith('check-chip'));
     assert.deepEqual(chips.map(chip => (chip.children[0] || chip).textContent), ['⚠️ TCP で応答なし', '✅ TCP で応答']);
     assert.match(getElementText(chips[0].children[1]), /理由: タイムアウト/);
-    assert.match(getElementText(chips[0].children[1]), /委任追跡の NS・SOA 問い合わせとは別の独立した確認/);
+    assert.match(getElementText(chips[0].children[1]), /委任追跡の NS・SOA 問い合わせとは独立した確認/);
     assert.ok(chips[0].children[1].children.some(element => element.href === '#child-server-diagnostic-0'));
     const fullDetailsTarget = createElement();
     context.buildDualLogView([], logs.slice(1), fullDetailsTarget);
@@ -2452,7 +2452,7 @@ test('タイムアウトの理由と独立した TCP 応答確認を日英の委
         tcpCheck: { success: false, error: 'TIMEOUT' }
     };
     for (const [language, reason, separate] of [
-        ['ja', /UDP での NS 問い合わせ.*UDP 送信: 3 回.*キャッシュした結果を再利用/, /委任追跡の NS・SOA 問い合わせとは別の独立した確認/],
+        ['ja', /UDP での NS 問い合わせ.*UDP 送信: 3 回.*キャッシュした結果を再利用/, /委任追跡の NS・SOA 問い合わせとは独立した確認/],
         ['en', /NS query over UDP timed out.*UDP transmissions: 3.*cached result reused/, /separate from the NS and SOA queries/]
     ]) {
         const { context } = loadPage(language);

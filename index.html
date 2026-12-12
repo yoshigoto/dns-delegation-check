@@ -1135,7 +1135,7 @@ function tcpFailureSummary(error) {
     const reason = error === 'TIMEOUT' ? (isEnglish ? 'timeout' : 'タイムアウト') : error;
     return isEnglish
         ? `No response to the SOA query over TCP (reason: ${reason}). This check is separate from the NS and SOA queries used for delegation tracing.`
-        : `TCP での SOA 問い合わせに応答がありません（理由: ${reason}）。これは委任追跡の NS・SOA 問い合わせとは別の独立した確認です。`;
+        : `TCP での SOA 問い合わせに応答がありません（理由: ${reason}）。これは委任追跡の NS・SOA 問い合わせとは独立した確認です。`;
 }
 
 function nsResolutionDetail(resolution) {
