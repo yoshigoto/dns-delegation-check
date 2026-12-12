@@ -566,11 +566,13 @@ test('IP アドレス形式の NS 名を RFC 違反として、子の権威サ�
     ]) {
         const { context } = loadPage(lang);
         const target = createElement();
-        context.renderLogTree([
+        context.buildDualLogView([], [
             { server: '192.0.2.20', parent: null, status: 'SUCCESS', childOnly: true },
             { server: '192.0.2.50', parent: null, status: 'LAME_DELEGATION_INVALID_NS_NAME', detail: 'x', childOnly: true }
         ], target);
-        const rootList = target.children[0].children[0];
+        const elements = collectElements(target);
+        const trace = elements.find(element => element.id === 'panel-trace');
+        const rootList = trace.children[1].children[0].children[0];
         assert.equal(rootList.children.length, 1);
         const rows = rootList.children[0].children[1].children;
         assert.equal(rows.length, 2);
@@ -578,6 +580,9 @@ test('IP アドレス形式の NS 名を RFC 違反として、子の権威サ�
         for (const item of expected) assert.ok(text.includes(item), item);
         assert.ok(collectElements(rows[1]).some(element => String(element.className).includes('LAME-bg') ||
             String(element.className).includes('LAME-border')));
+        const link = collectElements(rows[1]).find(element => element.className === 'log-detail-link');
+        const detail = getElementText(elements.find(element => `#${element.id}` === link.href));
+        assert.match(detail, lang === 'ja' ? /比較にも含めていません.*ホスト名に置き換えて/ : /server comparison.*replace it with a host name/);
     }
 });
 
@@ -1261,10 +1266,11 @@ test('親子間の NS 名の不一致は件数だけをログに示し、詳細�
     const target = createElement();
     buildDualLogView([], [{
         server: '192.0.2.1',
-        parent: null,
+        parent: '192.0.2.10',
         status: 'LAME_DELEGATION_NOT_MATCH',
         nsMatch: {
             success: false,
+            cached: true,
             parentNs: ['ns1.example.com', 'ns2.example.com'],
             childNs: ['ns1.example.com', 'ns3.example.com']
         }
@@ -1276,10 +1282,39 @@ test('親子間の NS 名の不一致は件数だけをログに示し、詳細�
     const reason = getElementText(chip.children[1]);
     assert.match(reason, /親のみ: 1, 子のみ: 1/);
     assert.doesNotMatch(reason, /ns[123]\.example\.com/);
+    const link = collectElements(chip).find(element => element.textContent === 'NS 名の差分');
+    const child = elements.find(element => element.id === 'panel-child-response');
+    const detail = getElementText(collectElements(child).find(element => `#${element.id}` === link.href));
+    assert.match(detail, /委任元: 192\.0\.2\.10/);
+    assert.match(detail, /親のみ: \[ns2\.example\.com\]/);
+    assert.match(detail, /子のみ: \[ns3\.example\.com\]/);
+    assert.match(detail, /キャッシュ再利用/);
     assert.ok(elements.some(element => element.className === 'log-detail-link' && element.href === '#parent-ns-comparison'));
     assert.ok(elements.some(element => element.className === 'log-detail-link' && element.href === '#child-ns-soa-comparison'));
     assert.ok(elements.some(element => element.id === 'parent-ns-comparison'));
     assert.ok(elements.some(element => element.id === 'child-ns-soa-comparison'));
+});
+
+test('SOA の権威応答の詳細には Owner の一致とキャッシュ再利用を残し、未取得を成功扱いしない', () => {
+    const { buildDualLogView } = loadPageWithSearch();
+    const target = createElement();
+    buildDualLogView([], [{
+        server: '192.0.2.2', parent: '192.0.2.1', status: 'SUCCESS',
+        soaMatch: {
+            zone: 'example.com', owner: 'example.com', ownerMatch: true, cached: true,
+            success: true, record: { owner: 'example.com', serial: 42 }, comparisonStatus: 'SINGLE_SERVER'
+        }
+    }, {
+        server: 'ns.missing.example', childOnly: true, parent: null, status: 'LAME_DELEGATION_NO_NS_IP_ADDRESS',
+        soaMatch: { success: false, zone: 'example.com', record: null, comparisonStatus: 'INCOMPLETE' }
+    }], target);
+    const elements = collectElements(target);
+    assert.ok(elements.some(element => element.href === '#child-server-diagnostic-0'));
+    const child = elements.find(element => element.id === 'panel-child-response');
+    const text = getElementText(child);
+    assert.match(text, /SOA 権威応答を確認しました .*キャッシュ再利用/);
+    assert.match(text, /SOA Owner が対象ゾーン名と一致します \(example\.com\)/);
+    assert.equal(text.match(/SOA 権威応答を確認しました/g).length, 1);
 });
 
 test('親の権威サーバー応答に NS 名ごとの親子照合表を表示し、生の応答は折りたたむ', () => {

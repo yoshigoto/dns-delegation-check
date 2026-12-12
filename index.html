@@ -1813,8 +1813,8 @@ function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison
                     content => {
                         const reason = document.createElement('p');
                         reason.textContent = isEnglish
-                            ? `This server was already checked under ${parentLabel}; only its comparison with this parent's delegation is shown here.`
-                            : `このサーバーは ${parentLabel} の委任先として確認済みです。ここではこの親の委任との照合結果だけを示します。`;
+                            ? `NS and SOA responses were already checked under ${parentLabel}. Only NS names and glue are compared with this parent's delegation here.`
+                            : `NS と SOA の応答は ${parentLabel} の委任先として確認済みです。ここではこの親の委任との照合結果だけを示します（NS 名と Glue）。`;
                         content.appendChild(reason);
                         appendLogDetailLink(
                             content, 'parent-ns-comparison',
@@ -1880,6 +1880,10 @@ function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison
                         reason.textContent = buildNsMatchSummary(node.nsMatch);
                         content.appendChild(reason);
                         appendLogDetailLink(
+                            content, serverDiagnosticTargetId(node, isZoneApexLog),
+                            isEnglish ? 'NS differences' : 'NS 名の差分'
+                        );
+                        appendLogDetailLink(
                             content, 'parent-ns-comparison',
                             isEnglish ? 'Parent NS RRset' : '親の NS RRset'
                         );
@@ -1936,15 +1940,15 @@ function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison
                 ));
             }
 
-            if (node.childOnly) {
+            if (node.childOnly && node.status !== 'LAME_DELEGATION_INVALID_NS_NAME') {
                 chips.push(createCheckChip(
                     isEnglish ? 'NS only in the child' : '子のみが持つ NS',
                     null,
                     content => {
                         const reason = document.createElement('p');
                         reason.textContent = isEnglish
-                            ? 'This server was found in the child NS RRset but not in the parent delegation.'
-                            : 'このサーバーは子の NS RRset にあり、親の委任にはありません。';
+                            ? 'NS names found only in the child NS RRset are also queried when possible.'
+                            : '親の委任になく子の NS RRset にだけ含まれる NS 名も、問い合わせ可能な場合は追加で確認します。';
                         content.appendChild(reason);
                         appendLogDetailLink(
                             content, 'child-ns-soa-comparison',
@@ -1995,7 +1999,7 @@ function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison
                                 content, 'child-ns-soa-comparison',
                                 isEnglish ? 'SOA details' : 'SOA 詳細'
                             );
-                            if (node.soaMatch.failure) {
+                            if (node.soaMatch.failure || node.soaMatch.record) {
                                 appendLogDetailLink(
                                     content, serverDiagnosticTargetId(node, isZoneApexLog),
                                     isEnglish ? 'Server details' : 'サーバー詳細'
@@ -2435,7 +2439,7 @@ function renderChildComparison(childNsComparison, childSoaComparison, target, tr
 }
 
 function isChildServerDiagnostic(item) {
-    return item.childOnly === true || item.parent != null || item.lameDelegation ||
+    return item.childOnly === true || item.parent != null || item.nsMatch || item.lameDelegation ||
         item.tcpCheck || item.soaMatch?.zone || (item.glueMatches || []).length > 0;
 }
 
@@ -2461,10 +2465,13 @@ function buildServerDiagnosticDetails(item) {
     if (item.tcpCheck && !item.tcpCheck.success) details.push(tcpFailureDetail(item.tcpCheck.error));
     if (item.status === 'LAME_DELEGATION_INVALID_NS_NAME') {
         details.push(isEnglish
-            ? 'An NS record must name a host, not an IP-address-form value (RFC 1035 section 3.3.11; RFC 1123 section 2.1). This value was not queried.'
-            : 'NS レコードには IP アドレス形式ではなくホスト名を指定する必要があります（RFC 1035 §3.3.11、RFC 1123 §2.1）。この値には問い合わせていません。');
+            ? 'An NS record must name a host, not an IP-address-form value (RFC 1035 section 3.3.11; RFC 1123 section 2.1). This value was not queried or used for server comparison. Remove it from the child zone or replace it with a host name.'
+            : 'NS レコードには IP アドレス形式ではなくホスト名を指定する必要があります（RFC 1035 §3.3.11、RFC 1123 §2.1）。この値は問い合わせず、サーバー比較にも含めていません。子ゾーンから削除するか、ホスト名に置き換えてください。');
     }
-    if (item.soaMatch?.failure) details.push(buildSoaMatchText(item.soaMatch));
+    if (item.nsMatch && !item.nsMatch.success) {
+        details.push(buildNsMatchText(item.nsMatch).replace(/\r/g, '\n'));
+    }
+    if (item.soaMatch?.failure || item.soaMatch?.record) details.push(buildSoaMatchText(item.soaMatch));
     (item.glueMatches || []).forEach(glueMatch => details.push(
         `${isEnglish ? 'Glue comparison' : 'Glue の照合'} ${glueMatch.nsName || ''}:\n${buildGlueMatchText(glueMatch).replace(/\r/g, '\n')}`
     ));
@@ -2490,6 +2497,9 @@ function renderServerDiagnostics(diagnostics, target, titleId, titleText) {
         const heading = document.createElement('h4');
         heading.className = 'response-subsection-title';
         heading.textContent = item.serverName ? `${item.server} (${item.serverName})` : item.server;
+        if (item.parent && (item.nsMatch || item.glueMatches?.length)) {
+            heading.textContent += isEnglish ? ` — Parent: ${item.parent}` : `（委任元: ${item.parent}）`;
+        }
         section.appendChild(heading);
         details.forEach(detail => {
             const row = document.createElement('p');
