@@ -930,34 +930,7 @@ test('サーバーの注記が sibling glue や unrelated のアドレスを採�
     ]);
 });
 
-test('委任追跡ログで他の子権威サーバーと異なる NS 名を強調する', () => {
-    const { renderLogTree } = loadPageWithSearch();
-    const target = createElement();
-    renderLogTree([{
-        server: '192.0.2.10',
-        serverName: 'ns1.example.com',
-        parent: '192.0.2.1',
-        status: 'SUCCESS',
-        childNsInfo: {
-            nsRrset: ['ns1.example.com', 'ns2.example.com'],
-            differingNsNames: ['ns2.example.com'],
-            comparisonStatus: 'MISMATCH'
-        }
-    }], target);
-
-    const elements = [];
-    function visit(element) {
-        elements.push(element);
-        element.children.forEach(visit);
-    }
-    visit(target);
-
-    const highlighted = elements.filter(element => element.className === 'ns-difference');
-    assert.equal(highlighted.length, 1);
-    assert.equal(highlighted[0].textContent, 'ns2.example.com');
-});
-
-test('不一致の子の権威 NS RRset チップにサーバーごとの比較理由を表示する', () => {
+test('委任追跡ログは子NS RRsetの比較結果のみ示し、RRset一覧は専用パネルに表示する', () => {
     const comparison = {
         status: 'MISMATCH',
         queriedServerCount: 2,
@@ -1029,13 +1002,28 @@ test('不一致の子の権威 NS RRset チップにサーバーごとの比較�
         const firstReason = getElementText(chips[0].children[1]);
         assert.match(firstReason, summary);
         assert.match(firstReason, differences);
-        for (const value of ['ns1.example.com', 'ns2.example.com', 'ns3.example.com', '192.0.2.10', '192.0.2.11']) {
-            assert.ok(firstReason.includes(value), `comparison details should include ${value}`);
+        for (const value of ['ns2.example.com', 'ns3.example.com']) {
+            assert.ok(firstReason.includes(value), `comparison result should include ${value}`);
         }
+        assert.ok(!firstReason.includes('ns1.example.com'));
+        assert.ok(!firstReason.includes('192.0.2.10'));
+        assert.ok(!firstReason.includes('192.0.2.11'));
+        assert.ok(!collectElements(chips[0].children[1]).some(element => element.className.includes('comparison-table')));
 
         const secondReason = getElementText(chips[1].children[1]);
         assert.match(secondReason, summary);
         assert.match(secondReason, differences);
+        assert.ok(!secondReason.includes('ns1.example.com'));
+        assert.ok(!secondReason.includes('192.0.2.10'));
+        assert.ok(!secondReason.includes('192.0.2.11'));
+        assert.ok(!collectElements(chips[1].children[1]).some(element => element.className.includes('comparison-table')));
+
+        const childPanelText = getElementText(target.children[0].children[3].children[1]);
+        assert.ok(collectElements(target.children[0].children[3])
+            .some(element => element.className === 'glue-table comparison-table'));
+        for (const value of ['ns1.example.com', 'ns2.example.com', 'ns3.example.com', '192.0.2.10', '192.0.2.11']) {
+            assert.ok(childPanelText.includes(value), `the authoritative NS RRset panel should include ${value}`);
+        }
 
         const emptyTarget = createElement();
         context.renderLogTree([{
@@ -1061,8 +1049,9 @@ test('不一致の子の権威 NS RRset チップにサーバーごとの比較�
         const emptyChip = collectElements(emptyTarget).find(element =>
             element.className === 'check-chip match-fail' && getElementText(element).includes(label));
         assert.ok(emptyChip.open);
-        assert.ok(getElementText(emptyChip.children[1]).includes(lang === 'en' ? '(none)' : '(なし)'));
-        assert.match(getElementText(emptyChip.children[1]), emptyRrset);
+        const emptyReason = getElementText(emptyChip.children[1]);
+        assert.match(emptyReason, emptyRrset);
+        assert.ok(!emptyReason.includes(lang === 'en' ? '(none)' : '(なし)'));
     });
 });
 
@@ -1242,7 +1231,7 @@ function collectElements(element, result = []) {
     return result;
 }
 
-test('サーバーごとの検査結果はチップで表示し、成功は根拠を出さず、失敗は開き、同一の子 NS RRset は 1 回だけ展開する', () => {
+test('サーバーごとの検査結果はチップで表示し、子 NS RRset は比較結果だけを示す', () => {
     const { renderLogTree } = loadPageWithSearch();
     const target = createElement();
     const childNsInfo = { nsRrset: ['ns1.example.com'], differingNsNames: [], comparisonStatus: 'MATCH' };
@@ -1265,8 +1254,11 @@ test('サーバーごとの検査結果はチップで表示し、成功は根�
     assert.ok(!glueChip.children[1].innerText.includes('ns1.example.com'));
     assert.match(glueChip.children[1].innerText, /親の Glue: \[192\.0\.2\.1\][\s\S]*子から取得した IP アドレス: \[192\.0\.2\.9\]/);
     assert.ok(byText('✅ SOA の権威応答（AA フラグ） シリアル番号 42'));
-    assert.match(getElementText(chips.find(chip => chip.className === 'check-chip static match-success' && getElementText(chip).includes('NS RRset'))), /上と同一/);
-    assert.equal(chips.filter(chip => getElementText(chip).includes('子の権威 NS RRset')).length, 2);
+    const childNsChips = chips.filter(chip => getElementText(chip).includes('子の権威 NS RRset'));
+    assert.equal(childNsChips.length, 2);
+    assert.ok(childNsChips.every(chip => chip.className === 'check-chip static match-success'));
+    assert.ok(childNsChips.every(chip => !getElementText(chip).includes('ns1.example.com')));
+    assert.match(getElementText(childNsChips[1]), /上と同一/);
 });
 
 test('親の権威サーバー応答に NS 名ごとの親子照合表を表示し、生の応答は折りたたむ', () => {
