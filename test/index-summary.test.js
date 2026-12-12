@@ -875,10 +875,10 @@ const siblingGlue = { type: 'A', name: 'ns.sibling.com', data: '192.0.2.2' };
 const unrelatedAddress = { type: 'A', name: 'ns.example.net', data: '192.0.2.3' };
 const referralNote = additionals => summarizeRfc9471Referral(referralNsRecords, additionals, '', 'com');
 
-test('ADDITIONAL の IP アドレス採用を委任ログの専用ボックスにだけ表示する', () => {
-    const { renderLogTree } = loadPageWithSearch();
+test('IP アドレス採用の詳細は親の応答に集約し、委任ログから移動できる', () => {
+    const { buildDualLogView } = loadPageWithSearch();
     const target = createElement();
-    renderLogTree([
+    buildDualLogView([], [
         {
             server: '192.0.2.1', parent: null, status: 'DELEGATED',
             detail: 'AUTHORITY SECTION に NS レコード。',
@@ -893,24 +893,17 @@ test('ADDITIONAL の IP アドレス採用を委任ログの専用ボックス�
         }
     ], target);
 
-    const elements = [];
-    function visit(element) {
-        elements.push(element);
-        element.children.forEach(visit);
-    }
-    visit(target);
-
-    const boxes = elements.filter(element => element.className === 'fallback-address-box');
-    assert.equal(boxes.length, 1);
-    assert.match(boxes[0].innerText, /IP アドレスの採用元:\rNS 名の名前解決に失敗したため、親の ADDITIONAL SECTION から採用しました。\rns\.example\.net: \[192\.0\.2\.2\]/);
-    assert.equal(elements.filter(element => element.className === 'rfc9471-box match-success').length, 1);
-    assert.equal(elements.filter(element => element.className === 'rfc9471-box match-fail').length, 1);
-    const unrelatedText = elements.find(element => element.className === 'rfc9471-box match-fail').innerText;
-    assert.match(unrelatedText, /RFC 9471 \/ RFC 9499 確認結果/);
-    assert.match(unrelatedText, /偽装された IP アドレスを使わせる攻撃/);
+    const elements = collectElements(target);
+    const referralDetails = elements.find(element => element.id === 'parent-referral-trace-0');
+    assert.ok(referralDetails);
+    assert.match(getElementText(referralDetails), /NS 名の名前解決に失敗したため、親の ADDITIONAL SECTION から採用: ns\.example\.net: \[192\.0\.2\.2\]/);
+    assert.match(getElementText(elements.find(element => element.id === 'parent-referral-trace-1')), /RFC 9471 \/ RFC 9499 確認結果/);
+    assert.match(getElementText(elements.find(element => element.id === 'parent-referral-trace-1')), /偽装された IP アドレスを使わせる攻撃/);
+    assert.ok(elements.some(element => element.className === 'log-detail-link' && element.href === '#parent-referral-trace-0'));
+    assert.ok(elements.filter(element => element.className === 'check-body')
+        .every(element => !getElementText(element).includes('ADDITIONAL SECTION')));
     const { context: english } = loadPage('en');
     assert.match(english.translateRfc9471(referralNote([unrelatedAddress])), /To prevent attacks using forged addresses/);
-    assert.ok(elements.filter(element => element.className === 'server-detail').every(element => !element.textContent.includes('ADDITIONAL SECTION')));
 });
 
 test('サーバーの注記が sibling glue や unrelated のアドレスを採用しなかったことを示すときは、警告として開く', () => {
@@ -923,10 +916,10 @@ test('サーバーの注記が sibling glue や unrelated のアドレスを採�
         })), target);
 
     const chips = collectElements(target).filter(element => element.className === 'check-chip note-info');
-    assert.deepEqual(chips.map(chip => [chip.open === true, chip.children[1].children[0].className]), [
-        [false, 'rfc9471-box match-success'],
-        [true, 'rfc9471-box match-fail'],
-        [true, 'rfc9471-box match-fail']
+    assert.deepEqual(chips.map(chip => [chip.open === true, getElementText(chip.children[1]).trim().replace(/\n/g, ' ')]), [
+        [false, '委任応答のアドレス採用を確認しました。 委任応答の詳細'],
+        [true, '委任応答のアドレスを採用しませんでした。 委任応答の詳細'],
+        [true, '委任応答のアドレスを採用しませんでした。 委任応答の詳細']
     ]);
 });
 
@@ -1001,24 +994,25 @@ test('委任追跡ログは子NS RRsetの比較結果のみ示し、RRset一覧�
 
         const firstReason = getElementText(chips[0].children[1]);
         assert.match(firstReason, summary);
-        assert.match(firstReason, differences);
         for (const value of ['ns2.example.com', 'ns3.example.com']) {
-            assert.ok(firstReason.includes(value), `comparison result should include ${value}`);
+            assert.ok(!firstReason.includes(value), `the log should link to the detailed comparison instead of listing ${value}`);
         }
-        assert.ok(!firstReason.includes('ns1.example.com'));
         assert.ok(!firstReason.includes('192.0.2.10'));
         assert.ok(!firstReason.includes('192.0.2.11'));
+        assert.ok(collectElements(chips[0].children[1]).some(element =>
+            element.className === 'log-detail-link' && element.href === '#child-ns-soa-comparison'));
         assert.ok(!collectElements(chips[0].children[1]).some(element => element.className.includes('comparison-table')));
 
         const secondReason = getElementText(chips[1].children[1]);
         assert.match(secondReason, summary);
-        assert.match(secondReason, differences);
-        assert.ok(!secondReason.includes('ns1.example.com'));
+        assert.ok(!secondReason.includes('ns2.example.com'));
+        assert.ok(!secondReason.includes('ns3.example.com'));
         assert.ok(!secondReason.includes('192.0.2.10'));
         assert.ok(!secondReason.includes('192.0.2.11'));
         assert.ok(!collectElements(chips[1].children[1]).some(element => element.className.includes('comparison-table')));
 
         const childPanelText = getElementText(target.children[0].children[3].children[1]);
+        assert.match(childPanelText, differences);
         assert.ok(collectElements(target.children[0].children[3])
             .some(element => element.className === 'glue-table comparison-table'));
         for (const value of ['ns1.example.com', 'ns2.example.com', 'ns3.example.com', '192.0.2.10', '192.0.2.11']) {
@@ -1139,12 +1133,13 @@ test('ゾーン頂点探索の警告は黄色で、打ち切りや委任追跡�
         return result;
     };
     const zoneElements = collect(wrapper.children[0]);
+    const responseElements = collect(wrapper.children[2]);
+    assert.ok(responseElements.some(element => element.id === 'zone-apex-response-details'));
     const traceElements = collect(wrapper.children[1]);
-    const warnings = zoneElements.filter(element => element.className === 'server-status WARNING-bg status-badge');
+    const warnings = responseElements.filter(element => element.className === 'server-status WARNING-bg status-badge');
     assert.deepEqual(warnings.map(element => element.textContent), ['NETWORK_ERROR', 'UNEXPECTED_RESPONSE', 'NO_DELEGATION_FOR_QNAME']);
-    assert.ok(zoneElements.some(element => element.className === 'server-row WARNING-border is-root'));
-    assert.ok(zoneElements.some(element => element.className === 'server-row WARNING-border '));
-    assert.equal(zoneElements.filter(element => element.className === 'server-status ERROR-bg status-badge').length, 2);
+    assert.ok(zoneElements.some(element => element.className === 'zone-apex-summary'));
+    assert.equal(responseElements.filter(element => element.className === 'server-status ERROR-bg status-badge').length, 2);
     assert.equal(traceElements.filter(element => element.className === 'server-status ERROR-bg status-badge').length, 2);
 });
 
@@ -1251,14 +1246,41 @@ test('サーバーごとの検査結果はチップで表示し、子 NS RRset �
     assert.equal(byText('✅ 親子間の NS 名の照合').className, 'check-chip static match-success');
     const glueChip = byText('⚠️ Glue と子の A/AAAA の照合 ns1.example.com');
     assert.equal(glueChip.open, true);
-    assert.ok(!glueChip.children[1].innerText.includes('ns1.example.com'));
-    assert.match(glueChip.children[1].innerText, /親の Glue: \[192\.0\.2\.1\][\s\S]*子から取得した IP アドレス: \[192\.0\.2\.9\]/);
+    assert.equal(getElementText(glueChip.children[1]).trim().replace(/\n/g, ' '),
+        '親の Glue と子から取得した IP アドレスが一致しません。 IP アドレス照合');
+    assert.ok(glueChip.children[1].children.some(element => element.href === '#parent-address-comparison'));
     assert.ok(byText('✅ SOA の権威応答（AA フラグ） シリアル番号 42'));
     const childNsChips = chips.filter(chip => getElementText(chip).includes('子の権威 NS RRset'));
     assert.equal(childNsChips.length, 2);
     assert.ok(childNsChips.every(chip => chip.className === 'check-chip static match-success'));
     assert.ok(childNsChips.every(chip => !getElementText(chip).includes('ns1.example.com')));
     assert.match(getElementText(childNsChips[1]), /上と同一/);
+});
+
+test('親子間の NS 名の不一致は件数だけをログに示し、詳細パネルへリンクする', () => {
+    const { buildDualLogView } = loadPageWithSearch();
+    const target = createElement();
+    buildDualLogView([], [{
+        server: '192.0.2.1',
+        parent: null,
+        status: 'LAME_DELEGATION_NOT_MATCH',
+        nsMatch: {
+            success: false,
+            parentNs: ['ns1.example.com', 'ns2.example.com'],
+            childNs: ['ns1.example.com', 'ns3.example.com']
+        }
+    }], target);
+
+    const elements = collectElements(target);
+    const chip = elements.find(element =>
+        element.className === 'check-chip match-fail' && getElementText(element).includes('親子間の NS 名の照合'));
+    const reason = getElementText(chip.children[1]);
+    assert.match(reason, /親のみ: 1, 子のみ: 1/);
+    assert.doesNotMatch(reason, /ns[123]\.example\.com/);
+    assert.ok(elements.some(element => element.className === 'log-detail-link' && element.href === '#parent-ns-comparison'));
+    assert.ok(elements.some(element => element.className === 'log-detail-link' && element.href === '#child-ns-soa-comparison'));
+    assert.ok(elements.some(element => element.id === 'parent-ns-comparison'));
+    assert.ok(elements.some(element => element.id === 'child-ns-soa-comparison'));
 });
 
 test('親の権威サーバー応答に NS 名ごとの親子照合表を表示し、生の応答は折りたたむ', () => {
@@ -1351,21 +1373,25 @@ test('NS と SOA の委任先タイムアウトを調査に影響した要因に
     }
 });
 
-test('ゾーン頂点探索ログは問題がなければ折りたたみ、問題があれば開く', () => {
+test('ゾーン頂点探索ログは概要を常時表示し、詳細リンクから親の応答へ移動できる', () => {
     const { buildDualLogView } = loadPageWithSearch();
     const render = zoneApexLog => {
         const target = createElement();
         buildDualLogView(zoneApexLog, [], target);
-        return collectElements(target.children[0].children[0]).find(element => element.className === 'log-collapsible');
+        return collectElements(target);
     };
     const healthy = render([{ server: 'ns1', parent: null, status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' }]);
-    assert.ok(!healthy.open);
-    assert.equal(healthy.children[0].textContent, 'ゾーン頂点: example.com (ログ 1 件)');
+    assert.ok(healthy.some(element => element.className === 'zone-apex-summary' &&
+        element.textContent === 'ゾーン頂点: example.com (ログ 1 件)'));
+    assert.equal(healthy.some(element => element.className === 'log-collapsible'), false);
     const problem = render([
-        { server: 'ns1', parent: null, status: 'NETWORK_ERROR' },
+        { server: 'ns1', parent: null, status: 'NETWORK_ERROR', qname: 'example.com' },
         { server: 'ns2', parent: null, status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' }
     ]);
-    assert.equal(problem.open, true);
+    assert.ok(problem.some(element => element.className === 'zone-apex-summary'));
+    assert.ok(problem.some(element => element.className === 'log-detail-link' && element.href === '#zone-apex-response-details'));
+    assert.ok(problem.some(element => element.id === 'zone-apex-query-0'));
+    assert.ok(problem.some(element => element.className.startsWith('path-step') && element.href === '#zone-apex-query-0'));
 });
 
 test('親子照合表は glue を採用せず名前解決した NS 名の解決結果も表示する', () => {
@@ -1655,8 +1681,8 @@ test('Glue の比較不能を不一致と混同せず、判明した差分は日
     const nsName = 'ns1.example.com';
     const info = [{ nsRrset: [nsName], records: [] }];
     for (const [lang, chipLabel, timeoutText, mismatchText, summaryText] of [
-        ['ja', 'Glue と子の A/AAAA の照合', /AAAA: 比較不能（理由：タイムアウト）/, /A: 不一致/, /Glue と不一致（一部は照合できず）/],
-        ['en', 'Glue vs. child A/AAAA', /AAAA: could not compare \(reason: timeout\)/, /A: mismatch/, /Glue mismatch; comparison incomplete/]
+        ['ja', 'Glue と子の A/AAAA の照合', /AAAA は比較できず/, /A が不一致/, /Glue と不一致（一部は照合できず）/],
+        ['en', 'Glue vs. child A/AAAA', /AAAA could not be compared/, /A mismatch/, /Glue mismatch; comparison incomplete/]
     ]) {
         const { renderLogTree, buildNsAddressRows, summarizeNsAddressRows } = loadPage(lang).context;
         const glueMatch = {
@@ -1670,10 +1696,10 @@ test('Glue の比較不能を不一致と混同せず、判明した差分は日
         renderLogTree([{ server: '192.0.2.2', parent: null, status: 'GLUE_COMPARISON_INCOMPLETE', glueMatches: [glueMatch] }], target);
         const chip = collectElements(target).find(element => element.className === 'check-chip match-fail');
         assert.equal(chip.children[0].textContent, `⚠️ ${chipLabel} ${nsName}`);
-        const detail = chip.children[1].innerText;
-        assert.ok(!detail.includes(nsName));
+        const detail = getElementText(chip.children[1]);
         assert.match(detail, timeoutText);
         assert.match(detail, mismatchText);
+        assert.ok(chip.children[1].children.some(element => element.href === '#parent-address-comparison'));
         assert.match(summarizeNsAddressRows(buildNsAddressRows(info, [{ glueMatches: [glueMatch] }])).text, summaryText);
         const [incomplete] = buildNsAddressRows(info, [{ glueMatches: [{ ...glueMatch, status: 'INCOMPLETE' }] }]);
         assert.equal(incomplete.status, 'INCOMPLETE');
@@ -1734,14 +1760,20 @@ test('ゾーンを提供していない委任先と、TLDを示すSOA Owner付�
     ]) {
         const { context } = loadPage(lang);
         const target = createElement();
-        context.renderLogTree([{
+        const traceLog = [{
             server: '192.0.2.20', parent: null, status: 'LAME_DELEGATION_NO_AUTHORITY_NS', lameDelegation: 'NOT_AUTHORITATIVE'
-        }], target);
+        }];
+        context.buildDualLogView([], traceLog, target);
+        const elements = collectElements(target);
         const chip = collectElements(target).find(element => element.className === 'check-chip match-fail');
         assert.equal(chip.children[0].textContent, chipLabel);
         assert.equal(chip.open, true);
-        assert.match(chip.children[1].innerText, lameText);
-        assert.match(chip.children[1].innerText, lang === 'ja'
+        assert.match(getElementText(chip.children[1]), lang === 'ja' ? /権威のない応答（AA=0）/ : /without authority \(AA=0\)/);
+        assert.ok(chip.children[1].children.some(element => element.href === '#child-server-diagnostic-0'));
+        const serverDetails = elements.find(element => element.id === 'child-server-diagnostic-0');
+        assert.ok(serverDetails);
+        assert.match(getElementText(serverDetails), lameText);
+        assert.match(getElementText(serverDetails), lang === 'ja'
             ? /本ツールは事業者の仕様や実際に作成可能かどうかを確認していません/
             : /this checker does not verify provider policy or whether takeover is possible/);
 
@@ -1785,7 +1817,9 @@ test('照合だけの項目に注記を表示し、親子間の NS 名の照合�
     context.renderLogTree([comparison], target);
     const chip = collectElements(target).find(element => element.className === 'check-chip note-info');
     assert.equal(chip.children[0].textContent, 'ℹ️ この親サーバーの委任との照合のみ');
-    assert.match(chip.children[1].innerText, /1\.1\.1\.1 \(a\.ns\.com\) の委任先として問い合わせ済み/);
+    assert.match(getElementText(chip.children[1]), /1\.1\.1\.1 \(a\.ns\.com\).*ここではこの親の委任との照合結果だけを示します/s);
+    assert.ok(collectElements(chip.children[1]).some(element => element.href === '#parent-ns-comparison'));
+    assert.ok(collectElements(chip.children[1]).some(element => element.href === '#child-ns-soa-comparison'));
 
     // 9.9.9.9 は 1 台目の親の委任と一致しないため、2 台目の親の委任と一致しても不一致として数える
     context.buildSummary([
@@ -1955,7 +1989,7 @@ test('親サーバー間の Glue は比較可能な応答の範囲を示す', ()
     }
 });
 
-test('ゾーン頂点探索ログの先頭に、名前ごとにまとめた探索の流れを表示し、サーバー別の応答は畳む', () => {
+test('ゾーン頂点探索ログは名前ごとに探索の流れを表示し、サーバー別の応答へリンクする', () => {
     const { buildDualLogView } = loadPageWithSearch();
     const target = createElement();
     const zoneApexLog = [
@@ -1977,9 +2011,13 @@ test('ゾーン頂点探索ログの先頭に、名前ごとにまとめた探�
     assert.ok(steps[1].className.includes('apex'));
     assert.ok(steps[2].className.includes('problem'));
 
-    const nested = elements.find(element => element.className === 'log-collapsible nested');
-    assert.equal(nested.children[0].textContent, 'サーバー別のログ（7 件）');
-    assert.equal(nested.open, true);
+    assert.deepEqual(steps.slice(1).map(step => step.href), [
+        '#zone-apex-query-0', '#zone-apex-query-1', '#zone-apex-query-2'
+    ]);
+    assert.ok(elements.some(element => element.id === 'zone-apex-query-0'));
+    assert.ok(elements.some(element => element.id === 'zone-apex-query-1'));
+    assert.ok(elements.some(element => element.id === 'zone-apex-query-2'));
+    assert.equal(elements.some(element => element.className === 'log-collapsible'), false);
 });
 
 test('委任先の CNAME を日英の警告と探索ログに表示する', () => {
@@ -2007,7 +2045,7 @@ test('委任先の CNAME を日英の警告と探索ログに表示する', () =
     }
 });
 
-test('探索の流れは qname がないログでは表示せず、問題がなければサーバー別の応答を閉じる', () => {
+test('qname がない探索ログでは経路や詳細リンクを表示しない', () => {
     const { buildDualLogView } = loadPageWithSearch();
     const target = createElement();
     buildDualLogView([
@@ -2015,7 +2053,8 @@ test('探索の流れは qname がないログでは表示せず、問題がな�
     ], [], target);
     const elements = collectElements(target);
     assert.equal(elements.filter(element => element.className === 'zone-apex-path').length, 0);
-    assert.ok(!elements.find(element => element.className === 'log-collapsible nested').open);
+    assert.equal(elements.filter(element => element.className === 'log-detail-link').length, 0);
+    assert.equal(elements.some(element => element.className === 'log-collapsible'), false);
 });
 
 test('探索の流れは応答がない名前を未判定とし、明示的な委任なしを区別する', () => {
@@ -2124,7 +2163,12 @@ test('TCP で応答しない委任先を、ログのチップ・所見・要点�
     context.renderLogTree(logs.slice(1), target);
     const chips = collectElements(target).filter(element => element.className.startsWith('check-chip'));
     assert.deepEqual(chips.map(chip => (chip.children[0] || chip).textContent), ['⚠️ TCP で応答なし', '✅ TCP で応答']);
-    assert.match(chips[0].children[1].innerText, /理由：タイムアウト/);
+    assert.match(getElementText(chips[0].children[1]), /理由: タイムアウト/);
+    assert.ok(chips[0].children[1].children.some(element => element.href === '#child-server-diagnostic-0'));
+    const fullDetailsTarget = createElement();
+    context.buildDualLogView([], logs.slice(1), fullDetailsTarget);
+    assert.match(getElementText(collectElements(fullDetailsTarget).find(element => element.id === 'child-server-diagnostic-0')),
+        /理由：タイムアウト/);
 
     context.buildSummary(logs);
     const panel = elements.get('summary-panel');
