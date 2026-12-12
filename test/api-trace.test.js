@@ -346,6 +346,46 @@ test('POST /api/trace は正常な委任を HTTP 200 と所定の JSON で返す
     });
 });
 
+test('POST /api/trace はアンダースコアを含むゾーンへの委任を探索して追跡する', async t => {
+    const apex = '_acme-challenge.example.com';
+    const nsName = `ns.${apex}`;
+    const apexIP = '4.2.2.2';
+    const queries = [];
+    const responses = new Map([
+        [`${rootIP}|com|NS`, referral('com', 'ns.com', parentIP)],
+        [`${parentIP}|example.com|NS`, referral('example.com', 'ns.example.com', childIP)],
+        [`${childIP}|${apex}|NS`, referral(apex, nsName, apexIP)],
+        [`${apexIP}|${apex}|NS`, authoritative([{ type: 'NS', name: apex, data: nsName }])],
+        [`${apexIP}|${apex}|SOA`, authoritative([{ type: 'SOA', name: apex, ttl: 300, data: {
+            mname: nsName, rname: 'hostmaster.example.com', serial: 1,
+            refresh: 3600, retry: 600, expire: 1209600, minimum: 300
+        } }])],
+        [`${apexIP}|${nsName}|A`, authoritative([{ type: 'A', name: nsName, data: apexIP }])],
+        [`${apexIP}|${nsName}|AAAA`, authoritative([])]
+    ]);
+    const query = async (name, serverIP, cache, type) => {
+        const key = `${serverIP}|${name}|${type}`;
+        queries.push(key);
+        assert.ok(responses.has(key), `Missing DNS fixture: ${key}`);
+        return responses.get(key);
+    };
+    await withServer(t, {
+        resolveServerIPs: async name => name === 'a.root-servers.net' ? [rootIP] : [],
+        queryDirectlyUDP: query,
+        queryDirectlyTCP: query
+    }, async baseUrl => {
+        const body = await requestTrace(baseUrl, '_ACME-Challenge.Example.COM.');
+
+        assert.equal(body.zoneApexLog.at(-1).status, 'ZONE_APEX_FOUND');
+        assert.equal(body.zoneApexLog.at(-1).qname, apex);
+        assert.deepEqual(body.traceLog.map(log => log.status), ['DELEGATED', 'SUCCESS']);
+        assert.equal(body.traceLog[0].delegatedZone, apex);
+        assert.equal(body.traceLog[1].soaMatch.owner, apex);
+        assert.ok(queries.includes(`${childIP}|${apex}|NS`));
+        assert.ok(queries.includes(`${apexIP}|${apex}|SOA`));
+    });
+});
+
 test('POST /api/trace は NS 不一致を HTTP エラーではなく検査結果として返す', async t => {
     const fixture = createDnsFixture({ mismatch: true });
     await withServer(t, fixture.dependencies, async baseUrl => {

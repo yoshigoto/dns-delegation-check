@@ -115,6 +115,51 @@ test('入力検証は TLD 名を受け付けるが localhost を拒否する', (
     assert.equal(normalizeUserDomain('localhost'), '');
 });
 
+test('アンダースコアを含む DNS 名を正規化し、ラベルの制限を維持する', () => {
+    const { normalizeUserDomain } = loadPageWithSearch();
+    assert.equal(normalizeUserDomain(' _ACME-Challenge.office.ipsj-tokai.jp. '), '_acme-challenge.office.ipsj-tokai.jp');
+    assert.equal(normalizeUserDomain('https://_acme-challenge.example/path'), '_acme-challenge.example');
+    assert.equal(normalizeUserDomain(`${'_'.repeat(63)}.example`), `${'_'.repeat(63)}.example`);
+    assert.equal(normalizeUserDomain(`${'_'.repeat(64)}.example`), '');
+    const maxLengthName = `${'_'.repeat(63)}.${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(61)}`;
+    assert.equal(normalizeUserDomain(maxLengthName), maxLengthName);
+    assert.equal(normalizeUserDomain(`${maxLengthName}c`), '');
+    assert.equal(normalizeUserDomain('_acme..example'), '');
+    assert.equal(normalizeUserDomain('-_acme.example'), '');
+    assert.equal(normalizeUserDomain('_acme-.example'), '');
+});
+
+test('アンダースコアを含むゾーン頂点を概要と探索ログに表示する', () => {
+    const { buildDualLogView, summaryPanel } = loadPageWithSearch();
+    const target = createElement();
+    const apex = '_acme-challenge.office.example';
+    buildDualLogView(
+        [{ status: 'ZONE_APEX_FOUND', qname: apex, detail: `ゾーン頂点を確定: ${apex}。` }],
+        [{ status: 'SUCCESS', detail: '委任は正常です。' }],
+        target
+    );
+    assert.equal(summaryPanel.children[0].textContent, '✅  正常: 正しく委任されています');
+    assert.ok(getElementText(summaryPanel).includes(apex));
+    assert.ok(getElementText(target).includes(`ゾーン頂点: ${apex}`));
+});
+
+test('アンダースコアを含む入力名を API に送信する', async () => {
+    let submittedDomain;
+    const { domainInput, startTrace } = loadPageWithSearch('', async (url, options) => {
+        submittedDomain = JSON.parse(options.body).domain;
+        return { json: async () => ({
+            success: true,
+            zoneApexLog: [{ status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: _acme.example.com。' }],
+            traceLog: [{ status: 'SUCCESS' }]
+        }) };
+    });
+    domainInput.value = '_ACME.example.com.';
+
+    await startTrace();
+
+    assert.equal(submittedDomain, '_acme.example.com');
+});
+
 for (const [status, message] of [
     [429, 'リクエストが多すぎます。しばらく待ってから再度お試しください。'],
     [503, 'サーバーが混み合っています。しばらく待ってから再度お試しください。']
