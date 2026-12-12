@@ -1618,6 +1618,7 @@ test('探索ログの NS 名前解決は NS 名・委任元・原因を親の応
     assert.ok(titleIndex >= 0);
     assert.equal(elements[titleIndex + 1].className, 'glue-note');
     assert.match(elements[titleIndex + 1].textContent, /利用できる in-domain Glue がない場合/);
+    assert.match(elements[titleIndex + 1].textContent, /委任先ゾーン内にない NS 名/);
     assert.match(elements[titleIndex + 1].textContent, /問い合わせ上限で実施できない場合/);
 
     const chip = elements.find(element =>

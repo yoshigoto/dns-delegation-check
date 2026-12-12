@@ -2612,8 +2612,8 @@ function renderNsResolutionDetails(zoneApexLog, traceLog, target) {
     const note = document.createElement('p');
     note.className = 'glue-note';
     note.textContent = isEnglish
-        ? 'Shows name-resolution details when a delegated NS name has no usable in-domain glue in the parent referral response. This includes out-of-domain names and in-domain names without matching glue; NS names with usable in-domain glue are not looked up. If the query budget is exhausted, the skipped lookup is shown as well.'
-        : '親の委任応答に、その NS 名に利用できる in-domain Glue がない場合の名前解決詳細を表示します。out-of-domain の NS 名や、in-domain でも該当する Glue がない NS 名が対象です。利用できる in-domain Glue がある NS 名は名前解決しません。問い合わせ上限で実施できない場合も、未実施として表示します。';
+        ? 'Shows name-resolution details when a delegated NS name has no usable in-domain glue in the parent referral response. This includes NS names not contained within the delegated zone and names within it without matching glue; NS names with usable in-domain glue are not looked up. If the query budget is exhausted, the skipped lookup is shown as well.'
+        : '親の委任応答に、その NS 名に利用できる in-domain Glue がない場合の名前解決詳細を表示します。委任先ゾーン内にない NS 名や、委任先ゾーン内でも該当する Glue がない NS 名が対象です。利用できる in-domain Glue がある NS 名は名前解決しません。問い合わせ上限で実施できない場合も、未実施として表示します。';
     target.appendChild(note);
 
     entries.forEach(({ item, id }) => {
