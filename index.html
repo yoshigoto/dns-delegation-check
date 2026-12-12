@@ -209,13 +209,6 @@
             white-space: pre-wrap;
             overflow-wrap: anywhere;
         }
-        .ns-resolution-server {
-            margin: 8px 0;
-            padding: 8px 10px;
-            border: 1px solid #dfeaf7;
-            border-radius: 6px;
-            background: white;
-        }
         .comparison-detail-item {
             margin: 8px 0;
             padding: 8px 10px;
@@ -2618,7 +2611,7 @@ function renderNsResolutionDetails(zoneApexLog, traceLog, target) {
 
     entries.forEach(({ item, id }) => {
         const section = document.createElement('div');
-        section.className = 'server-diagnostic ns-resolution-server';
+        section.className = 'server-diagnostic';
         section.id = id;
         const heading = document.createElement('h4');
         heading.className = 'response-subsection-title';
@@ -2627,6 +2620,7 @@ function renderNsResolutionDetails(zoneApexLog, traceLog, target) {
 
         if (item.nsResolutionWarning?.names?.length > 0) {
             const warning = document.createElement('p');
+            warning.className = 'comparison-detail-item';
             warning.textContent = isEnglish
                 ? `Could not resolve delegated name server(s): ${item.nsResolutionWarning.names.join(', ')}.`
                 : `委任先 NS の名前解決に失敗しました: ${item.nsResolutionWarning.names.join('、')}`;
@@ -2642,6 +2636,7 @@ function renderNsResolutionDetails(zoneApexLog, traceLog, target) {
                 ? (resolution.resolvedIps.length > 0 ? 'RESOLVED' : 'FAILED')
                 : 'SKIPPED');
             const detail = document.createElement('p');
+            detail.className = 'comparison-detail-item';
             detail.textContent = isEnglish
                 ? `NS name: ${resolution.nsName}\nDelegation from: ${source}\nResolution status: ${status}\nResolved IP addresses: ${ips}`
                 : `NS 名: ${resolution.nsName}\n委任元: ${source}\n名前解決の状態: ${status}\n取得した IP アドレス: ${ips}`;
@@ -2650,6 +2645,7 @@ function renderNsResolutionDetails(zoneApexLog, traceLog, target) {
             const diagnostic = nsResolutionDetail(resolution);
             if (diagnostic) {
                 const reason = document.createElement('p');
+                reason.className = 'comparison-detail-item';
                 reason.textContent = diagnostic;
                 section.appendChild(reason);
             }
