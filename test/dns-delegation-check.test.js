@@ -78,7 +78,16 @@ test('ドメイン入力を正規化し、不正な値を拒否する', () => {
     assert.equal(normalizeUserDomain(' COM. '), 'com');
     assert.equal(normalizeUserDomain('example.com/path'), '');
     assert.equal(normalizeUserDomain('localhost'), '');
-    assert.equal(normalizeUserDomain('bad_domain.example'), '');
+    assert.equal(normalizeUserDomain('_ACME-Challenge.office.example.'), '_acme-challenge.office.example');
+    assert.equal(normalizeUserDomain('bad_domain.example'), 'bad_domain.example');
+    assert.equal(normalizeUserDomain(`${'_'.repeat(63)}.example`), `${'_'.repeat(63)}.example`);
+    assert.equal(normalizeUserDomain(`${'_'.repeat(64)}.example`), '');
+    const maxLengthName = `${'_'.repeat(63)}.${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(61)}`;
+    assert.equal(normalizeUserDomain(maxLengthName), maxLengthName);
+    assert.equal(normalizeUserDomain(`${maxLengthName}c`), '');
+    assert.equal(normalizeUserDomain('_acme..example'), '');
+    assert.equal(normalizeUserDomain('-_acme.example'), '');
+    assert.equal(normalizeUserDomain('_acme-.example'), '');
     assert.equal(normalizeUserDomain(''), '');
 });
 

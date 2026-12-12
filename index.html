@@ -677,14 +677,14 @@ function normalizeUserDomain(value) {
         const urlObj = new URL(raw.includes('://') ? raw : `https://${raw}`);
         const hostname = urlObj.hostname.replace(/\.$/, '').toLowerCase();
         if (!hostname || hostname === 'localhost' || hostname.length > 253) return '';
-        if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(hostname)) {
+        if (!/^(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/i.test(hostname)) {
             return '';
         }
         return hostname;
     } catch (e) {
         const hostname = raw.replace(/^https?:\/\//i, '').replace(/\/$/, '').replace(/\.$/, '').toLowerCase();
         if (!hostname || hostname === 'localhost' || hostname.length > 253) return '';
-        if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(hostname)) {
+        if (!/^(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/i.test(hostname)) {
             return '';
         }
         return hostname;
@@ -1080,8 +1080,8 @@ function hasPartialNsResolutionWarning(item) {
 
 function findZoneApexName(logData) {
     const rootInfo = logData.find(item => item.status === 'INFO') || logData.find(item => item.detail && item.detail.includes('ゾーン頂点を確定')) || logData[0];
-    const apexMatch = rootInfo?.detail?.match(/ゾーン頂点を確定:\s*([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)/i) ||
-        rootInfo?.detail?.match(/ゾーン頂点は\s*([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)/i);
+    const apexMatch = rootInfo?.detail?.match(/ゾーン頂点を確定:\s*([a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?)*)/i) ||
+        rootInfo?.detail?.match(/ゾーン頂点は\s*([a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?)*)/i);
     return apexMatch ? apexMatch[1] : '';
 }
 

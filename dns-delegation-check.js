@@ -152,7 +152,7 @@ function normalizeUserDomain(value) {
 
     if (!normalized || normalized === 'localhost') return '';
     if (normalized.length > 253) return '';
-    if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(normalized)) {
+    if (!/^(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/i.test(normalized)) {
         return '';
     }
 
