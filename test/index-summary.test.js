@@ -1614,18 +1614,20 @@ test('委任の乗っ取りの危険を要点の判定・項目・一覧に表�
     assert.equal(summaryPanel.children[0].textContent,
         '⚠️  異常検出: 第三者に委任を乗っ取られるおそれがあります。「委任の乗っ取りの危険」を確認してください');
     const item = summaryPanel.children[2].children.find(element => element.children[0].textContent === '委任の乗っ取りの危険');
-    assert.equal(item.children[1].textContent, 'ドメインが存在しない NS 名 1 件、ゾーンを提供していない委任先 1 台');
+    assert.equal(item.children[1].textContent, 'TLD を示す SOA Owner 付きで NXDOMAIN となった NS 名 1 件、ゾーンを提供していない委任先 1 台');
     assert.equal(item.className, 'summary-item warning');
     const risks = getElementText(summaryPanel.children[4]);
-    assert.match(risks, /ns1\.expired\.net: NS 名のドメインが TLD（net）に存在しません。/);
+    assert.match(risks, /ns1\.expired\.net: この NS 名のアドレス解決では、TLD を示す SOA Owner（net）を含む権威 NXDOMAIN が返りました。/);
+    assert.match(risks, /登録状態や第三者が登録可能かどうかは確認できません/);
     assert.match(risks, /192\.0\.2\.20 \(ns\.provider\.example\): この委任先は対象ゾーンへの問い合わせを拒否しました（REFUSED）。/);
+    assert.match(risks, /本ツールは事業者の仕様や実際に作成可能かどうかを確認していません/);
     assert.doesNotMatch(risks, /missing\.example\.org/);
 });
 
-test('ゾーンを提供していない委任先と、ドメインが存在しない NS 名を、ログと照合表で乗っ取りの危険として示す', () => {
+test('ゾーンを提供していない委任先と、TLDを示すSOA Owner付きNXDOMAINを、リスクとして示す', () => {
     for (const [lang, chipLabel, lameText, riskText] of [
-        ['ja', '⚠️ 委任の乗っ取りの危険', /権威のない応答（AA=0）/, /委任の乗っ取りの危険: NS 名のドメインが TLD（net）に存在しません/],
-        ['en', '⚠️ Delegation hijack risk', /without authority \(AA=0\)/, /Delegation hijack risk: The domain of this NS name does not exist in the TLD \(net\)/]
+        ['ja', '⚠️ 委任の乗っ取りの危険', /権威のない応答（AA=0）/, /委任の乗っ取りの危険: この NS 名のアドレス解決では、TLD を示す SOA Owner（net）を含む権威 NXDOMAIN が返りました/],
+        ['en', '⚠️ Delegation hijack risk', /without authority \(AA=0\)/, /Delegation hijack risk: An authoritative NXDOMAIN response for this NS name included a TLD SOA owner \(net\)/]
     ]) {
         const { context } = loadPage(lang);
         const target = createElement();
@@ -1636,6 +1638,9 @@ test('ゾーンを提供していない委任先と、ドメインが存在し�
         assert.equal(chip.children[0].textContent, chipLabel);
         assert.equal(chip.open, true);
         assert.match(chip.children[1].innerText, lameText);
+        assert.match(chip.children[1].innerText, lang === 'ja'
+            ? /本ツールは事業者の仕様や実際に作成可能かどうかを確認していません/
+            : /this checker does not verify provider policy or whether takeover is possible/);
 
         const nsName = 'ns1.expired.net';
         const [row] = context.buildNsAddressRows([{ nsRrset: [nsName], records: [] }], [{ nsAddressResolutions: [
@@ -1644,6 +1649,9 @@ test('ゾーンを提供していない委任先と、ドメインが存在し�
         const table = createElement();
         context.renderParentChildComparison([row], table);
         assert.match(getElementText(table), riskText);
+        assert.match(getElementText(table), lang === 'ja'
+            ? /登録状態や第三者が登録可能かどうかは確認できません/
+            : /does not verify registration status or whether a third party could register the name/);
     }
 });
 

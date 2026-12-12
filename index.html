@@ -1001,15 +1001,15 @@ function nsAliasDetail({ canonicalName, resolvedIps }) {
     return `CNAME → ${canonicalName} (${outcome})${reason}`;
 }
 
-// TLD が NXDOMAIN を返した NS 名は、ドメイン自体が存在しない。登録が切れていれば、第三者が登録できる。
-function isUnregisteredNsDomain(resolution) {
+// TLD を示す SOA Owner を伴う権威 NXDOMAIN が NS 名の解決で返ったかを判定する。
+function hasTldNxDomainForNsName(resolution) {
     return resolution?.status === 'NXDOMAIN' && !!resolution.nxdomainZone && !resolution.nxdomainZone.includes('.');
 }
 
-function unregisteredNsDomainDetail({ nxdomainZone }) {
+function tldNxDomainRiskDetail({ nxdomainZone }) {
     return isEnglish
-        ? `The domain of this NS name does not exist in the TLD (${nxdomainZone}). If its registration has expired, a third party could register the domain and take over the delegation.`
-        : `NS 名のドメインが TLD（${nxdomainZone}）に存在しません。登録が切れている場合、第三者がドメインを登録して委任を乗っ取れるおそれがあります。`;
+        ? `An authoritative NXDOMAIN response for this NS name included a TLD SOA owner (${nxdomainZone}). This DNS result does not verify registration status or whether a third party could register the name. Check registration separately.`
+        : `この NS 名のアドレス解決では、TLD を示す SOA Owner（${nxdomainZone}）を含む権威 NXDOMAIN が返りました。この DNS 応答だけでは登録状態や第三者が登録可能かどうかは確認できません。登録状態は別途確認してください。`;
 }
 
 function hijackRiskNote(detail) {
@@ -1021,8 +1021,8 @@ function lameDelegationDetail(reason) {
         ? (isEnglish ? 'refused queries for the zone (REFUSED)' : '対象ゾーンへの問い合わせを拒否しました（REFUSED）')
         : (isEnglish ? 'answered for the zone without authority (AA=0)' : '対象ゾーンについて権威のない応答（AA=0）を返しました');
     return isEnglish
-        ? `This delegated server ${response}, so it does not serve the zone (lame delegation). Depending on the DNS provider, a third party could create the zone there and take over the delegation. Remove the delegation at the parent (registrar) if it is not needed, or set up the zone at the DNS provider.`
-        : `この委任先は${response}。ゾーンを提供していない状態（lame delegation）です。DNS 事業者によっては、第三者がこのゾーンを作成して委任を乗っ取れるおそれがあります。不要な委任なら親（レジストラ）の登録から削除し、必要なら DNS 事業者でゾーンを設定してください。`;
+        ? `This delegated server ${response}, so it does not serve the zone (lame delegation). Some DNS providers may allow a third party to create the zone, but this checker does not verify provider policy or whether takeover is possible. Remove the delegation at the parent (registrar) if it is not needed, or set up the zone at the DNS provider.`
+        : `この委任先は${response}。ゾーンを提供していない状態（lame delegation）です。DNS 事業者によっては第三者がゾーンを作成できる可能性がありますが、本ツールは事業者の仕様や実際に作成可能かどうかを確認していません。不要な委任なら親（レジストラ）の登録から削除し、必要なら DNS 事業者でゾーンを設定してください。`;
 }
 
 function ednsFallbackDetail() {
@@ -1047,7 +1047,7 @@ function nsResolutionDetail(resolution) {
     } else if (status === 'NXDOMAIN' || status === 'NODATA' || status === 'FAILED' || status === 'SKIPPED') {
         details.push(nsAddressStatusLabel(status));
     }
-    if (isUnregisteredNsDomain(resolution)) details.push(`⚠️ ${hijackRiskNote(unregisteredNsDomainDetail(resolution))}`);
+    if (hasTldNxDomainForNsName(resolution)) details.push(`⚠️ ${hijackRiskNote(tldNxDomainRiskDetail(resolution))}`);
     if (cycleDetail) details.push(cycleDetail);
     return details.join('\n');
 }
@@ -1172,13 +1172,13 @@ function buildSummary(
     const glueConsistency = summarizeGlueConsistency(nsAddressRows);
     const glueComparisonIncomplete = logData.some(item => (item.glueMatches || []).some(glueMatch =>
         ['INCOMPLETE', 'MISMATCH_INCOMPLETE'].includes(glueMatch.status)));
-    // 委任の乗っ取りの危険: TLD に存在しないドメインの NS 名と、ゾーンを提供していない委任先 (lame delegation)
-    const unregisteredNsDomains = new Map();
+    // 委任乗っ取りにつながる可能性のある、TLD を示す SOA Owner 付きの NS 名 NXDOMAIN と lame delegation
+    const nsNamesWithTldNxDomain = new Map();
     [...logData.flatMap(item => item.nsAddressResolutions || []), ...(childNsComparison?.childOnlyNs || [])]
-        .filter(isUnregisteredNsDomain)
-        .forEach(resolution => unregisteredNsDomains.set(resolution.nsName, resolution));
+        .filter(hasTldNxDomainForNsName)
+        .forEach(resolution => nsNamesWithTldNxDomain.set(resolution.nsName, resolution));
     const lameDelegations = new Map(logData.filter(item => item.lameDelegation).map(item => [item.server, item]));
-    const hijackRiskCount = unregisteredNsDomains.size + lameDelegations.size;
+    const hijackRiskCount = nsNamesWithTldNxDomain.size + lameDelegations.size;
     // TCP での応答確認は、委任先ごとに 1 台として数える
     const tcpResults = new Map(logData.filter(item => item.tcpCheck).map(item => [item.server, item]));
     const tcpFailures = [...tcpResults.values()].filter(item => !item.tcpCheck.success);
@@ -1296,9 +1296,9 @@ function buildSummary(
             label: isEnglish ? 'Delegation hijack risks' : '委任の乗っ取りの危険',
             value: hijackRiskCount > 0
                 ? [
-                    unregisteredNsDomains.size > 0 && (isEnglish
-                        ? `NS names whose domain does not exist: ${unregisteredNsDomains.size}`
-                        : `ドメインが存在しない NS 名 ${unregisteredNsDomains.size} 件`),
+                    nsNamesWithTldNxDomain.size > 0 && (isEnglish
+                        ? `NS names with a TLD SOA owner in NXDOMAIN: ${nsNamesWithTldNxDomain.size}`
+                        : `TLD を示す SOA Owner 付きで NXDOMAIN となった NS 名 ${nsNamesWithTldNxDomain.size} 件`),
                     lameDelegations.size > 0 && (isEnglish
                         ? `Delegated servers not serving the zone: ${lameDelegations.size}`
                         : `ゾーンを提供していない委任先 ${lameDelegations.size} 台`)
@@ -1519,7 +1519,7 @@ function buildSummary(
             row.textContent = `${label}: ${text}`;
             riskList.appendChild(row);
         };
-        unregisteredNsDomains.forEach(resolution => appendRisk(resolution.nsName, unregisteredNsDomainDetail(resolution)));
+        nsNamesWithTldNxDomain.forEach(resolution => appendRisk(resolution.nsName, tldNxDomainRiskDetail(resolution)));
         lameDelegations.forEach(item => appendRisk(
             item.serverName ? `${item.server} (${item.serverName})` : item.server, lameDelegationDetail(item.lameDelegation)
         ));
@@ -2365,8 +2365,8 @@ function buildNsAddressRows(infos, traceLog, parentNsComparison, zoneApexLog = [
         if (resolution.circularDependencies?.length && !cyclesByName.has(name)) {
             cyclesByName.set(name, nsCircularDependencyDetail(resolution));
         }
-        if (isUnregisteredNsDomain(resolution) && !hijackRisksByName.has(name)) {
-            hijackRisksByName.set(name, hijackRiskNote(unregisteredNsDomainDetail(resolution)));
+        if (hasTldNxDomainForNsName(resolution) && !hijackRisksByName.has(name)) {
+            hijackRisksByName.set(name, hijackRiskNote(tldNxDomainRiskDetail(resolution)));
         }
         if (!compareAddresses || (childByName.has(name) && !childByName.get(name).skipped)) return;
         if (resolvedIps === null) {

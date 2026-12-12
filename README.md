@@ -2,6 +2,8 @@
 
 DNS 委任の状態を調査し、委任チェーンと親子ゾーンの NS レコードや Glue 情報を確認できる Web アプリです。
 
+用語は RFC 8499 を基本にします。「ドメイン名」は Section 2 の「1 つ以上のラベルからなる順序付きリスト」、「ドメイン」は DNS 名前空間におけるそのドメイン名を頂点とする範囲、「ゾーン」は権威情報を管理・提供する単位として使い分けます（Section 7）。ゾーンの境界は委任で決まり、ドメイン名が表す範囲と必ずしも一致しません。JPRS の説明も参照してください（[JPRS 用語辞典](https://jprs.jp/glossary/dic.html)、[JPRS「ドメイン名とは」](https://jprs.jp/related-info/domain/)、[RFC 8499 Section 2](https://www.rfc-editor.org/rfc/rfc8499.html#section-2)、[Section 7](https://www.rfc-editor.org/rfc/rfc8499.html#section-7)）。
+
 ## 公開サイト
 
 日本語版:
@@ -20,13 +22,13 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 
 ## 主な機能
 
-- 指定したドメインの DNS 委任状態を調査し、親ゾーンと子ゾーンの NS 情報を照合
+- 指定したドメイン名を起点に DNS 委任状態を調査し、親ゾーンと子ゾーンの NS 情報を照合
 - 委任先ごとに対象ゾーンの SOA を問い合わせ、AA フラグと SOA Owner が対象ゾーン名に一致することを確認し、権威サーバー間で SOA 内容（シリアル番号と TTL を含む）を比較
 - 採用した in-domain Glue は、委任先から直接取得した権威応答（AA=1）と A・AAAA 別に比較します。同じアドレスを複数の NS 名が Glue に持つ場合も、NS 名ごとに比較します。タイムアウトや非権威応答は比較不能とし、その理由と、もう一方で確認できた不一致を別々に表示します。権威 NODATA・NXDOMAIN はレコードなしとして比較し、名前解決結果で権威応答を代用しません。
 - 親の権威サーバー間で委任 NS RRset を比較し、各サーバーの RRset と、不在・未応答をサーバー別に表示。委任の内容（NS 名と in-domain glue）が親サーバー間で異なる場合は、どの親サーバーが返した委任先にも問い合わせ、親サーバーごとの委任（NS 名と Glue）との照合結果を委任追跡ログに表示
 - 子の権威サーバー間でも対象ゾーンの NS RRset と SOA を比較し、「子の権威サーバー応答」パネルの「子サーバー間の NS 情報と SOA 情報の比較」に表示。親の委任になく子のサーバーだけが返す NS 名も名前解決して問い合わせ、比較対象に加えます（最大 16 NS 名）。子の NS レコードの値が IP アドレス形式の場合は RFC 違反として警告し、問い合わせ・比較の対象にはせず、`childNsComparison.invalidNsNames` と委任追跡ログ（`LAME_DELEGATION_INVALID_NS_NAME`）に示します。不一致の NS 名は委任追跡ログでも強調表示
 - 委任の不一致、CNAME / DNAME、タイムアウト、通信エラーなどを診断結果として表示
-- 委任の乗っ取りの危険を検出し、「DNS委任の要点」の判定と「委任の乗っ取りの危険」の一覧に表示。対象は、NS 名のドメインが TLD に存在しない場合（登録が切れていれば第三者が登録できる）と、委任先の権威サーバーが REFUSED や AA=0 で応答し、対象ゾーンを提供していない lame delegation の場合（DNS 事業者によっては第三者がゾーンを作成できる）です
+- 委任乗っ取りにつながる可能性のある DNS 状態を検出し、「DNS委任の要点」の判定と「委任の乗っ取りの危険」の一覧に表示します。対象は、NS 名のアドレス解決で TLD の SOA Owner を伴う権威 NXDOMAIN が返る場合と、委任先の権威サーバーが REFUSED や AA=0 で応答する lame delegation の場合です。いずれも DNS 応答に基づくリスク表示であり、ドメイン名の登録状態や第三者が登録・ゾーン作成できるかどうかは確認しません
 - EDNS 付きの問い合わせに FORMERR を返し、EDNS なしで再試行した権威サーバーを、委任追跡ログと「検出された所見」に EDNS 非対応として表示
 - 委任先 NS の冗長性（RFC 1034・RFC 2182）を、「DNS委任の要点」と「親の権威サーバー応答」パネルに表示。NS 名が 1 つだけ、複数の NS 名が同じ IP アドレスを共有、すべての IP アドレスが同じネットワーク（IPv4 の /24、IPv6 の /48）、IPv4 アドレスまたは IPv6 アドレスの一方だけの場合に警告します。NS 名ごとに取得した IP アドレス（取得できなければ親の Glue に含まれる IP アドレス）を使い、追加の問い合わせは行いません。IP アドレスも Glue もない NS 名や、A・AAAA の一部を権威応答で確認できなかった NS 名がある場合は、確認が不完全であることを示し、ネットワークの分散と IPv4・IPv6 の有無は判定しません。判定バナーは変えません
 - 委任先の権威サーバーに TCP でも SOA を問い合わせ（RFC 7766・RFC 9210）、委任追跡ログのチップ、「検出された所見」（`TCP_NOT_RESPONDING`）、「DNS委任の要点」に結果を表示。UDP の問い合わせと並行して、UDP の応答キャッシュは使わずにサーバーごとに 1 回だけ TCP で問い合わせます。UDP で応答しない場合や REFUSED を返す場合も確認します
@@ -60,7 +62,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 | `LAME_DELEGATION_NO_APEX_NS` | 対象ゾーンの NS 問い合わせに権威応答はあったが Answer セクションは空だった（SOA の結果は別に表示） |
 | `LAME_DELEGATION_NO_ZONE` | 紹介応答が応答元自身または追跡済みサーバーを指している |
 | `LAME_DELEGATION_NO_AUTHORITY_SOA` | 委任先が対象ゾーン名の SOA を AA=1 で返さない |
-| `LAME_DELEGATION_SOA_OWNER_MISMATCH` | SOA Owner が対象ゾーン名と一致しない |
+| `LAME_DELEGATION_SOA_OWNER_MISMATCH` | SOA Owner が対象ゾーン名と一致しない。対象ゾーンの登録状態や存在そのものを判定するものではない |
 | `LAME_DELEGATION_SOA_MISMATCH` | 権威サーバー間で SOA 内容（シリアル番号と TTL を含む）が一致しない |
 | `SOA_COMPARISON_INCOMPLETE` | SOA データが不足しており、権威サーバー間で比較できない |
 | `LAME_DELEGATION_NO_AUTHORITY_NS` | 委任応答の AUTHORITY セクションに NS レコードがない |
@@ -181,7 +183,7 @@ npm test
 
 ### `POST /api/trace`
 
-指定したドメインの DNS 委任を調査します。
+指定したドメイン名を起点に DNS 委任を調査します。
 
 リクエスト例:
 
@@ -223,7 +225,9 @@ Content-Type: application/json
 
 NS 名の解決で循環依存を観測した場合は、`nsAddressResolutions` または `childNsComparison.childOnlyNs` に `circularDependencies`（経路ごとの `{ zone, nsName }` の配列）を追加します。画面には経路と、アドレスを取得できたかどうかを表示します。観測した経路だけが対象で、Glue や先に成功した候補があれば循環は観測されないことがあります。循環を観測した結果は、経路を次回の検査で確認し直すため、検査間ではキャッシュしません。
 
-委任の乗っ取りの危険は、次の 2 つから判定します。`nxdomainZone` が TLD（ラベルが 1 つのゾーン）の NS 名は、ドメイン自体が存在しないものとして扱います（TLD の下にある登録用のゾーンが不在を答えた場合は対象外で、通常の NXDOMAIN として表示します）。委任先の権威サーバーが対象ゾーンの NS 問い合わせに REFUSED、または AA=0 で応答した場合は、委任追跡ログの項目に `lameDelegation`（`REFUSED` または `NOT_AUTHORITATIVE`）を含めます。子の権威サーバーだけが返す NS 名にも同じ判定を適用します。
+本ツール独自のリスク判定では、NS 名のアドレス解決結果が権威 `NXDOMAIN` で、`nxdomainZone`（否定応答の SOA Owner）が TLD（ラベルが 1 つのゾーン）の場合に注意を表示します。これは「その NS 名の問い合わせが、TLD を示す SOA Owner を含む権威 NXDOMAIN になった」という DNS 上の観測です。登録状態、登録期限、第三者が登録可能かどうかは確認せず、調査対象として入力したドメイン名自体が存在しないという意味でもありません。登録状態はレジストリなどで別途確認してください。
+
+委任先の権威サーバーが対象ゾーンの NS 問い合わせに REFUSED、または AA=0 で応答した場合は、委任追跡ログの項目に `lameDelegation`（`REFUSED` または `NOT_AUTHORITATIVE`）を含めます。これは対象ゾーンを権威提供していない応答の記録であり、DNS 事業者が第三者によるゾーン作成を許すかどうかは確認しません。子の権威サーバーだけが返す NS 名にも同じ判定を適用します。
 
 委任追跡で、NS または SOA の問い合わせに FORMERR が返り、EDNS なしで再試行したサーバーのログには `ednsFallback: true` を含めます。
 
