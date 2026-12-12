@@ -12,5 +12,5 @@
     "start": "node server.js",
     "test": "node --test test/*.test.js"
   },
-  "version": "5.1.0"
+  "version": "5.1.1"
 }
