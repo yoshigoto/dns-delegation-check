@@ -14,7 +14,7 @@ DNS 委任の状態を調査し、委任チェーンと親子ゾーンの NS レ
 
 <https://www.on-link.jp/dns-delegation-check/en/>
 
-画面上部のリンクから表示言語を切り替えられます。URL の `domain` パラメーターで調査対象を指定することもできます。
+画面上部のリンクから表示言語を切り替えられます。URL の `domain` パラメーターには調査対象のドメイン名または URL を指定でき、URL の場合はホスト名を調査します。
 
 ```text
 https://www.on-link.jp/dns-delegation-check/?domain=example.com
@@ -184,6 +184,8 @@ npm test
 ### `POST /api/trace`
 
 指定したドメイン名を起点に DNS 委任を調査します。
+
+リクエストの JSON キーは既存の API 名に合わせて `domain` としていますが、値は調査対象のドメイン名です。
 
 リクエスト例:
 

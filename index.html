@@ -603,7 +603,7 @@
 <script>
 const isEnglish = document.documentElement?.lang === 'en';
 const languageSwitch = document.getElementById('language-switch');
-const domainInput = document.getElementById('domain');
+const domainNameInput = document.getElementById('domain');
 const parentNsComparisonLabel = isEnglish ? 'Delegated NS names across parent servers' : '親サーバー間の委任先 NS 名';
 const parentChildNsComparisonLabel = isEnglish ? 'Parent-child NS name comparison' : '親子間の NS 名の照合';
 
@@ -614,8 +614,8 @@ function getLanguageSwitchUrl() {
         : `${currentPath.endsWith('/') ? currentPath : `${currentPath}/`}en/`;
     const targetUrl = new URL(targetPath, window.location.origin);
     const params = new URLSearchParams(window.location.search);
-    const domain = normalizeUserDomain(domainInput.value);
-    if (domain) params.set('domain', domain);
+    const domainName = normalizeUserDomain(domainNameInput.value);
+    if (domainName) params.set('domain', domainName);
     targetUrl.search = params.toString();
     return targetUrl.href;
 }
@@ -654,19 +654,19 @@ document.getElementById('trace-form')?.addEventListener?.('submit', event => {
 document.getElementById('domain')?.addEventListener?.('keydown', event => checkEnter(event));
 
 const urlParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
-const hasDomainParam = urlParams.has('domain');
-const initialDomain = urlParams.get('domain');
-const savedDomain = hasDomainParam
+const hasDomainNameParam = urlParams.has('domain');
+const initialDomainName = urlParams.get('domain');
+const savedDomainName = hasDomainNameParam
     ? ''
     : normalizeUserDomain(localStorage.getItem('dns-delegation-check-domain') || '');
-if (hasDomainParam) {
-    const normalizedInitialDomain = normalizeUserDomain(initialDomain);
-    if (normalizedInitialDomain) {
-        document.getElementById('domain').value = normalizedInitialDomain;
+if (hasDomainNameParam) {
+    const normalizedInitialDomainName = normalizeUserDomain(initialDomainName);
+    if (normalizedInitialDomainName) {
+        document.getElementById('domain').value = normalizedInitialDomainName;
         startTrace();
     }
-} else if (savedDomain) {
-    document.getElementById('domain').value = savedDomain;
+} else if (savedDomainName) {
+    document.getElementById('domain').value = savedDomainName;
 }
 
 function normalizeUserDomain(value) {
@@ -699,13 +699,13 @@ function checkEnter(event) {
 }
 
 async function startTrace() {
-    let domain = normalizeUserDomain(domainInput.value);
+    let domainName = normalizeUserDomain(domainNameInput.value);
     const container = document.getElementById('result-container');
 
-    if (!domain) return alert(isEnglish ? 'Enter a valid domain name or URL.' : '有効なドメイン名または URL を入力してください。');
+    if (!domainName) return alert(isEnglish ? 'Enter a valid domain name or URL.' : '有効なドメイン名または URL を入力してください。');
 
-    domainInput.value = domain;
-    localStorage.setItem('dns-delegation-check-domain', domain);
+    domainNameInput.value = domainName;
+    localStorage.setItem('dns-delegation-check-domain', domainName);
     const summaryPanel = document.getElementById('summary-panel');
     summaryPanel.innerHTML = '';
     summaryPanel.classList.remove('visible');
@@ -720,7 +720,7 @@ async function startTrace() {
         const response = await fetch(isEnglish ? '../api/trace' : './api/trace', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ domain }),
+            body: JSON.stringify({ domain: domainName }),
             signal: controller.signal
         });
 
@@ -2446,7 +2446,7 @@ function nsAddressStatusLabel(status) {
         MISMATCH: ['⚠️', isEnglish ? 'Does not match glue' : 'Glue と不一致'],
         MISMATCH_INCOMPLETE: ['⚠️', isEnglish ? 'Glue mismatch; comparison incomplete' : 'Glue と不一致（一部は照合できず）'],
         INCOMPLETE: ['⚠️', isEnglish ? 'Could not fully compare glue' : 'Glue をすべて照合できず'],
-        NXDOMAIN: ['⚠️', isEnglish ? 'NXDOMAIN (NS name does not exist)' : 'NXDOMAIN（NS 名が存在しません）'],
+        NXDOMAIN: ['⚠️', isEnglish ? 'NXDOMAIN (NS name reported nonexistent in DNS)' : 'NXDOMAIN（NS 名がDNS上で存在しないとの応答）'],
         NODATA: ['⚠️', isEnglish ? 'No A or AAAA records (authoritative NODATA)' : 'A・AAAA レコードなし（権威 NODATA）'],
         FAILED: ['⚠️', isEnglish ? 'Could not resolve the NS name' : 'NS 名の解決に失敗'],
         UNRESOLVED: ['⚠️', isEnglish ? 'Could not obtain an IP address' : 'IP アドレスを取得できず'],

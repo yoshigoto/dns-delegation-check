@@ -529,8 +529,8 @@ async function compareAuthoritativeGlue(nsName, serverIp, glueIPs, dnsResponseCa
     };
 }
 
-function getMinimizedQnames(domain) {
-    const labels = normalizeDnsName(domain).split('.');
+function getMinimizedQnames(domainName) {
+    const labels = normalizeDnsName(domainName).split('.');
     return labels.map((_, index) => labels.slice(index).join('.')).reverse();
 }
 
@@ -629,7 +629,7 @@ async function resolveNsAddress(nsName, resolveIPs, dependencies) {
                 family.complete = true;
                 ttlMs = Math.min(ttlMs, NAMESERVER_NEGATIVE_CACHE_TTL);
                 trackTtl(response, soa?.ttl, soa?.data?.minimum);
-                // NXDOMAIN では、不在を答えたゾーンも残す。TLD なら NS 名のドメイン自体が存在しない。
+                // NXDOMAIN では、否定応答の根拠となったゾーン名も残す。登録状態は推定しない。
                 if (qname === nsName) evidence.set(type, response.rcode === 'NXDOMAIN'
                     ? { status: 'NXDOMAIN', zone: soa ? normalizeDnsName(soa.name) : '' }
                     : { status: 'NODATA' });
@@ -698,7 +698,7 @@ function selectReferralRepresentatives(parentGlueInfos, firstServerIp) {
     return representatives.size > 0 ? [...representatives.values()] : [firstServerIp];
 }
 
-async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
+async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
     const resolveIPs = dependencies.resolveServerIPs || resolveServerIPs;
     const queryUDP = createQueryFunction(dependencies);
     const resolverDependencies = createResolverDependencies(dependencies, dnsResponseCache, queryUDP);
@@ -754,7 +754,7 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
         return false;
     };
 
-    const minimizedQnames = getMinimizedQnames(domain);
+    const minimizedQnames = getMinimizedQnames(domainName);
     let qnameIndex = 0;
     let parentDelegationUnavailable = false;
 
@@ -1088,7 +1088,7 @@ async function getZoneApex(domain, dnsResponseCache, dependencies = {}) {
     };
 }
 
-async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, currentDepth = 1, expectedNSList = [], parentGlueMap = {}, dependencies = {}, serverNameMap = {}, currentZone = '', visitedServerIPs = []) {
+async function traceDomain(zoneName, servers, dnsResponseCache, parentIP = null, currentDepth = 1, expectedNSList = [], parentGlueMap = {}, dependencies = {}, serverNameMap = {}, currentZone = '', visitedServerIPs = []) {
     const resolveIPs = dependencies.resolveServerIPs || resolveServerIPs;
     const queryUDP = createQueryFunction(dependencies);
     // TCP での応答確認は、TCP の問い合わせ関数を差し替えた場合か、実通信の場合だけ行う
@@ -1144,13 +1144,13 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         // 応答キャッシュのキーは UDP と TCP を区別しないため、UDP の応答を再利用しないよう専用のキャッシュを使う。
         // 宛先制限・送信数の上限・中断では TCP の到達性を判定できないため、結果を記録しない。
         if (isChildServer && queryTCP) {
-            tcpChecks.push(queryTCP(normalizeDnsName(currentZone || domain), serverIp, new Map(), 'SOA').then(response => {
+            tcpChecks.push(queryTCP(normalizeDnsName(currentZone || zoneName), serverIp, new Map(), 'SOA').then(response => {
                 if (['BLOCKED_ADDRESS', 'QUERY_LIMIT_EXCEEDED', 'ABORTED'].includes(response.error)) return;
                 logEntry.tcpCheck = response.error ? { success: false, error: response.error } : { success: true };
             }));
         }
 
-        const res = await queryInTrace(domain, serverIp, dnsResponseCache, 'NS');
+        const res = await queryInTrace(zoneName, serverIp, dnsResponseCache, 'NS');
         // EDNS 付きの問い合わせに FORMERR を返し、EDNS なしで再試行したサーバーは EDNS 非対応として示す。
         if (res.retryWithoutEdns && !comparisonOnly) logEntry.ednsFallback = true;
 
@@ -1186,8 +1186,8 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
 
         if (res.rcode !== undefined && res.rcode !== 'NOERROR') {
             logEntry.status = 'UNEXPECTED_RESPONSE';
-            logEntry.detail = `予期しない DNS 応答です (${serverIp}, qname: ${domain}, qtype: NS, rcode: ${res.rcode}, AA: ${(res.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0})。`;
-            // 委任先が対象ゾーンを提供していない (lame delegation)。第三者にゾーンを作成されると乗っ取られるおそれがある。
+            logEntry.detail = `予期しない DNS 応答です (${serverIp}, qname: ${zoneName}, qtype: NS, rcode: ${res.rcode}, AA: ${(res.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0})。`;
+            // lame delegation は記録するが、第三者がゾーンを作成できるかは DNS 事業者ごとの仕様を確認していない。
             if (isChildServer && res.rcode === 'REFUSED') logEntry.lameDelegation = 'REFUSED';
             results.push(logEntry);
             return results;
@@ -1198,7 +1198,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         let soaFailureStatus = null;
         let soaFailureDetail = '';
         if (currentDepth > 1 && !comparisonOnly) {
-            const soaName = normalizeDnsName(currentZone || domain);
+            const soaName = normalizeDnsName(currentZone || zoneName);
             const soaRes = await queryUDP(soaName, serverIp, dnsResponseCache, 'SOA');
             if (soaRes.retryWithoutEdns) logEntry.ednsFallback = true;
             const soaCacheNote = soaRes.isCached ? ' (キャッシュ再利用)' : '';
@@ -1280,7 +1280,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
         const authorities = res.authorities || [];
         const additionals = res.additionals || [];
         const nsRecords = authorities.filter(r => r.type === 'NS' && isValidReferral(
-            r.name, currentZone, domain, { queryNamePolicy: 'related', requireBelowServerZone: false }
+            r.name, currentZone, zoneName, { queryNamePolicy: 'related', requireBelowServerZone: false }
         ));
         if (currentDepth === 1) {
             logEntry.glueInfo = buildGlueInfo(additionals, nsRecords, currentZone, serverIp, logEntry.serverName);
@@ -1297,7 +1297,7 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
 
         if (isAuthoritative && answers.length > 0) {
             logEntry.status = 'SUCCESS';
-            const apex = normalizeDnsName(domain);
+            const apex = normalizeDnsName(zoneName);
             const childNsRrset = [...new Set(answers
                 .filter(record => record.type === 'NS' && normalizeDnsName(record.name) === apex)
                 .map(record => normalizeDnsName(record.data)))].sort();
@@ -1426,11 +1426,11 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
                 const untracedServerIPs = childServerIPs.filter(ip => !alreadyTracedIPs.includes(ip));
                 if (visitedDestinations.length === 0 && untracedServerIPs.length > 0) {
                     untracedServerIPs.forEach(ip => tracedServers?.set(ip, { server: serverIp, serverName: logEntry.serverName }));
-                    const childResults = await traceDomain(domain, untracedServerIPs, dnsResponseCache, serverIp, currentDepth + 1, currentNSNames, nextGlueMap, dependencies, nextServerNameMap, delegatedZone, [...visitedServerIPs, serverIp]);
+                    const childResults = await traceDomain(zoneName, untracedServerIPs, dnsResponseCache, serverIp, currentDepth + 1, currentNSNames, nextGlueMap, dependencies, nextServerNameMap, delegatedZone, [...visitedServerIPs, serverIp]);
                     results = results.concat(childResults);
                 }
                 if (visitedDestinations.length === 0 && alreadyTracedIPs.length > 0) {
-                    const comparisons = await traceDomain(domain, alreadyTracedIPs, dnsResponseCache, serverIp, currentDepth + 1, currentNSNames, nextGlueMap,
+                    const comparisons = await traceDomain(zoneName, alreadyTracedIPs, dnsResponseCache, serverIp, currentDepth + 1, currentNSNames, nextGlueMap,
                         { ...dependencies, comparisonOnly: true }, nextServerNameMap, delegatedZone, [...visitedServerIPs, serverIp]);
                     comparisons.forEach(log => { log.alreadyTracedUnder = tracedServers.get(log.server); });
                     results = results.concat(comparisons);
@@ -1454,8 +1454,9 @@ async function traceDomain(domain, servers, dnsResponseCache, parentIP = null, c
 }
 
 async function handleTrace(req, res, dnsDependencies) {
-    const domain = typeof req.body?.domain === 'string' ? normalizeUserDomain(req.body.domain) : '';
-    if (!domain) {
+    // `domain` is the established API field; its normalized value is a domain name.
+    const domainName = typeof req.body?.domain === 'string' ? normalizeUserDomain(req.body.domain) : '';
+    if (!domainName) {
         return res.status(400).json({ error: 'ドメイン名を入力してください' });
     }
 
@@ -1478,7 +1479,7 @@ async function handleTrace(req, res, dnsDependencies) {
 
     try {
         const zoneApexInfo = await Promise.race([
-            getZoneApex(domain, dnsResponseCache, traceDependencies),
+            getZoneApex(domainName, dnsResponseCache, traceDependencies),
             new Promise(resolve => {
                 zoneApexTimer = setTimeout(() => {
                     abortController.abort();
@@ -1567,7 +1568,7 @@ async function handleTrace(req, res, dnsDependencies) {
             traceLog: [...traceLog]
         });
     } catch (error) {
-        console.error(`[trace] ${domain}:`, error);
+        console.error(`[trace] ${domainName}:`, error);
         if (!res.destroyed && !res.headersSent) res.status(500).json({ success: false, error: '内部エラーが発生しました。' });
     } finally {
         clearTimeout(zoneApexTimer);
