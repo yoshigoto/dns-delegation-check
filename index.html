@@ -209,6 +209,13 @@
             white-space: pre-wrap;
             overflow-wrap: anywhere;
         }
+        .comparison-detail-item {
+            margin: 8px 0;
+            padding: 8px 10px;
+            border: 1px solid #dfeaf7;
+            border-radius: 4px;
+            background: white;
+        }
         .glue-source {
             font-size: 0.9rem;
         }
@@ -2478,7 +2485,7 @@ function buildServerDiagnosticDetails(item) {
     return details;
 }
 
-function renderServerDiagnostics(diagnostics, target, titleId, titleText) {
+function renderServerDiagnostics(diagnostics, target, titleId, titleText, detailClassName = '') {
     const entries = diagnostics.map(({ item, index, id }) => ({
         item, index, id, details: buildServerDiagnosticDetails(item)
     })).filter(entry => entry.details.length > 0);
@@ -2503,6 +2510,7 @@ function renderServerDiagnostics(diagnostics, target, titleId, titleText) {
         section.appendChild(heading);
         details.forEach(detail => {
             const row = document.createElement('p');
+            if (detailClassName) row.className = detailClassName;
             row.textContent = detail;
             section.appendChild(row);
         });
@@ -2516,7 +2524,8 @@ function renderChildServerDiagnostics(traceLog, target) {
         .filter(({ item }) => isChildServerDiagnostic(item));
     renderServerDiagnostics(
         diagnostics, target, 'child-server-check-details',
-        isEnglish ? 'Child server check details' : '子サーバーごとの検査詳細'
+        isEnglish ? 'Child server check details' : '子サーバーごとの検査詳細',
+        'comparison-detail-item'
     );
 }
 
@@ -2558,24 +2567,24 @@ function renderReferralSelectionDetails(zoneApexLog, traceLog, target) {
         heading.textContent = item.serverName ? `${item.server} (${item.serverName})` : item.server;
         section.appendChild(heading);
 
-        if (item.rfc9471) {
+        const appendDetail = text => {
             const row = document.createElement('p');
-            row.textContent = `${isEnglish ? 'RFC 9471 / RFC 9499 referral analysis: ' : 'RFC 9471 / RFC 9499 確認結果: '}${translateRfc9471(item.rfc9471)}`;
+            row.className = 'comparison-detail-item';
+            row.textContent = text;
             section.appendChild(row);
+        };
+        if (item.rfc9471) {
+            appendDetail(`${isEnglish ? 'RFC 9471 / RFC 9499 referral analysis: ' : 'RFC 9471 / RFC 9499 確認結果: '}${translateRfc9471(item.rfc9471)}`);
         }
         if (item.fallbackAddressNotes?.length > 0) {
-            const row = document.createElement('p');
-            row.textContent = isEnglish
+            appendDetail(isEnglish
                 ? `Parent ADDITIONAL addresses used after NS name resolution failed: ${item.fallbackAddressNotes.map(translateAddressSelectionNote).join('; ')}`
-                : `NS 名の名前解決に失敗したため、親の ADDITIONAL SECTION から採用: ${item.fallbackAddressNotes.join('、')}`;
-            section.appendChild(row);
+                : `NS 名の名前解決に失敗したため、親の ADDITIONAL SECTION から採用: ${item.fallbackAddressNotes.join('、')}`);
         }
         if (item.addressSelectionNotes?.length > 0) {
-            const row = document.createElement('p');
-            row.textContent = isEnglish
+            appendDetail(isEnglish
                 ? `Addresses excluded from queries: ${item.addressSelectionNotes.map(translateAddressSelectionNote).join('; ')}`
-                : `問い合わせ対象外の IP アドレス: ${item.addressSelectionNotes.join('、')}`;
-            section.appendChild(row);
+                : `問い合わせ対象外の IP アドレス: ${item.addressSelectionNotes.join('、')}`);
         }
         target.appendChild(section);
     });
