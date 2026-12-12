@@ -1317,6 +1317,71 @@ test('SOA の権威応答の詳細には Owner の一致とキャッシュ再利
     assert.equal(text.match(/SOA 権威応答を確認しました/g).length, 1);
 });
 
+test('3段階目以降の NS 不一致と成功した SOA 応答は各サーバーの詳細へリンクする', () => {
+    for (const [lang, nsLabel, soaLabel, nsLink, serverLink, parentOnly, childOnly] of [
+        ['ja', '親子間の NS 名の照合', 'SOA の権威応答', 'NS 名の差分', 'サーバー詳細', '親のみ', '子のみ'],
+        ['en', 'Parent-child NS name comparison', 'Authoritative SOA response', 'NS differences', 'Server details', 'Only at the parent', 'Only at the child']
+    ]) {
+        const { context } = loadPage(lang);
+        const target = createElement();
+        const soa = {
+            owner: 'deep.example.com', mname: 'ns.deep.example.com', rname: 'hostmaster.deep.example.com',
+            serial: 12345, refresh: 3600, retry: 600, expire: 86400, minimum: 300, ttl: 7200
+        };
+        const traceLog = [
+            { server: '192.0.2.1', parent: null, status: 'DELEGATED' },
+            { server: '192.0.2.2', parent: '192.0.2.1', status: 'DELEGATED' },
+            {
+                server: '192.0.2.3', parent: '192.0.2.2', status: 'LAME_DELEGATION_NOT_MATCH',
+                nsMatch: { success: false, parentNs: ['ns.parent.example.com'], childNs: ['ns.deep.example.com'] },
+                soaMatch: {
+                    success: true, zone: soa.owner, owner: soa.owner, ownerMatch: true,
+                    record: soa, comparisonStatus: 'SINGLE_SERVER', comparedCount: 1, totalCount: 1
+                }
+            }
+        ];
+        const childNsComparison = {
+            status: 'SINGLE_SERVER', queriedServerCount: 1, respondingServerCount: 1,
+            groups: [{ nsNames: ['ns.child.example.com'], servers: [{ server: '192.0.2.2' }] }],
+            missingServers: [], unavailableServers: [], differingNsNames: [], childOnlyNs: [], invalidNsNames: []
+        };
+        const childSoaComparison = {
+            status: 'SINGLE_SERVER', queriedServerCount: 1, respondingServerCount: 1,
+            groups: [{ record: { ...soa, owner: 'example.com', serial: 42 }, servers: [{ server: '192.0.2.2' }] }],
+            unavailableServers: []
+        };
+        context.buildDualLogView([], traceLog, target, false, undefined, undefined, childNsComparison, childSoaComparison);
+
+        const elements = collectElements(target);
+        const trace = elements.find(element => element.id === 'panel-trace');
+        const serverBlock = collectElements(trace).find(element =>
+            element.className === 'server-item-block' &&
+            element.children[0]?.children.some(child => child.className === 'server-ip' && child.textContent === '192.0.2.3'));
+        assert.ok(serverBlock);
+        const chips = collectElements(serverBlock).filter(element => element.className.startsWith('check-chip'));
+        const nsChip = chips.find(chip => getElementText(chip).includes(nsLabel));
+        const soaChip = chips.find(chip => getElementText(chip).includes(soaLabel));
+        assert.ok(nsChip);
+        assert.ok(soaChip);
+        const nsDetailLink = collectElements(nsChip).find(element => element.textContent === nsLink);
+        const soaDetailLink = collectElements(soaChip).find(element => element.textContent === serverLink);
+        assert.equal(nsDetailLink?.href, '#child-server-diagnostic-2');
+        assert.equal(soaDetailLink?.href, '#child-server-diagnostic-2');
+
+        const childPanel = elements.find(element => element.id === 'panel-child-response');
+        const detail = collectElements(childPanel).find(element => element.id === nsDetailLink.href.slice(1));
+        assert.ok(detail);
+        const text = getElementText(detail);
+        assert.ok(text.includes(`${parentOnly}: [ns.parent.example.com]`));
+        assert.ok(text.includes(`${childOnly}: [ns.deep.example.com]`));
+        for (const field of ['Owner=deep.example.com', 'MNAME=ns.deep.example.com',
+            'RNAME=hostmaster.deep.example.com', 'SERIAL=12345', 'REFRESH=3600', 'RETRY=600',
+            'EXPIRE=86400', 'MINIMUM=300', 'TTL=7200']) {
+            assert.ok(text.includes(field), field);
+        }
+    }
+});
+
 test('親の権威サーバー応答に NS 名ごとの親子照合表を表示し、生の応答は折りたたむ', () => {
     const { renderGlueInfo } = loadPageWithSearch();
     const target = createElement();
