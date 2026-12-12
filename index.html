@@ -1607,8 +1607,9 @@ function createCheckChip(label, success, body, { suffix = '', open = success ===
     return chip;
 }
 
-function renderLogTree(logData, target, isZoneApexLog = false) {
+function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison = null) {
     let childNsMatchShown = false;
+    let childNsComparisonShown = false;
     const shownSoaKeys = new Set();
     const nodes = logData.map((item, index) => ({
         ...item,
@@ -1755,19 +1756,38 @@ function renderLogTree(logData, target, isZoneApexLog = false) {
                             const empty = document.createElement('span');
                             empty.textContent = isEnglish ? '(none)' : '(なし)';
                             content.appendChild(empty);
-                            return;
+                        } else {
+                            node.childNsInfo.nsRrset.forEach((nsName, index) => {
+                                if (index > 0) {
+                                    const separator = document.createElement('span');
+                                    separator.textContent = ', ';
+                                    content.appendChild(separator);
+                                }
+                                const name = document.createElement('span');
+                                name.className = differingNsNames.has(nsName) ? 'ns-difference' : '';
+                                name.textContent = nsName;
+                                content.appendChild(name);
+                            });
                         }
-                        node.childNsInfo.nsRrset.forEach((nsName, index) => {
-                            if (index > 0) {
-                                const separator = document.createElement('span');
-                                separator.textContent = ', ';
-                                content.appendChild(separator);
+
+                        if (!childNsMatches) {
+                            if (childNsComparison && !childNsComparisonShown) {
+                                renderChildNsRrsetComparison(childNsComparison, content);
+                                childNsComparisonShown = true;
+                            } else {
+                                const reason = document.createElement('p');
+                                reason.textContent = childNsRrsetComparisonSummary(
+                                    childNsComparison || { status: node.childNsInfo.comparisonStatus }
+                                );
+                                content.appendChild(reason);
+                                const differingNames = node.childNsInfo.differingNsNames || [];
+                                if (differingNames.length > 0) {
+                                    const differences = document.createElement('p');
+                                    differences.textContent = `${isEnglish ? 'NS names that differ between servers' : 'サーバー間で異なる NS 名'}: ${differingNames.join(', ')}`;
+                                    content.appendChild(differences);
+                                }
                             }
-                            const name = document.createElement('span');
-                            name.className = differingNsNames.has(nsName) ? 'ns-difference' : '';
-                            name.textContent = nsName;
-                            content.appendChild(name);
-                        });
+                        }
                     }));
                 }
             }
@@ -2026,19 +2046,22 @@ function renderParentNsRrsetComparison(comparison, target, parentGlueInfos = [])
     target.appendChild(box);
 }
 
-function renderChildNsRrsetComparison(comparison, target) {
-    const box = document.createElement('div');
-    const hasInvalidNs = (comparison.invalidNsNames || []).length > 0;
-    box.className = `parent-ns-comparison ${comparison.status === 'MATCH' && !hasInvalidNs ? 'match-success' : 'match-fail'}`;
-    const groupCount = comparison.groups.length;
-    const responseCount = `${comparison.respondingServerCount}/${comparison.queriedServerCount}`;
+function childNsRrsetComparisonSummary(comparison) {
+    const groupCount = comparison.groups?.length || 0;
+    const responseCount = Number.isInteger(comparison.respondingServerCount) && Number.isInteger(comparison.queriedServerCount)
+        ? `${comparison.respondingServerCount}/${comparison.queriedServerCount}`
+        : '';
     const summaryText = {
         MATCH: isEnglish
             ? `Authoritative NS RRsets match across child servers (${responseCount} servers responded).`
             : `子サーバー間の権威 NS RRset は一致しました（${responseCount} 台が応答）。`,
         MISMATCH: isEnglish
-            ? `Authoritative NS RRsets differ across child servers (${groupCount} distinct sets, ${responseCount} servers responded).`
-            : `子サーバー間で権威 NS RRset が一致しません（${groupCount} 種類、${responseCount} 台が応答）。`,
+            ? responseCount
+                ? `Authoritative NS RRsets differ across child servers (${groupCount} distinct sets, ${responseCount} servers responded).`
+                : 'Authoritative NS RRsets differ across child servers.'
+            : responseCount
+                ? `子サーバー間で権威 NS RRset が一致しません（${groupCount} 種類、${responseCount} 台が応答）。`
+                : '子サーバー間で権威 NS RRset が一致しません。',
         MISMATCH_INCOMPLETE: isEnglish
             ? 'Different authoritative NS RRsets were found, but comparable NS responses were unavailable from some child servers.'
             : '異なる権威 NS RRset が見つかりましたが、一部の子サーバーからは比較可能な NS 応答を取得できませんでした。',
@@ -2052,8 +2075,15 @@ function renderChildNsRrsetComparison(comparison, target) {
             ? 'No authoritative NS RRset was found in the child responses.'
             : '子サーバーの応答に権威 NS RRset がありませんでした。'
     };
+    return summaryText[comparison.status] || summaryText.NO_RRSET;
+}
+
+function renderChildNsRrsetComparison(comparison, target) {
+    const box = document.createElement('div');
+    const hasInvalidNs = (comparison.invalidNsNames || []).length > 0;
+    box.className = `parent-ns-comparison ${comparison.status === 'MATCH' && !hasInvalidNs ? 'match-success' : 'match-fail'}`;
     const summary = document.createElement('p');
-    summary.textContent = summaryText[comparison.status] || summaryText.NO_RRSET;
+    summary.textContent = childNsRrsetComparisonSummary(comparison);
     box.appendChild(summary);
 
     const responded = isEnglish ? 'Responded' : '応答あり';
@@ -2907,7 +2937,7 @@ function buildDualLogView(
     const traceBody = document.createElement('div');
     traceBody.className = 'log-panel-body';
     if (traceLog.length > 0) {
-        renderLogTree(traceLog, traceBody);
+        renderLogTree(traceLog, traceBody, false, childNsComparison);
     } else {
         traceBody.innerHTML = `<div class="empty-log">${isEnglish ? 'No logs to display.' : '表示するログがありません'}</div>`;
     }

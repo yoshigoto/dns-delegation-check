@@ -957,6 +957,115 @@ test('委任追跡ログで他の子権威サーバーと異なる NS 名を強�
     assert.equal(highlighted[0].textContent, 'ns2.example.com');
 });
 
+test('不一致の子の権威 NS RRset チップにサーバーごとの比較理由を表示する', () => {
+    const comparison = {
+        status: 'MISMATCH',
+        queriedServerCount: 2,
+        respondingServerCount: 2,
+        groups: [
+            {
+                nsNames: ['ns1.example.com', 'ns2.example.com'],
+                servers: [{ server: '192.0.2.10', serverName: 'ns1.example.com' }]
+            },
+            {
+                nsNames: ['ns1.example.com', 'ns3.example.com'],
+                servers: [{ server: '192.0.2.11', serverName: 'ns2.example.com' }]
+            }
+        ],
+        missingServers: [],
+        unavailableServers: [],
+        differingNsNames: ['ns2.example.com', 'ns3.example.com'],
+        invalidNsNames: [],
+        childOnlyNs: []
+    };
+    const cases = [
+        {
+            lang: 'ja',
+            label: '子の権威 NS RRset',
+            summary: /子サーバー間で権威 NS RRset が一致しません/,
+            differences: /サーバー間で異なる NS 名/,
+            emptyRrset: /子サーバーの応答に権威 NS RRset がありませんでした/
+        },
+        {
+            lang: 'en',
+            label: 'Child authoritative NS RRset',
+            summary: /Authoritative NS RRsets differ across child servers/,
+            differences: /NS names that differ between servers/,
+            emptyRrset: /No authoritative NS RRset was found in the child responses/
+        }
+    ];
+
+    cases.forEach(({ lang, label, summary, differences, emptyRrset }) => {
+        const { context } = loadPage(lang);
+        const target = createElement();
+        context.buildDualLogView([], [
+            {
+                server: '192.0.2.10',
+                parent: null,
+                status: 'SUCCESS',
+                childNsInfo: {
+                    nsRrset: ['ns1.example.com', 'ns2.example.com'],
+                    differingNsNames: comparison.differingNsNames,
+                    comparisonStatus: 'MISMATCH'
+                }
+            },
+            {
+                server: '192.0.2.11',
+                parent: null,
+                status: 'SUCCESS',
+                childNsInfo: {
+                    nsRrset: ['ns1.example.com', 'ns3.example.com'],
+                    differingNsNames: comparison.differingNsNames,
+                    comparisonStatus: 'MISMATCH'
+                }
+            }
+        ], target, false, undefined, null, comparison, null);
+
+        const chips = collectElements(target).filter(element =>
+            element.className === 'check-chip match-fail' && getElementText(element).includes(label));
+        assert.equal(chips.length, 2);
+        assert.ok(chips.every(chip => chip.open));
+
+        const firstReason = getElementText(chips[0].children[1]);
+        assert.match(firstReason, summary);
+        assert.match(firstReason, differences);
+        for (const value of ['ns1.example.com', 'ns2.example.com', 'ns3.example.com', '192.0.2.10', '192.0.2.11']) {
+            assert.ok(firstReason.includes(value), `comparison details should include ${value}`);
+        }
+
+        const secondReason = getElementText(chips[1].children[1]);
+        assert.match(secondReason, summary);
+        assert.match(secondReason, differences);
+
+        const emptyTarget = createElement();
+        context.renderLogTree([{
+            server: '192.0.2.12',
+            parent: null,
+            status: 'SUCCESS',
+            childNsInfo: {
+                nsRrset: [],
+                differingNsNames: [],
+                comparisonStatus: 'NO_RRSET'
+            }
+        }], emptyTarget, false, {
+            status: 'NO_RRSET',
+            queriedServerCount: 1,
+            respondingServerCount: 1,
+            groups: [],
+            missingServers: [{ server: '192.0.2.12', serverName: 'ns3.example.com' }],
+            unavailableServers: [],
+            differingNsNames: [],
+            invalidNsNames: [],
+            childOnlyNs: []
+        });
+        const emptyChip = collectElements(emptyTarget).find(element =>
+            element.className === 'check-chip match-fail' && getElementText(element).includes(label));
+        assert.ok(emptyChip.open);
+        assert.ok(getElementText(emptyChip.children[1]).includes(lang === 'en' ? '(none)' : '(なし)'));
+        assert.match(getElementText(emptyChip.children[1]), emptyRrset);
+    });
+});
+
 test('ログツリーは親子関係を保ち、入力ログを変更しない', () => {
     const { renderLogTree } = loadPageWithSearch();
     const target = createElement();
