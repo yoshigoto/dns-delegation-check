@@ -1614,6 +1614,12 @@ test('探索ログの NS 名前解決は NS 名・委任元・原因を親の応
     buildDualLogView([log], [], target);
 
     const elements = collectElements(target);
+    const titleIndex = elements.findIndex(element => element.id === 'parent-ns-resolution-details');
+    assert.ok(titleIndex >= 0);
+    assert.equal(elements[titleIndex + 1].className, 'glue-note');
+    assert.match(elements[titleIndex + 1].textContent, /利用できる in-domain Glue がない場合/);
+    assert.match(elements[titleIndex + 1].textContent, /問い合わせ上限で実施できない場合/);
+
     const chip = elements.find(element =>
         element.className === 'check-chip match-fail' && getElementText(element).includes('NS 名前解決'));
     assert.ok(collectElements(chip.children[1]).some(element =>
