@@ -2481,6 +2481,7 @@ test('ログのすべての詳細リンクが、親・子の権威サーバー�
         const referralItems = referralDetails.children.filter(element => element.className === 'comparison-detail-item');
         const ids = new Set(elements.map(element => element.id).filter(Boolean));
         const links = elements.filter(element => element.className === 'log-detail-link');
+        assert.ok(elements.some(element => element.className === 'server-diagnostic ns-resolution-server'));
         assert.equal(referralItems.length, 3);
         assert.ok(links.length > 10);
         const broken = links.map(link => link.href.slice(1)).filter(id => !ids.has(id));

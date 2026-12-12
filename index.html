@@ -209,6 +209,13 @@
             white-space: pre-wrap;
             overflow-wrap: anywhere;
         }
+        .ns-resolution-server {
+            margin: 8px 0;
+            padding: 8px 10px;
+            border: 1px solid #dfeaf7;
+            border-radius: 6px;
+            background: white;
+        }
         .comparison-detail-item {
             margin: 8px 0;
             padding: 8px 10px;
@@ -2611,7 +2618,7 @@ function renderNsResolutionDetails(zoneApexLog, traceLog, target) {
 
     entries.forEach(({ item, id }) => {
         const section = document.createElement('div');
-        section.className = 'server-diagnostic';
+        section.className = 'server-diagnostic ns-resolution-server';
         section.id = id;
         const heading = document.createElement('h4');
         heading.className = 'response-subsection-title';
