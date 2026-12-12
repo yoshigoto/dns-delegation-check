@@ -2367,3 +2367,41 @@ test('A・AAAA の一部を確認できなかった NS 名がある場合も、�
     ]);
     assert.deepEqual([result.tone, result.text], ['warning', '確認不完全（IP アドレスを確認できない NS 名: ns1.example.com）']);
 });
+
+test('ログのすべての詳細リンクが、親・子の権威サーバー応答にある詳細を指す', () => {
+    const { buildDualLogView } = loadPageWithSearch();
+    const glueMatch = {
+        nsName: 'ns1.example.com', childIps: ['192.0.2.2'], status: 'MISMATCH_INCOMPLETE', success: false,
+        records: [{ type: 'AAAA', status: 'INCOMPLETE', parentIps: ['2001:db8::1'], childIps: null, error: 'TIMEOUT' }]
+    };
+    const resolutions = [{ nsName: 'ns.alias.example.net', status: 'CNAME', canonicalName: 'x.example.net', resolvedIps: [], referralServer: '192.0.2.1' }];
+    const flagged = {
+        lameDelegation: 'REFUSED', ednsFallback: true, tcpCheck: { success: false, error: 'TIMEOUT' },
+        rfc9471: '採用せず', fallbackAddressNotes: ['192.0.2.9'], addressSelectionNotes: ['192.0.2.8'],
+        nsAddressResolutions: resolutions, nsResolutionWarning: { names: ['ns.alias.example.net'] }
+    };
+    const zoneApexLog = [{ server: '192.0.2.1', parent: null, status: 'FOLLOW_DELEGATION', qname: 'example.com', ...flagged }];
+    const traceLog = [
+        { server: '192.0.2.1', parent: null, status: 'DELEGATED', ...flagged },
+        {
+            server: '192.0.2.2', parent: '192.0.2.1', status: 'LAME_DELEGATION_NOT_MATCH', ...flagged,
+            nsMatch: { success: false, parentNs: ['a.example.com'], childNs: ['b.example.com'] },
+            childNsInfo: { nsRrset: ['b.example.com'], differingNsNames: ['b.example.com'], comparisonStatus: 'MISMATCH' },
+            glueMatches: [glueMatch],
+            soaMatch: { success: false, zone: 'example.com', record: null, failure: { status: 'LAME_DELEGATION_TIMEOUT', detail: 'x' }, comparisonStatus: 'INCOMPLETE', comparedCount: 0, totalCount: 1 },
+            alreadyTracedUnder: { server: '192.0.2.99' }
+        },
+        { server: '192.0.2.3', parent: null, childOnly: true, status: 'SUCCESS', soaMatch: { success: true, zone: 'example.com', record: { serial: 1 }, comparisonStatus: 'MATCH', comparedCount: 1, totalCount: 1 } },
+        { server: '192.0.2.50', parent: null, childOnly: true, status: 'LAME_DELEGATION_INVALID_NS_NAME', detail: 'x' }
+    ];
+    for (const childNsComparison of [null, { status: 'MISMATCH', groups: [], missingServers: [], unavailableServers: [], differingNsNames: ['b.example.com'], childOnlyNs: [], invalidNsNames: [] }]) {
+        const target = createElement();
+        buildDualLogView(zoneApexLog, traceLog, target, false, undefined, undefined, childNsComparison, null);
+        const elements = collectElements(target);
+        const ids = new Set(elements.map(element => element.id).filter(Boolean));
+        const links = elements.filter(element => element.className === 'log-detail-link');
+        assert.ok(links.length > 10);
+        const broken = links.map(link => link.href.slice(1)).filter(id => !ids.has(id));
+        assert.deepEqual(broken, []);
+    }
+});
