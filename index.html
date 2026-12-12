@@ -203,6 +203,10 @@
             margin: 14px 0 6px;
             font-size: 0.95rem;
         }
+        .server-diagnostic p {
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
         .glue-source {
             font-size: 0.9rem;
         }
@@ -1713,6 +1717,7 @@ function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison
         id: item.id || `${item.server}_${index}`,
         logIndex: index,
         referralDetailId: `parent-referral-${isZoneApexLog ? 'zone' : 'trace'}-${index}`,
+        nsResolutionDetailId: `parent-ns-resolution-${isZoneApexLog ? 'zone' : 'trace'}-${index}`,
         children: []
     }));
     const nodesMap = new Map(nodes.map(node => [node.id, node]));
@@ -1830,7 +1835,7 @@ function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison
                         reason.textContent = lameDelegationSummary(node.lameDelegation);
                         content.appendChild(reason);
                         appendLogDetailLink(
-                            content, childServerDiagnosticId(node.logIndex),
+                            content, serverDiagnosticTargetId(node, isZoneApexLog),
                             isEnglish ? 'Server details' : 'サーバー詳細'
                         );
                     }
@@ -1843,7 +1848,7 @@ function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison
                     reason.textContent = ednsFallbackSummary();
                     content.appendChild(reason);
                     appendLogDetailLink(
-                        content, childServerDiagnosticId(node.logIndex),
+                        content, serverDiagnosticTargetId(node, isZoneApexLog),
                         isEnglish ? 'Server details' : 'サーバー詳細'
                     );
                 }));
@@ -1857,7 +1862,7 @@ function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison
                         reason.textContent = tcpFailureSummary(node.tcpCheck.error);
                         content.appendChild(reason);
                         appendLogDetailLink(
-                            content, childServerDiagnosticId(node.logIndex),
+                            content, serverDiagnosticTargetId(node, isZoneApexLog),
                             isEnglish ? 'Server details' : 'サーバー詳細'
                         );
                     }));
@@ -1922,7 +1927,7 @@ function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison
                             : 'NS 名が IP アドレス形式のため、問い合わせ対象から除外しました。';
                         content.appendChild(reason);
                         appendLogDetailLink(
-                            content, childServerDiagnosticId(node.logIndex),
+                            content, serverDiagnosticTargetId(node, isZoneApexLog),
                             isEnglish ? 'Server details' : 'サーバー詳細'
                         );
                     }
@@ -1956,8 +1961,12 @@ function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison
                     reason.textContent = buildGlueMatchSummary(glueMatch);
                     content.appendChild(reason);
                     appendLogDetailLink(
+                        content, serverDiagnosticTargetId(node, isZoneApexLog),
+                        isEnglish ? 'Server details' : 'サーバー詳細'
+                    );
+                    appendLogDetailLink(
                         content, 'parent-address-comparison',
-                        isEnglish ? 'Address comparison' : 'IP アドレス照合'
+                        isEnglish ? 'Address summary' : 'IP アドレス概要'
                     );
                 },
                 { suffix: glueMatch.nsName || '' }
@@ -1986,7 +1995,7 @@ function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison
                             );
                             if (node.soaMatch.failure) {
                                 appendLogDetailLink(
-                                    content, childServerDiagnosticId(node.logIndex),
+                                    content, serverDiagnosticTargetId(node, isZoneApexLog),
                                     isEnglish ? 'Server details' : 'サーバー詳細'
                                 );
                             }
@@ -2054,6 +2063,10 @@ function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison
                             : `委任先 NS の名前解決で確認が必要なものが ${resolutionNotes.length} 件あります。`;
                         content.appendChild(summary);
                         appendLogDetailLink(
+                            content, node.nsResolutionDetailId,
+                            isEnglish ? 'Resolution details' : '名前解決の詳細'
+                        );
+                        appendLogDetailLink(
                             content, 'parent-address-comparison',
                             isEnglish ? 'Address comparison' : 'IP アドレス照合'
                         );
@@ -2069,6 +2082,10 @@ function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison
                             ? `Could not resolve ${node.nsResolutionWarning.names.length} delegated name server address(es); tracing continued with the others.`
                             : `委任先 NS の IP アドレスを ${node.nsResolutionWarning.names.length} 件取得できず、他の NS で追跡を継続しました。`;
                         content.appendChild(summary);
+                        appendLogDetailLink(
+                            content, node.nsResolutionDetailId,
+                            isEnglish ? 'Resolution details' : '名前解決の詳細'
+                        );
                         appendLogDetailLink(
                             content, 'parent-address-comparison',
                             isEnglish ? 'Address comparison' : 'IP アドレス照合'
@@ -2415,37 +2432,59 @@ function renderChildComparison(childNsComparison, childSoaComparison, target, tr
     renderChildServerDiagnostics(traceLog, target);
 }
 
+function isChildServerDiagnostic(item) {
+    return item.childOnly === true || item.parent != null || item.lameDelegation ||
+        item.tcpCheck || item.soaMatch?.zone || (item.glueMatches || []).length > 0;
+}
+
 function childServerDiagnosticId(index) {
     return `child-server-diagnostic-${index}`;
 }
 
-function renderChildServerDiagnostics(traceLog, target) {
-    const diagnostics = traceLog.map((item, index) => {
-        const details = [];
-        if (item.lameDelegation) details.push(lameDelegationDetail(item.lameDelegation));
-        if (item.ednsFallback) details.push(ednsFallbackDetail());
-        if (item.tcpCheck && !item.tcpCheck.success) details.push(tcpFailureDetail(item.tcpCheck.error));
-        if (item.status === 'LAME_DELEGATION_INVALID_NS_NAME') {
-            details.push(isEnglish
-                ? 'An NS record must name a host, not an IP-address-form value (RFC 1035 section 3.3.11; RFC 1123 section 2.1). This value was not queried.'
-                : 'NS レコードには IP アドレス形式ではなくホスト名を指定する必要があります（RFC 1035 §3.3.11、RFC 1123 §2.1）。この値には問い合わせていません。');
-        }
-        if (item.soaMatch?.failure) details.push(buildSoaMatchText(item.soaMatch));
-        return { index, item, details };
-    }).filter(entry => entry.details.length > 0);
+function parentServerDiagnosticId(source, index) {
+    return `parent-server-diagnostic-${source}-${index}`;
+}
 
-    if (diagnostics.length === 0) return;
+function serverDiagnosticTargetId(node, isZoneApexLog) {
+    if (isZoneApexLog) return parentServerDiagnosticId('zone', node.logIndex);
+    return isChildServerDiagnostic(node)
+        ? childServerDiagnosticId(node.logIndex)
+        : parentServerDiagnosticId('trace', node.logIndex);
+}
+
+function buildServerDiagnosticDetails(item) {
+    const details = [];
+    if (item.lameDelegation) details.push(lameDelegationDetail(item.lameDelegation));
+    if (item.ednsFallback) details.push(ednsFallbackDetail());
+    if (item.tcpCheck && !item.tcpCheck.success) details.push(tcpFailureDetail(item.tcpCheck.error));
+    if (item.status === 'LAME_DELEGATION_INVALID_NS_NAME') {
+        details.push(isEnglish
+            ? 'An NS record must name a host, not an IP-address-form value (RFC 1035 section 3.3.11; RFC 1123 section 2.1). This value was not queried.'
+            : 'NS レコードには IP アドレス形式ではなくホスト名を指定する必要があります（RFC 1035 §3.3.11、RFC 1123 §2.1）。この値には問い合わせていません。');
+    }
+    if (item.soaMatch?.failure) details.push(buildSoaMatchText(item.soaMatch));
+    (item.glueMatches || []).forEach(glueMatch => details.push(
+        `${isEnglish ? 'Glue comparison' : 'Glue の照合'} ${glueMatch.nsName || ''}:\n${buildGlueMatchText(glueMatch).replace(/\r/g, '\n')}`
+    ));
+    return details;
+}
+
+function renderServerDiagnostics(diagnostics, target, titleId, titleText) {
+    const entries = diagnostics.map(({ item, index, id }) => ({
+        item, index, id, details: buildServerDiagnosticDetails(item)
+    })).filter(entry => entry.details.length > 0);
+    if (entries.length === 0) return;
 
     const title = document.createElement('h3');
     title.className = 'response-subsection-title';
-    title.id = 'child-server-check-details';
-    title.textContent = isEnglish ? 'Child server check details' : '子サーバーごとの検査詳細';
+    title.id = titleId;
+    title.textContent = titleText;
     target.appendChild(title);
 
-    diagnostics.forEach(({ index, item, details }) => {
+    entries.forEach(({ item, details, id }) => {
         const section = document.createElement('div');
-        section.className = 'child-server-diagnostic';
-        section.id = childServerDiagnosticId(index);
+        section.className = 'server-diagnostic';
+        section.id = id;
         const heading = document.createElement('h4');
         heading.className = 'response-subsection-title';
         heading.textContent = item.serverName ? `${item.server} (${item.serverName})` : item.server;
@@ -2457,6 +2496,28 @@ function renderChildServerDiagnostics(traceLog, target) {
         });
         target.appendChild(section);
     });
+}
+
+function renderChildServerDiagnostics(traceLog, target) {
+    const diagnostics = traceLog
+        .map((item, index) => ({ item, index, id: childServerDiagnosticId(index) }))
+        .filter(({ item }) => isChildServerDiagnostic(item));
+    renderServerDiagnostics(
+        diagnostics, target, 'child-server-check-details',
+        isEnglish ? 'Child server check details' : '子サーバーごとの検査詳細'
+    );
+}
+
+function renderParentServerDiagnostics(zoneApexLog, traceLog, target) {
+    const diagnostics = [
+        ...zoneApexLog.map((item, index) => ({ item, index, id: parentServerDiagnosticId('zone', index) })),
+        ...traceLog.map((item, index) => ({ item, index, id: parentServerDiagnosticId('trace', index) }))
+            .filter(({ item }) => !isChildServerDiagnostic(item))
+    ];
+    renderServerDiagnostics(
+        diagnostics, target, 'parent-server-check-details',
+        isEnglish ? 'Parent server check details' : '親サーバーごとの検査詳細'
+    );
 }
 
 function renderReferralSelectionDetails(zoneApexLog, traceLog, target) {
@@ -2504,6 +2565,64 @@ function renderReferralSelectionDetails(zoneApexLog, traceLog, target) {
                 : `問い合わせ対象外の IP アドレス: ${item.addressSelectionNotes.join('、')}`;
             section.appendChild(row);
         }
+        target.appendChild(section);
+    });
+}
+
+function renderNsResolutionDetails(zoneApexLog, traceLog, target) {
+    const entries = [
+        ...zoneApexLog.map((item, index) => ({ item, id: `parent-ns-resolution-zone-${index}` })),
+        ...traceLog.map((item, index) => ({ item, id: `parent-ns-resolution-trace-${index}` }))
+    ].filter(({ item }) =>
+        (item.nsAddressResolutions && item.nsAddressResolutions.length > 0) ||
+        (item.nsResolutionWarning?.names && item.nsResolutionWarning.names.length > 0)
+    );
+    if (entries.length === 0) return;
+
+    const title = document.createElement('h3');
+    title.className = 'response-subsection-title';
+    title.id = 'parent-ns-resolution-details';
+    title.textContent = isEnglish ? 'Delegated name server resolution details' : '委任先 NS の名前解決詳細';
+    target.appendChild(title);
+
+    entries.forEach(({ item, id }) => {
+        const section = document.createElement('div');
+        section.className = 'server-diagnostic';
+        section.id = id;
+        const heading = document.createElement('h4');
+        heading.className = 'response-subsection-title';
+        heading.textContent = item.serverName ? `${item.server} (${item.serverName})` : item.server || '-';
+        section.appendChild(heading);
+
+        if (item.nsResolutionWarning?.names?.length > 0) {
+            const warning = document.createElement('p');
+            warning.textContent = isEnglish
+                ? `Could not resolve delegated name server(s): ${item.nsResolutionWarning.names.join(', ')}.`
+                : `委任先 NS の名前解決に失敗しました: ${item.nsResolutionWarning.names.join('、')}`;
+            section.appendChild(warning);
+        }
+
+        (item.nsAddressResolutions || []).forEach(resolution => {
+            const source = resolution.referralServer || item.server || (isEnglish ? '(unknown)' : '(不明)');
+            const ips = Array.isArray(resolution.resolvedIps) && resolution.resolvedIps.length > 0
+                ? resolution.resolvedIps.join(', ')
+                : (isEnglish ? '(none)' : '(なし)');
+            const status = resolution.status || (Array.isArray(resolution.resolvedIps)
+                ? (resolution.resolvedIps.length > 0 ? 'RESOLVED' : 'FAILED')
+                : 'SKIPPED');
+            const detail = document.createElement('p');
+            detail.textContent = isEnglish
+                ? `NS name: ${resolution.nsName}\nDelegation from: ${source}\nResolution status: ${status}\nResolved IP addresses: ${ips}`
+                : `NS 名: ${resolution.nsName}\n委任元: ${source}\n名前解決の状態: ${status}\n取得した IP アドレス: ${ips}`;
+            section.appendChild(detail);
+
+            const diagnostic = nsResolutionDetail(resolution);
+            if (diagnostic) {
+                const reason = document.createElement('p');
+                reason.textContent = diagnostic;
+                section.appendChild(reason);
+            }
+        });
         target.appendChild(section);
     });
 }
@@ -2576,6 +2695,8 @@ function renderGlueInfo(
                 : '親の権威サーバーの応答を取得できないため、ADDITIONAL SECTION は確認できません。');
         target.appendChild(message);
         renderReferralSelectionDetails(zoneApexLog, traceLog, target);
+        renderParentServerDiagnostics(zoneApexLog, traceLog, target);
+        renderNsResolutionDetails(zoneApexLog, traceLog, target);
         return;
     }
 
@@ -2611,6 +2732,8 @@ function renderGlueInfo(
         rawDetails.appendChild(section);
     });
     renderReferralSelectionDetails(zoneApexLog, traceLog, target);
+    renderParentServerDiagnostics(zoneApexLog, traceLog, target);
+    renderNsResolutionDetails(zoneApexLog, traceLog, target);
 }
 
 // 親子の NS 名ごとの照合結果を 1 か所で作る。親子照合表と概要の両方がこの結果を使う。

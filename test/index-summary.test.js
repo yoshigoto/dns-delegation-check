@@ -1246,7 +1246,7 @@ test('サーバーごとの検査結果はチップで表示し、子 NS RRset �
     const glueChip = byText('⚠️ Glue と子の A/AAAA の照合 ns1.example.com');
     assert.equal(glueChip.open, true);
     assert.equal(getElementText(glueChip.children[1]).trim().replace(/\n/g, ' '),
-        '親の Glue と子から取得した IP アドレスが一致しません。 IP アドレス照合');
+        '親の Glue と子から取得した IP アドレスが一致しません。 サーバー詳細 IP アドレス概要');
     assert.ok(glueChip.children[1].children.some(element => element.href === '#parent-address-comparison'));
     assert.ok(byText('✅ SOA の権威応答（AA フラグ） シリアル番号 42'));
     const childNsChips = chips.filter(chip => getElementText(chip).includes('子の権威 NS RRset'));
@@ -1471,6 +1471,49 @@ test('ゾーン頂点探索の NS 名前解決の原因を日英で区別して�
     }
 });
 
+test('探索ログの NS 名前解決は NS 名・委任元・原因を親の応答詳細に表示する', () => {
+    const { buildDualLogView } = loadPageWithSearch();
+    const target = createElement();
+    const log = {
+        server: '192.0.2.1',
+        serverName: 'a.root',
+        parent: null,
+        status: 'FOLLOW_DELEGATION',
+        qname: 'example.com',
+        nsAddressResolutions: [
+            {
+                nsName: 'ns.alias.example.net',
+                status: 'CNAME',
+                canonicalName: 'target.example.net',
+                resolvedIps: ['192.0.2.10'],
+                referralServer: '192.0.2.1'
+            },
+            {
+                nsName: 'ns.missing.net',
+                status: 'NXDOMAIN',
+                nxdomainZone: 'net',
+                resolvedIps: [],
+                referralServer: '192.0.2.1'
+            }
+        ]
+    };
+    buildDualLogView([log], [], target);
+
+    const elements = collectElements(target);
+    const chip = elements.find(element =>
+        element.className === 'check-chip match-fail' && getElementText(element).includes('NS 名前解決'));
+    assert.ok(collectElements(chip.children[1]).some(element =>
+        element.className === 'log-detail-link' && element.href === '#parent-ns-resolution-zone-0'));
+    const details = elements.find(element => element.id === 'parent-ns-resolution-zone-0');
+    assert.ok(details);
+    const detailText = getElementText(details);
+    assert.match(detailText, /ns\.alias\.example\.net/);
+    assert.match(detailText, /ns\.missing\.net/);
+    assert.match(detailText, /委任元: 192\.0\.2\.1/);
+    assert.match(detailText, /CNAME → target\.example\.net/);
+    assert.match(detailText, /NXDOMAIN/);
+});
+
 test('別名の参照先の IP アドレスを取得できない場合も参照先の名前と区別する', () => {
     const { context } = loadPage('ja');
     assert.equal(context.nsAliasDetail({ canonicalName: 'target.example.net', resolvedIps: [] }),
@@ -1672,12 +1715,12 @@ test('NS アドレス項目は Glue と解決結果の不一致を警告にし�
     assert.equal(noGlue.text, 'NS 名 1 件: 名前解決で取得 1 件');
 });
 
-test('Glue の比較不能を不一致と混同せず、判明した差分は日英で表示する', () => {
+test('Glue のログは短い判定を示し、A/AAAA ごとの失敗理由は子の詳細に残す', () => {
     const nsName = 'ns1.example.com';
     const info = [{ nsRrset: [nsName], records: [] }];
     for (const [lang, chipLabel, timeoutText, mismatchText, summaryText] of [
-        ['ja', 'Glue と子の A/AAAA の照合', /AAAA は比較できず/, /A が不一致/, /Glue と不一致（一部は照合できず）/],
-        ['en', 'Glue vs. child A/AAAA', /AAAA could not be compared/, /A mismatch/, /Glue mismatch; comparison incomplete/]
+        ['ja', 'Glue と子の A/AAAA の照合', /タイムアウト/, /A: 不一致/, /Glue と不一致（一部は照合できず）/],
+        ['en', 'Glue vs. child A/AAAA', /reason: timeout/i, /A: mismatch/, /Glue mismatch; comparison incomplete/]
     ]) {
         const { renderLogTree, buildNsAddressRows, summarizeNsAddressRows } = loadPage(lang).context;
         const glueMatch = {
@@ -1692,9 +1735,22 @@ test('Glue の比較不能を不一致と混同せず、判明した差分は日
         const chip = collectElements(target).find(element => element.className === 'check-chip match-fail');
         assert.equal(chip.children[0].textContent, `⚠️ ${chipLabel} ${nsName}`);
         const detail = getElementText(chip.children[1]);
-        assert.match(detail, timeoutText);
-        assert.match(detail, mismatchText);
+        assert.match(detail, lang === 'ja' ? /AAAA は比較できず/ : /AAAA could not be compared/);
+        assert.match(detail, lang === 'ja' ? /A が不一致/ : /A mismatch/);
+        assert.ok(chip.children[1].children.some(element => element.href === '#child-server-diagnostic-0'));
         assert.ok(chip.children[1].children.some(element => element.href === '#parent-address-comparison'));
+        assert.doesNotMatch(detail, /TIMEOUT|192\.0\.2\.1|192\.0\.2\.2|2001:db8::1/);
+
+        const fullDetailsTarget = createElement();
+        const { buildDualLogView } = loadPage(lang).context;
+        buildDualLogView([], [{
+            server: '192.0.2.2', parent: '192.0.2.1', status: 'GLUE_COMPARISON_INCOMPLETE',
+            glueMatches: [glueMatch]
+        }], fullDetailsTarget);
+        const childDetails = collectElements(fullDetailsTarget).find(element => element.id === 'child-server-diagnostic-0');
+        assert.ok(childDetails);
+        assert.match(getElementText(childDetails), timeoutText);
+        assert.match(getElementText(childDetails), mismatchText);
         assert.match(summarizeNsAddressRows(buildNsAddressRows(info, [{ glueMatches: [glueMatch] }])).text, summaryText);
         const [incomplete] = buildNsAddressRows(info, [{ glueMatches: [{ ...glueMatch, status: 'INCOMPLETE' }] }]);
         assert.equal(incomplete.status, 'INCOMPLETE');
@@ -1796,6 +1852,23 @@ test('EDNS なしで再試行したサーバーを、ログのチップと所見
         context.renderLogTree([log], target);
         const chip = collectElements(target).find(element => element.className === 'check-chip match-fail');
         assert.equal(chip.children[0].textContent, chipLabel);
+
+        const parentDetailsTarget = createElement();
+        context.buildDualLogView([], [log], parentDetailsTarget);
+        const parentElements = collectElements(parentDetailsTarget);
+        assert.ok(parentElements.some(element => element.className === 'log-detail-link' &&
+            element.href === '#parent-server-diagnostic-trace-0'));
+        const parentDetails = parentElements.find(element => element.id === 'parent-server-diagnostic-trace-0');
+        assert.ok(parentDetails);
+        assert.match(getElementText(parentDetails), lang === 'ja'
+            ? /FORMERR を返したため/
+            : /The server returned FORMERR/);
+        assert.equal(parentElements.some(element => element.id === 'child-server-diagnostic-0'), false);
+
+        const childDetailsTarget = createElement();
+        context.buildDualLogView([], [{ ...log, server: '192.0.2.21', parent: log.server }], childDetailsTarget);
+        const childElements = collectElements(childDetailsTarget);
+        assert.ok(childElements.some(element => element.id === 'child-server-diagnostic-0'));
 
         context.buildSummary([{ status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' }, log]);
         assert.match(getElementText(elements.get('summary-panel')), findingText);
