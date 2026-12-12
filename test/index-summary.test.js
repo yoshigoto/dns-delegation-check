@@ -1317,6 +1317,20 @@ test('SOA の権威応答の詳細には Owner の一致とキャッシュ再利
     assert.equal(text.match(/SOA 権威応答を確認しました/g).length, 1);
 });
 
+test('子サーバーごとの検査詳細は比較項目ごとに外枠を付ける', () => {
+    const { buildDualLogView } = loadPageWithSearch();
+    const target = createElement();
+    buildDualLogView([], [{
+        server: 'ns1.example.com', parent: '192.0.2.1',
+        tcpCheck: { success: false, error: 'timeout' }
+    }], target);
+    const details = collectElements(target).find(element => element.id === 'child-server-diagnostic-0');
+    const items = details.children.filter(element => element.className === 'comparison-detail-item');
+
+    assert.equal(items.length, 1);
+    assert.match(items[0].textContent, /timeout/);
+});
+
 test('3段階目以降の NS 不一致と成功した SOA 応答は各サーバーの詳細へリンクする', () => {
     for (const [lang, nsLabel, soaLabel, nsLink, serverLink, parentOnly, childOnly] of [
         ['ja', '親子間の NS 名の照合', 'SOA の権威応答', 'NS 名の差分', 'サーバー詳細', '親のみ', '子のみ'],
@@ -2463,8 +2477,11 @@ test('ログのすべての詳細リンクが、親・子の権威サーバー�
         const target = createElement();
         buildDualLogView(zoneApexLog, traceLog, target, false, undefined, undefined, childNsComparison, null);
         const elements = collectElements(target);
+        const referralDetails = elements.find(element => element.id === 'parent-referral-zone-0');
+        const referralItems = referralDetails.children.filter(element => element.className === 'comparison-detail-item');
         const ids = new Set(elements.map(element => element.id).filter(Boolean));
         const links = elements.filter(element => element.className === 'log-detail-link');
+        assert.equal(referralItems.length, 3);
         assert.ok(links.length > 10);
         const broken = links.map(link => link.href.slice(1)).filter(id => !ids.has(id));
         assert.deepEqual(broken, []);
