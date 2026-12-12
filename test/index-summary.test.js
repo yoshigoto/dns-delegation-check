@@ -1133,13 +1133,12 @@ test('ゾーン頂点探索の警告は黄色で、打ち切りや委任追跡�
         return result;
     };
     const zoneElements = collect(wrapper.children[0]);
-    const responseElements = collect(wrapper.children[2]);
-    assert.ok(responseElements.some(element => element.id === 'zone-apex-response-details'));
     const traceElements = collect(wrapper.children[1]);
-    const warnings = responseElements.filter(element => element.className === 'server-status WARNING-bg status-badge');
+    const warnings = zoneElements.filter(element => element.className === 'server-status WARNING-bg status-badge');
     assert.deepEqual(warnings.map(element => element.textContent), ['NETWORK_ERROR', 'UNEXPECTED_RESPONSE', 'NO_DELEGATION_FOR_QNAME']);
-    assert.ok(zoneElements.some(element => element.className === 'zone-apex-summary'));
-    assert.equal(responseElements.filter(element => element.className === 'server-status ERROR-bg status-badge').length, 2);
+    assert.ok(zoneElements.some(element => element.className === 'server-row WARNING-border is-root'));
+    assert.ok(zoneElements.some(element => element.className === 'server-row WARNING-border '));
+    assert.equal(zoneElements.filter(element => element.className === 'server-status ERROR-bg status-badge').length, 2);
     assert.equal(traceElements.filter(element => element.className === 'server-status ERROR-bg status-badge').length, 2);
 });
 
@@ -1373,25 +1372,21 @@ test('NS と SOA の委任先タイムアウトを調査に影響した要因に
     }
 });
 
-test('ゾーン頂点探索ログは概要を常時表示し、詳細リンクから親の応答へ移動できる', () => {
+test('ゾーン頂点探索ログは問題がなければ折りたたみ、問題があれば開く', () => {
     const { buildDualLogView } = loadPageWithSearch();
     const render = zoneApexLog => {
         const target = createElement();
         buildDualLogView(zoneApexLog, [], target);
-        return collectElements(target);
+        return collectElements(target.children[0].children[0]).find(element => element.className === 'log-collapsible');
     };
     const healthy = render([{ server: 'ns1', parent: null, status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' }]);
-    assert.ok(healthy.some(element => element.className === 'zone-apex-summary' &&
-        element.textContent === 'ゾーン頂点: example.com (ログ 1 件)'));
-    assert.equal(healthy.some(element => element.className === 'log-collapsible'), false);
+    assert.ok(!healthy.open);
+    assert.equal(healthy.children[0].textContent, 'ゾーン頂点: example.com (ログ 1 件)');
     const problem = render([
-        { server: 'ns1', parent: null, status: 'NETWORK_ERROR', qname: 'example.com' },
+        { server: 'ns1', parent: null, status: 'NETWORK_ERROR' },
         { server: 'ns2', parent: null, status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' }
     ]);
-    assert.ok(problem.some(element => element.className === 'zone-apex-summary'));
-    assert.ok(problem.some(element => element.className === 'log-detail-link' && element.href === '#zone-apex-response-details'));
-    assert.ok(problem.some(element => element.id === 'zone-apex-query-0'));
-    assert.ok(problem.some(element => element.className.startsWith('path-step') && element.href === '#zone-apex-query-0'));
+    assert.equal(problem.open, true);
 });
 
 test('親子照合表は glue を採用せず名前解決した NS 名の解決結果も表示する', () => {
@@ -1989,7 +1984,7 @@ test('親サーバー間の Glue は比較可能な応答の範囲を示す', ()
     }
 });
 
-test('ゾーン頂点探索ログは名前ごとに探索の流れを表示し、サーバー別の応答へリンクする', () => {
+test('ゾーン頂点探索ログの先頭に、名前ごとにまとめた探索の流れを表示し、サーバー別の応答は畳む', () => {
     const { buildDualLogView } = loadPageWithSearch();
     const target = createElement();
     const zoneApexLog = [
@@ -2011,13 +2006,9 @@ test('ゾーン頂点探索ログは名前ごとに探索の流れを表示し�
     assert.ok(steps[1].className.includes('apex'));
     assert.ok(steps[2].className.includes('problem'));
 
-    assert.deepEqual(steps.slice(1).map(step => step.href), [
-        '#zone-apex-query-0', '#zone-apex-query-1', '#zone-apex-query-2'
-    ]);
-    assert.ok(elements.some(element => element.id === 'zone-apex-query-0'));
-    assert.ok(elements.some(element => element.id === 'zone-apex-query-1'));
-    assert.ok(elements.some(element => element.id === 'zone-apex-query-2'));
-    assert.equal(elements.some(element => element.className === 'log-collapsible'), false);
+    const nested = elements.find(element => element.className === 'log-collapsible nested');
+    assert.equal(nested.children[0].textContent, 'サーバー別のログ（7 件）');
+    assert.equal(nested.open, true);
 });
 
 test('委任先の CNAME を日英の警告と探索ログに表示する', () => {
@@ -2045,7 +2036,7 @@ test('委任先の CNAME を日英の警告と探索ログに表示する', () =
     }
 });
 
-test('qname がない探索ログでは経路や詳細リンクを表示しない', () => {
+test('探索の流れは qname がないログでは表示せず、問題がなければサーバー別の応答を閉じる', () => {
     const { buildDualLogView } = loadPageWithSearch();
     const target = createElement();
     buildDualLogView([
@@ -2053,8 +2044,7 @@ test('qname がない探索ログでは経路や詳細リンクを表示しな�
     ], [], target);
     const elements = collectElements(target);
     assert.equal(elements.filter(element => element.className === 'zone-apex-path').length, 0);
-    assert.equal(elements.filter(element => element.className === 'log-detail-link').length, 0);
-    assert.equal(elements.some(element => element.className === 'log-collapsible'), false);
+    assert.ok(!elements.find(element => element.className === 'log-collapsible nested').open);
 });
 
 test('探索の流れは応答がない名前を未判定とし、明示的な委任なしを区別する', () => {

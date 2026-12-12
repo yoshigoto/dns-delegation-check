@@ -407,14 +407,12 @@
             font-size: 12px;
         }
         .zone-apex-path .path-step {
-            display: inline-block;
             padding: 2px 8px;
             border-radius: 4px;
             background: #f1f3f5;
             color: #555;
             border: 1px solid #dee2e6;
             font-family: monospace;
-            text-decoration: none;
         }
         .zone-apex-path .path-step.delegated {
             background: #e8f5e9;
@@ -2578,7 +2576,6 @@ function renderGlueInfo(
                 : '親の権威サーバーの応答を取得できないため、ADDITIONAL SECTION は確認できません。');
         target.appendChild(message);
         renderReferralSelectionDetails(zoneApexLog, traceLog, target);
-        renderZoneApexQueryDetails(zoneApexLog, target);
         return;
     }
 
@@ -2614,7 +2611,6 @@ function renderGlueInfo(
         rawDetails.appendChild(section);
     });
     renderReferralSelectionDetails(zoneApexLog, traceLog, target);
-    renderZoneApexQueryDetails(zoneApexLog, target);
 }
 
 // 親子の NS 名ごとの照合結果を 1 か所で作る。親子照合表と概要の両方がこの結果を使う。
@@ -3091,8 +3087,6 @@ function renderGlueServerInfo(info, target, { servers = [info], showNsRrset = tr
 function renderZoneApexPath(zoneApexLog, apexName, target) {
     const steps = [];
     const stepsByName = new Map();
-    const queryNames = zoneApexQueryNames(zoneApexLog);
-    const queryIndexes = new Map(queryNames.map((name, index) => [name, index]));
     const problemStatuses = new Set([
         'ERROR', 'NETWORK_ERROR', 'UNEXPECTED_RESPONSE', 'QUERY_LIMIT_EXCEEDED', 'ZONE_APEX_LOOKUP_TIMEOUT',
         'NO_DELEGATION_FOR_QNAME', 'DELEGATED_CNAME_FOUND'
@@ -3106,10 +3100,7 @@ function renderZoneApexPath(zoneApexLog, apexName, target) {
     zoneApexLog.forEach(item => {
         if (!item.qname || item.status === 'ZONE_APEX_FOUND') return;
         if (!stepsByName.has(item.qname)) {
-            const step = {
-                name: item.qname, detailId: `zone-apex-query-${queryIndexes.get(item.qname)}`,
-                delegated: false, colocated: false, noDelegation: false, problem: false, special: ''
-            };
+            const step = { name: item.qname, delegated: false, colocated: false, noDelegation: false, problem: false, special: '' };
             stepsByName.set(item.qname, step);
             steps.push(step);
         }
@@ -3142,85 +3133,13 @@ function renderZoneApexPath(zoneApexLog, apexName, target) {
                     : step.noDelegation ? (isEnglish ? 'not delegated' : '委任なし')
                         : (isEnglish ? 'undetermined' : '未判定'));
         const isApex = step.name === apexName;
-        const element = document.createElement('a');
+        const element = document.createElement('span');
         const kind = step.delegated || step.colocated ? 'delegated' : 'plain';
         element.className = `path-step ${kind}${isApex ? ' apex' : ''}${step.problem ? ' problem' : ''}`;
-        element.href = `#${step.detailId}`;
         element.textContent = `${step.name} ${state}${step.problem ? ' ⚠️' : ''}${isApex ? (isEnglish ? ' (zone apex)' : ' (ゾーン頂点)') : ''}`;
         path.appendChild(element);
     });
     target.appendChild(path);
-}
-
-function zoneApexQueryNames(zoneApexLog) {
-    return [...new Set(zoneApexLog
-        .filter(item => item.qname && item.status !== 'ZONE_APEX_FOUND')
-        .map(item => item.qname))];
-}
-
-function renderZoneApexQueryDetails(zoneApexLog, target) {
-    const queryNames = zoneApexQueryNames(zoneApexLog);
-    const entriesWithoutQname = zoneApexLog.filter(item => !item.qname && item.status !== 'ZONE_APEX_FOUND');
-    if (queryNames.length === 0 && entriesWithoutQname.length === 0) return;
-
-    const title = document.createElement('h3');
-    title.className = 'response-subsection-title';
-    title.id = 'zone-apex-response-details';
-    title.textContent = isEnglish ? 'Zone apex discovery responses' : 'ゾーン頂点探索の応答詳細';
-    target.appendChild(title);
-
-    const appendQueryGroup = (name, index, entries) => {
-        const group = document.createElement('div');
-        group.className = 'zone-apex-query-details';
-        group.id = index === null ? 'zone-apex-query-other' : `zone-apex-query-${index}`;
-        const heading = document.createElement('h4');
-        heading.className = 'response-subsection-title';
-        heading.textContent = name;
-        group.appendChild(heading);
-
-        const table = document.createElement('table');
-        table.className = 'glue-table';
-        const head = document.createElement('thead');
-        const header = document.createElement('tr');
-        [
-            isEnglish ? 'Server' : 'サーバー',
-            isEnglish ? 'Status' : '状態',
-            isEnglish ? 'Details' : '詳細'
-        ].forEach(label => {
-            const cell = document.createElement('th');
-            cell.textContent = label;
-            header.appendChild(cell);
-        });
-        head.appendChild(header);
-        table.appendChild(head);
-
-        const body = document.createElement('tbody');
-        entries.forEach(entry => {
-            const row = document.createElement('tr');
-            const server = entry.serverName ? `${entry.server} (${entry.serverName})` : entry.server || '-';
-            const serverCell = document.createElement('td');
-            serverCell.textContent = server;
-            row.appendChild(serverCell);
-            const statusCell = document.createElement('td');
-            statusCell.className = `server-status ${logStatusTypeKey(entry.status, true)}-bg status-badge`;
-            statusCell.textContent = entry.status || '-';
-            row.appendChild(statusCell);
-            const detailCell = document.createElement('td');
-            detailCell.textContent = translateDetail(entry.detail, entry.status) || '-';
-            row.appendChild(detailCell);
-            body.appendChild(row);
-        });
-        table.appendChild(body);
-        group.appendChild(table);
-        target.appendChild(group);
-    };
-
-    queryNames.forEach((name, index) => appendQueryGroup(
-        name, index, zoneApexLog.filter(item => item.qname === name && item.status !== 'ZONE_APEX_FOUND')
-    ));
-    if (entriesWithoutQname.length > 0) {
-        appendQueryGroup(isEnglish ? 'Other discovery results' : 'その他の探索結果', null, entriesWithoutQname);
-    }
 }
 
 function buildDualLogView(
@@ -3252,7 +3171,7 @@ function buildDualLogView(
     const zoneBody = document.createElement('div');
     zoneBody.className = 'log-panel-body';
     if (zoneApexLog.length > 0) {
-        // 探索ログは概要と経路を常時表示し、サーバー別の応答詳細は親の応答パネルに集約する。
+        // 探索の詳細は折りたたみ、頂点名・ログ件数・警告数を 1 行で示す。問題があるときだけ開く。
         const problemStatuses = new Set([
             'ERROR', 'NETWORK_ERROR', 'ADDRESS_RECORD_FOUND', 'NO_DELEGATION_FOR_QNAME', 'ZONE_APEX_LOOKUP_TIMEOUT',
             'QUERY_LIMIT_EXCEEDED', 'UNEXPECTED_RESPONSE', 'CNAME_FOUND', 'DELEGATED_CNAME_FOUND', 'DNAME_FOUND'
@@ -3260,22 +3179,26 @@ function buildDualLogView(
         const problemCount = zoneApexLog.filter(item =>
             item.status && (item.status.startsWith('LAME_DELEGATION') || problemStatuses.has(item.status))).length;
         const apexName = findZoneApexName(zoneApexLog);
-        const zoneSummary = document.createElement('div');
-        zoneSummary.className = 'zone-apex-summary';
+        const zoneDetails = document.createElement('details');
+        zoneDetails.className = 'log-collapsible';
+        const zoneSummary = document.createElement('summary');
         const logCountText = isEnglish ? `log entries: ${zoneApexLog.length}` : `ログ ${zoneApexLog.length} 件`;
         const problemText = problemCount > 0
             ? (isEnglish ? `, ${problemCount} warning(s)/error(s)` : `、警告・エラー ${problemCount} 件`)
             : '';
         zoneSummary.textContent = `${isEnglish ? 'Zone apex' : 'ゾーン頂点'}: ${apexName || (isEnglish ? 'Undetermined' : '未判定')} (${logCountText}${problemText})`;
-        zoneBody.appendChild(zoneSummary);
-        renderZoneApexPath(zoneApexLog, apexName, zoneBody);
-        if (zoneApexQueryNames(zoneApexLog).length > 0 || zoneApexLog.some(item => !item.qname && item.status !== 'ZONE_APEX_FOUND')) {
-            const detailsLink = document.createElement('a');
-            detailsLink.className = 'log-detail-link';
-            detailsLink.href = '#zone-apex-response-details';
-            detailsLink.textContent = isEnglish ? 'View response details' : '応答詳細を見る';
-            zoneBody.appendChild(detailsLink);
-        }
+        zoneDetails.appendChild(zoneSummary);
+        renderZoneApexPath(zoneApexLog, apexName, zoneDetails);
+        const serverDetails = document.createElement('details');
+        serverDetails.className = 'log-collapsible nested';
+        const serverSummary = document.createElement('summary');
+        serverSummary.textContent = isEnglish ? `Log entries by server (${zoneApexLog.length})` : `サーバー別のログ（${zoneApexLog.length} 件）`;
+        serverDetails.appendChild(serverSummary);
+        renderLogTree(zoneApexLog, serverDetails, true);
+        if (problemCount > 0 || !apexName) serverDetails.open = true;
+        zoneDetails.appendChild(serverDetails);
+        if (problemCount > 0 || !apexName) zoneDetails.open = true;
+        zoneBody.appendChild(zoneDetails);
     } else {
         zoneBody.innerHTML = `<div class="empty-log">${isEnglish ? 'No logs to display.' : '表示するログがありません'}</div>`;
     }
