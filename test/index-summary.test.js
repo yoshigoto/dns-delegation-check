@@ -736,8 +736,8 @@ test('英語表示は切替 URL にドメインを引き継ぎ、概要と詳細
         /NS names in the parent delegation: \[ns1\.example\.com, ns2\.example\.com\].*NS names in the child response: \[ns1\.example\.com\].*Only at the parent: \[ns2\.example\.com\]/s
     );
     assert.equal(
-        context.translateDetail('host.example.com への委任 NS は見つかりませんでした。上位ゾーンを特定できた場合は、その委任状態を確認します。', 'NO_DELEGATION_FOR_QNAME'),
-        'No delegation NS records were found for host.example.com. If an ancestor zone is identified, its delegation will be checked.'
+        context.translateDetail('host.example.com はゾーン頂点ではないため、委任 NS は見つかりませんでした。上位ゾーンを特定できた場合は、その委任状態を確認します。', 'NO_DELEGATION_FOR_QNAME'),
+        'host.example.com is not a zone apex, so no delegation NS records were found. If an ancestor zone is identified, its delegation will be checked.'
     );
     for (const [detail, expected] of [
         ['サーバーから応答がありません。', 'The server did not respond.'],
@@ -1475,7 +1475,8 @@ test('ゾーン頂点探索の警告は黄色で、打ち切りや委任追跡�
     const zoneElements = collect(wrapper.children[0]);
     const traceElements = collect(wrapper.children[1]);
     const warnings = zoneElements.filter(element => element.className === 'server-status WARNING-bg status-badge');
-    assert.deepEqual(warnings.map(element => element.textContent), ['NETWORK_ERROR', 'UNEXPECTED_RESPONSE', 'NO_DELEGATION_FOR_QNAME']);
+    assert.deepEqual(warnings.map(element => element.textContent), ['NETWORK_ERROR', 'UNEXPECTED_RESPONSE']);
+    assert.ok(zoneElements.some(element => element.className === 'server-status DELEGATED-bg status-badge' && element.textContent === 'NO_DELEGATION_FOR_QNAME'));
     assert.ok(zoneElements.some(element => element.className === 'server-row WARNING-border is-root'));
     assert.ok(zoneElements.some(element => element.className === 'server-row WARNING-border '));
     assert.equal(zoneElements.filter(element => element.className === 'server-status ERROR-bg status-badge').length, 2);
@@ -1836,6 +1837,22 @@ test('ゾーン頂点探索ログは問題がなければ折りたたみ、問�
         { server: 'ns2', parent: null, status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' }
     ]);
     assert.equal(problem.open, true);
+});
+
+test('入力名がゾーン頂点でないだけなら、警告数に数えず探索ログを閉じたままにする', () => {
+    const { buildDualLogView } = loadPageWithSearch();
+    const target = createElement();
+    buildDualLogView([
+        { server: 'ns1', parent: null, status: 'NO_DELEGATION_FOR_QNAME', qname: 'www.example.com' },
+        { server: 'ns1', parent: null, status: 'ZONE_APEX_FOUND', qname: 'example.com', detail: 'ゾーン頂点を確定: example.com。' }
+    ], [], target);
+    const [zoneDetails, serverDetails] = collectElements(target.children[0].children[0])
+        .filter(element => element.className.startsWith('log-collapsible'));
+    assert.equal(zoneDetails.children[0].textContent, 'ゾーン頂点: example.com (ログ 2 件)');
+    assert.ok(!zoneDetails.open);
+    assert.ok(!serverDetails.open);
+    assert.ok(!zoneDetails.children.some(element => element.className === 'zone-apex-path' && collectElements(element)
+        .some(step => step.className.includes('problem'))));
 });
 
 test('親子照合表は glue を採用せず名前解決した NS 名の解決結果も表示する', () => {
@@ -2597,7 +2614,7 @@ test('ゾーン頂点探索ログの先頭に、名前ごとにまとめた探�
     const elements = collectElements(target);
     const steps = elements.filter(element => element.className.startsWith('path-step'));
     assert.deepEqual(steps.map(step => step.textContent), [
-        '.', 'jp 委任 (ゾーン頂点)', 'co.jp 委任なし ⚠️', 'example.co.jp 委任なし ⚠️'
+        '.', 'jp 委任 (ゾーン頂点)', 'co.jp 委任なし ⚠️', 'example.co.jp 委任なし'
     ]);
     assert.ok(steps[1].className.includes('apex'));
     assert.ok(steps[2].className.includes('problem'));
@@ -2655,8 +2672,8 @@ test('探索の流れは qname がないログでは表示せず、問題がな�
 
 test('探索の流れは応答がない名前を未判定とし、明示的な委任なしを区別する', () => {
     for (const [lang, expected] of [
-        ['ja', ['timeout.jp 未判定 ⚠️', 'limit.jp 未判定 ⚠️', 'absent.jp 委任なし ⚠️']],
-        ['en', ['timeout.jp undetermined ⚠️', 'limit.jp undetermined ⚠️', 'absent.jp not delegated ⚠️']]
+        ['ja', ['timeout.jp 未判定 ⚠️', 'limit.jp 未判定 ⚠️', 'absent.jp 委任なし']],
+        ['en', ['timeout.jp undetermined ⚠️', 'limit.jp undetermined ⚠️', 'absent.jp not delegated']]
     ]) {
         const { context } = loadPage(lang);
         const target = createElement();

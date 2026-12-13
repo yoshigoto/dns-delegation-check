@@ -920,7 +920,7 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
                 if (isLastQname) {
                     pushExplorationLog(
                         'NO_DELEGATION_FOR_QNAME',
-                        `${qname} への委任 NS は見つかりませんでした。上位ゾーンを特定できた場合は、その委任状態を確認します。`,
+                        `${qname} はゾーン頂点ではないため、委任 NS は見つかりませんでした。上位ゾーンを特定できた場合は、その委任状態を確認します。`,
                         currentNs,
                         currentParent,
                         { parentLogId: currentParentLogId }
