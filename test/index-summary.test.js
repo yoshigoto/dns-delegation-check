@@ -975,6 +975,38 @@ test('子サーバー間の NS 情報と SOA 情報の比較に、親に登録�
     }
 });
 
+test('親子同居時は親子比較不可を維持し、到達済みサーバーだけの検査結果と限界を日英で表示する', () => {
+    const comparison = {
+        status: 'NO_RRSET', queriedServerCount: 1, respondingServerCount: 1,
+        groups: [], missingServers: [{ server: '192.0.2.1' }], unavailableServers: [],
+        reachedServersOnly: true
+    };
+    const logs = [
+        { status: 'ZONE_APEX_FOUND', qname: 'example.com', detail: 'ゾーン頂点を確定: example.com。' },
+        {
+            status: 'COLOCATED_ZONE_INCOMPLETE', server: '192.0.2.1',
+            detail: '親子同居の到達済みサーバーで子ゾーンの検査は不完全です。 NS: TIMEOUT; SOA: NOERROR (AA=1)'
+        }
+    ];
+    for (const [lang, unavailable, limit, missing, incomplete] of [
+        ['ja', '親子比較不可', '到達済みサーバーのみ', 'ゾーン頂点に必須の NS がありません', '子ゾーン検査が不完全 1 台'],
+        ['en', 'Parent-child comparison unavailable', 'reached servers only', 'The required NS record is missing', 'Incomplete child-zone checks on reached servers: 1']
+    ]) {
+        const { context, elements } = loadPage(lang);
+        context.buildSummary(logs, true, null, comparison);
+        const summary = getElementText(elements.get('summary-panel'));
+        assert.ok(summary.includes(unavailable));
+        assert.ok(summary.includes(limit));
+        assert.ok(summary.includes(missing));
+        assert.ok(summary.includes(incomplete));
+        assert.ok(summary.includes('NS: TIMEOUT'));
+
+        const target = createElement();
+        context.renderChildComparison(comparison, null, target);
+        assert.ok(getElementText(target).includes(lang === 'ja' ? '他にも子サーバーが存在する可能性' : 'other child servers may exist'));
+    }
+});
+
 test('委任追跡ログでは、子のみが保持する NS のサーバーを専用の見出しの下にまとめる', () => {
     const { renderLogTree } = loadPageWithSearch();
     const target = createElement();

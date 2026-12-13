@@ -919,7 +919,10 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
             if (childNsResponse || dsConfirmsDelegation || hasSoa) {
                 parentNs = currentNs;
                 parentServerIPs = currentServerIPs;
-                lastColocatedDelegation = { zoneApex: qname, dsConfirmsDelegation, order: qnameIndex };
+                lastColocatedDelegation = {
+                    zoneApex: qname, dsConfirmsDelegation, order: qnameIndex,
+                    serverIPs: [...currentServerIPs], serverNameMap: { ...currentServerNameMap }
+                };
                 const colocatedLog = pushExplorationLog(
                     'COLOCATED_DELEGATION',
                     `${qname} は親ゾーンと同じ権威サーバーに存在する子ゾーンです。親側の referral は取得できず、親が保持する委任 NS との比較は DNS 問い合わせだけでは実施できません。${dsConfirmsDelegation ? ' DS レコードでゾーンカットを確認しました。' : childNsResponse ? ' 子ゾーンの apex NS 応答を確認しました。' : ' 子ゾーンの権威 SOA 応答を確認しました。'}`,
@@ -1164,6 +1167,60 @@ function formatQueryTimeoutDetail(type, response) {
     const attempts = response.udpAttempts > 1 ? ` (UDP 送信: ${response.udpAttempts} 回)` : '';
     const cached = response.isCached ? ' (キャッシュした結果を再利用)' : '';
     return `${prefix}${type} 問い合わせがタイムアウトしました。${attempts}${cached}`;
+}
+
+async function checkColocatedServers(zone, serverIPs, serverNameMap, dnsResponseCache, dependencies) {
+    const queryUDP = createQueryFunction(dependencies);
+    const isAuthoritative = response =>
+        !response.error && (response.rcode === undefined || response.rcode === 'NOERROR') &&
+        (response.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0;
+    const responseDescription = response => {
+        if (response.error) return `${response.error}${response.detail ? ` (${response.detail})` : ''}`;
+        const answer = (response.answers || []).map(record => `${record.type} ${record.name}`).join(', ');
+        const authority = (response.authorities || []).filter(record => record.type === 'SOA' || record.type === 'NS')
+            .map(record => `${record.type} ${record.name}`).join(', ');
+        return `${response.rcode || 'NOERROR'} (AA=${(response.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0 ? 1 : 0}${answer ? `; Answer: ${answer}` : ''}${authority ? `; Authority: ${authority}` : ''})`;
+    };
+    const usableNegativeResponse = response => !(response.authorities || []).some(record =>
+        record.type === 'NS' || (record.type === 'SOA' && normalizeDnsName(record.name) !== zone)
+    );
+
+    return Promise.all(serverIPs.map(async server => {
+        const [nsResponse, soaResponse] = await Promise.all([
+            queryUDP(zone, server, dnsResponseCache, 'NS'),
+            queryUDP(zone, server, dnsResponseCache, 'SOA')
+        ]);
+        const nsAnswers = nsResponse.answers || [];
+        const soaAnswers = soaResponse.answers || [];
+        const nsRecords = isAuthoritative(nsResponse) ? [...new Set(nsAnswers
+            .filter(record => record.type === 'NS' && normalizeDnsName(record.name) === zone)
+            .map(record => normalizeDnsName(record.data)))].sort() : [];
+        const soaRecord = isAuthoritative(soaResponse) && soaAnswers.find(record =>
+            record.type === 'SOA' && normalizeDnsName(record.name) === zone
+        );
+        const missingNs = !!soaRecord && isAuthoritative(nsResponse) &&
+            nsAnswers.length === 0 && usableNegativeResponse(nsResponse);
+        const missingSoa = nsRecords.length > 0 && isAuthoritative(soaResponse) &&
+            soaAnswers.length === 0 && usableNegativeResponse(soaResponse);
+        const nsRrset = nsRecords.length > 0 ? nsRecords : missingNs ? [] : null;
+        const soaMatch = soaRecord
+            ? { success: true, zone, owner: zone, ownerMatch: true, record: getSoaRecordData(soaRecord) }
+            : {
+                success: false, zone, record: null,
+                ...(missingSoa ? { authoritative: true, soaPresent: false } : {}),
+                failure: missingSoa
+                    ? { status: 'LAME_DELEGATION_NO_AUTHORITY_SOA', detail: '対象ゾーンの権威 SOA 応答がありません。' }
+                    : { status: 'COLOCATED_ZONE_INCOMPLETE', detail: `SOA: ${responseDescription(soaResponse)}` }
+            };
+        const incomplete = nsRrset === null || (!soaRecord && !missingSoa);
+        return {
+            server, serverName: serverNameMap[server] || '', parent: null,
+            status: incomplete ? 'COLOCATED_ZONE_INCOMPLETE' : 'COLOCATED_ZONE_CHECK',
+            detail: `親子同居の到達済みサーバーで子ゾーンの検査${incomplete ? 'は不完全です。' : 'を行いました。'} NS: ${responseDescription(nsResponse)}; SOA: ${responseDescription(soaResponse)}`,
+            nsMatch: null, glueMatches: null, childNsRrset: nsRrset, soaMatch,
+            ...(nsResponse.retryWithoutEdns || soaResponse.retryWithoutEdns ? { ednsFallback: true } : {})
+        };
+    }));
 }
 
 async function traceDomain(zoneName, servers, dnsResponseCache, parentIP = null, currentDepth = 1, expectedNSList = [], parentGlueMap = {}, dependencies = {}, serverNameMap = {}, currentZone = '', visitedServerIPs = []) {
@@ -1602,6 +1659,10 @@ async function handleTrace(req, res, dnsDependencies) {
                 nsMatch: null,
                 glueMatches: null
             }];
+            traceLog.push(...await checkColocatedServers(
+                zoneApexInfo.zoneApex, zoneApexInfo.colocatedDelegation.serverIPs,
+                zoneApexInfo.colocatedDelegation.serverNameMap, dnsResponseCache, traceDependencies
+            ));
         }
 
         let childOnlyNs = [];
@@ -1629,6 +1690,23 @@ async function handleTrace(req, res, dnsDependencies) {
         }
         const childNsComparison = summarizeChildNsRrsets(traceLog, childOnlyNs, invalidNsNames);
         const childSoaComparison = summarizeChildSoa(traceLog);
+        if (zoneApexInfo.parentDelegationUnavailable) {
+            for (const comparison of [childNsComparison, childSoaComparison]) {
+                if (!comparison) continue;
+                comparison.reachedServersOnly = true;
+                if (comparison.status === 'MATCH') comparison.status = 'INCOMPLETE';
+                if (comparison.status === 'MISMATCH') comparison.status = 'MISMATCH_INCOMPLETE';
+            }
+            for (const log of getChildServerLogs(traceLog)) {
+                if (log.childNsInfo) log.childNsInfo.comparisonStatus = childNsComparison.status;
+                if (log.soaMatch?.comparisonStatus && childSoaComparison) {
+                    log.soaMatch.comparisonStatus = childSoaComparison.status;
+                    if (['INCOMPLETE', 'MISMATCH_INCOMPLETE'].includes(childSoaComparison.status)) {
+                        log.soaMatch.success = false;
+                    }
+                }
+            }
+        }
         for (const log of traceLog) delete log.childNsRrset;
 
         res.json({
