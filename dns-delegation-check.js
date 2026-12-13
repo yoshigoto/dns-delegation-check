@@ -754,6 +754,44 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
         return false;
     };
 
+    const queryExplorationNs = async (qname, parent, parentLogId) => {
+        const responses = await Promise.all(currentServerIPs.map(async serverIp => ({
+            serverIp, res: await queryUDP(qname, serverIp, dnsResponseCache, 'NS')
+        })));
+        const results = [];
+        for (const { serverIp, res } of responses) {
+            if (logExplorationError(res, qname, 'NS', serverIp, parent, parentLogId)) continue;
+            const answers = res.answers || [];
+            const authorities = res.authorities || [];
+            const isAuthoritative = (res.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0;
+            const validNsRecords = authorities.filter(r => r.type === 'NS' && isValidReferral(
+                r.name, currentZone, qname, { queryNamePolicy: 'exact', requireBelowServerZone: false }
+            ));
+            const hasApexNs = isAuthoritative && answers.some(r => r.type === 'NS' && normalizeDnsName(r.name) === qname);
+            const cnameRecord = answers.find(r => r.type === 'CNAME' && normalizeDnsName(r.name) === qname)
+                || answers.find(r => r.type === 'CNAME');
+            const dnameRecord = answers.find(r => r.type === 'DNAME');
+            results.push({ serverIp, res, answers, isAuthoritative, validNsRecords, hasApexNs, cnameRecord, dnameRecord });
+        }
+
+        // 同じ探索段階の別サーバーが NS を返した場合も、応答の並び順に依存せず NS を優先する。
+        // DNAME を含む応答の CNAME は DNAME から合成されたものなので、NS があっても DNAME として扱う。
+        const hasNs = results.some(result => result.validNsRecords.length || result.hasApexNs);
+        if (hasNs) {
+            for (const { serverIp, cnameRecord, dnameRecord } of results) {
+                if (!cnameRecord || dnameRecord) continue;
+                const cnameOwner = normalizeDnsName(cnameRecord.name);
+                const cnameTarget = normalizeDnsName(cnameRecord.data);
+                pushExplorationLog(
+                    'CNAME_WITH_NS',
+                    `CNAME (${cnameOwner} -> ${cnameTarget}) を検出しました。${qname} の NS を優先し、CNAME の参照先は追跡せずに検査を続けます。 (${serverIp})`,
+                    currentNs, parent, { parentLogId, cnameOwner, cnameTarget }
+                );
+            }
+        }
+        return { serverResponses: responses, results, hasNs };
+    };
+
     const minimizedQnames = getMinimizedQnames(domainName);
     let qnameIndex = 0;
     let parentDelegationUnavailable = false;
@@ -769,23 +807,10 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
         let decisiveResponse = false;
         const authoritativeResponses = [];
         const referralResponses = [];
-        const serverResponses = await Promise.all(currentServerIPs.map(async (serverIp) => ({
-            serverIp,
-            res: await queryUDP(qname, serverIp, dnsResponseCache, 'NS')
-        })));
-
-        for (const { serverIp, res } of serverResponses) {
-            if (logExplorationError(res, qname, 'NS', serverIp, currentParent, currentParentLogId)) continue;
-
-            const isAuthoritative = (res.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0;
-            const answers = res.answers || [];
-            const authorities = res.authorities || [];
-
-            const cnameRecord = answers.find(r =>
-                r.type === 'CNAME' && normalizeDnsName(r.name) === qname
-            ) || answers.find(r => r.type === 'CNAME');
-            const dnameRecord = answers.find(r => r.type === 'DNAME');
-            if (cnameRecord || dnameRecord) {
+        const { serverResponses, results, hasNs } = await queryExplorationNs(qname, currentParent, currentParentLogId);
+        for (const { serverIp, res, answers, isAuthoritative, validNsRecords, hasApexNs, cnameRecord, dnameRecord } of results) {
+            const continueWithNs = cnameRecord && !dnameRecord && hasNs;
+            if (!continueWithNs && (cnameRecord || dnameRecord)) {
                 if (decisiveResponse) continue;
                 const detail = cnameRecord
                     ? `入力名は CNAME (${normalizeDnsName(cnameRecord.name)} -> ${normalizeDnsName(cnameRecord.data)}) です。CNAME の参照先は追跡せず、委任の検査を終了します。 (${serverIp})`
@@ -805,9 +830,6 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
                 continue;
             }
 
-            const validNsRecords = authorities.filter(r => r.type === 'NS' && isValidReferral(
-                r.name, currentZone, qname, { queryNamePolicy: 'exact', requireBelowServerZone: false }
-            ));
             if (validNsRecords.length > 0) {
                 const referralResponse = { nsRecords: validNsRecords, additionals: res.additionals || [], serverIp, nextZone: qname };
                 referralResponses.push(referralResponse);
@@ -818,7 +840,8 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
                 continue;
             }
 
-            const addressRecord = answers.find(record =>
+            if (cnameRecord && !hasApexNs) continue;
+            const addressRecord = !cnameRecord && answers.find(record =>
                 (record.type === 'A' || record.type === 'AAAA') && normalizeDnsName(record.name) === qname
             );
             if (addressRecord) {
@@ -837,7 +860,7 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
 
             if (isAuthoritative) {
                 if (decisiveResponse) continue;
-                authoritativeResponses.push({ serverIp, answers, authorities });
+                authoritativeResponses.push({ serverIp, hasApexNs });
                 pushExplorationLog('AUTHORITATIVE_NO_DELEGATION', `${qname} に対して ${currentNs} は権威応答を返し、下位ゾーンへの委任はありません。 (${serverIp})`, currentNs, currentParent, { parentLogId: currentParentLogId });
                 continue;
             }
@@ -847,9 +870,7 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
 
         if (zoneApex || hasCnameOrDname || hasNoDelegationForQname) break;
         if (!delegation) {
-            const childNsResponse = authoritativeResponses.find(({ answers }) =>
-                answers.some(record => record.type === 'NS' && normalizeDnsName(record.name) === qname)
-            );
+            const childNsResponse = authoritativeResponses.find(response => response.hasApexNs);
             let dsConfirmsDelegation = false;
 
             if (!childNsResponse) {
@@ -1041,20 +1062,11 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
 
         // 最終入力名への委任がある場合は、委任先で CNAME/DNAME か確認する。
         if (qnameIndex >= minimizedQnames.length) {
-            const childResponses = await Promise.all(currentServerIPs.map(async nextServerIp => ({
-                serverIp: nextServerIp,
-                response: await queryUDP(qname, nextServerIp, dnsResponseCache, 'NS')
-            })));
-            for (const { serverIp, response: childResponse } of childResponses) {
-                if (logExplorationError(childResponse, qname, 'NS', serverIp, currentNs, delegationLog.id)) continue;
+            const childResponses = await queryExplorationNs(qname, currentNs, delegationLog.id);
+            for (const { serverIp, cnameRecord: childCnameRecord, dnameRecord: childDnameRecord } of childResponses.results) {
                 if (hasCnameOrDname) continue;
-
-                const childAnswers = childResponse.answers || [];
-                const delegatedCnameRecord = childAnswers.find(record =>
-                    record.type === 'CNAME' && normalizeDnsName(record.name) === qname
-                );
-                const childCnameRecord = delegatedCnameRecord || childAnswers.find(record => record.type === 'CNAME');
-                const childDnameRecord = (childResponse.answers || []).find(record => record.type === 'DNAME');
+                if (childCnameRecord && !childDnameRecord && childResponses.hasNs) continue;
+                const delegatedCnameRecord = childCnameRecord && normalizeDnsName(childCnameRecord.name) === qname;
                 if (childCnameRecord || childDnameRecord) {
                     const detail = delegatedCnameRecord
                         ? `委任先で入力名の CNAME (${qname} -> ${normalizeDnsName(childCnameRecord.data)}) を検出しました。親にはこの名前への委任があります。正常なゾーン頂点では CNAME は SOA・NS と共存できません。ゾーン設定または委任先の応答を確認してください。CNAME の参照先は追跡せず、委任の検査を終了します。 (${serverIp})`
@@ -1307,8 +1319,9 @@ async function traceDomain(zoneName, servers, dnsResponseCache, parentIP = null,
         const answers = res.answers || [];
         const authorities = res.authorities || [];
         const additionals = res.additionals || [];
+        const parentHasCname = currentDepth === 1 && answers.some(record => record.type === 'CNAME');
         const nsRecords = authorities.filter(r => r.type === 'NS' && isValidReferral(
-            r.name, currentZone, zoneName, { queryNamePolicy: 'related', requireBelowServerZone: false }
+            r.name, currentZone, zoneName, { queryNamePolicy: parentHasCname ? 'exact' : 'related', requireBelowServerZone: false }
         ));
         if (currentDepth === 1) {
             logEntry.glueInfo = buildGlueInfo(additionals, nsRecords, currentZone, serverIp, logEntry.serverName);
@@ -1323,7 +1336,7 @@ async function traceDomain(zoneName, servers, dnsResponseCache, parentIP = null,
             return pushLogEntry();
         }
 
-        if (isAuthoritative && answers.length > 0) {
+        if (isAuthoritative && answers.length > 0 && !(parentHasCname && nsRecords.length > 0)) {
             logEntry.status = 'SUCCESS';
             const apex = normalizeDnsName(zoneName);
             const childNsRrset = [...new Set(answers
