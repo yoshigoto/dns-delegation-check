@@ -335,7 +335,7 @@ function isIpAddressLikeNsName(nsName) {
 
 // 子の権威サーバーが返した NS のうち、親の委任にない NS 名のサーバーにも NS と SOA を問い合わせる。
 // IP アドレス形式の NS 名は RFC 違反なので問い合わせず、委任追跡ログに違反として残す。
-async function traceChildOnlyServers(zoneApex, traceLog, parentNsComparison, dnsResponseCache, dependencies) {
+async function traceChildOnlyServers(zoneApex, traceLog, parentNsComparison, dnsResponseCache, dependencies, allowAdditionalServers = true) {
     const childLogs = getChildServerLogs(traceLog);
     const parentNsNames = new Set([
         ...(parentNsComparison?.groups || []).flatMap(group => group.nsNames),
@@ -352,11 +352,11 @@ async function traceChildOnlyServers(zoneApex, traceLog, parentNsComparison, dns
         detail: `子の権威サーバーが返した NS レコードの値 (${nsName}) が IP アドレスの形式です。NS レコードにはホスト名を指定する必要があるため RFC 違反です。問い合わせ対象から除外しました。`,
         nsMatch: null,
         glueMatches: null,
-        childOnly: true
+        childOnly: parentNsNames.size > 0
     }));
     const childOnlyNames = childNsNames
         .filter(nsName => !parentNsNames.has(nsName) && !invalidNsNames.includes(nsName));
-    if (parentNsNames.size === 0 || childOnlyNames.length === 0) {
+    if (!allowAdditionalServers || parentNsNames.size === 0 || childOnlyNames.length === 0) {
         return { logs: invalidLogs, childOnlyNs: [], invalidNsNames };
     }
 
@@ -1667,9 +1667,10 @@ async function handleTrace(req, res, dnsDependencies) {
 
         let childOnlyNs = [];
         let invalidNsNames = [];
-        if (!zoneApexInfo.timedOut && zoneApexInfo.zoneApex !== '' && !zoneApexInfo.parentDelegationUnavailable) {
+        if (!zoneApexInfo.timedOut && zoneApexInfo.zoneApex !== '') {
             const childOnly = await traceChildOnlyServers(
-                zoneApexInfo.zoneApex, traceLog, zoneApexInfo.parentNsComparison, dnsResponseCache, traceDependencies
+                zoneApexInfo.zoneApex, traceLog, zoneApexInfo.parentNsComparison, dnsResponseCache, traceDependencies,
+                !zoneApexInfo.parentDelegationUnavailable
             );
             childOnlyNs = childOnly.childOnlyNs;
             invalidNsNames = childOnly.invalidNsNames;
@@ -1694,17 +1695,10 @@ async function handleTrace(req, res, dnsDependencies) {
             for (const comparison of [childNsComparison, childSoaComparison]) {
                 if (!comparison) continue;
                 comparison.reachedServersOnly = true;
-                if (comparison.status === 'MATCH') comparison.status = 'INCOMPLETE';
-                if (comparison.status === 'MISMATCH') comparison.status = 'MISMATCH_INCOMPLETE';
             }
             for (const log of getChildServerLogs(traceLog)) {
-                if (log.childNsInfo) log.childNsInfo.comparisonStatus = childNsComparison.status;
-                if (log.soaMatch?.comparisonStatus && childSoaComparison) {
-                    log.soaMatch.comparisonStatus = childSoaComparison.status;
-                    if (['INCOMPLETE', 'MISMATCH_INCOMPLETE'].includes(childSoaComparison.status)) {
-                        log.soaMatch.success = false;
-                    }
-                }
+                if (log.childNsInfo) log.childNsInfo.reachedServersOnly = true;
+                if (log.soaMatch) log.soaMatch.reachedServersOnly = true;
             }
         }
         for (const log of traceLog) delete log.childNsRrset;

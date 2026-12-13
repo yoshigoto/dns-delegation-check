@@ -952,6 +952,12 @@ function translateSoaFailureDetail(detail) {
         .replace(/\((\d+) 回送信\)/, '($1 attempts)');
 }
 
+function reachedServersScope(comparison) {
+    return comparison?.reachedServersOnly
+        ? (isEnglish ? ' (reached servers only)' : '（到達済みサーバーのみ）')
+        : '';
+}
+
 function buildSoaMatchText(soaMatch) {
     const cachedNote = soaMatch.cached ? (isEnglish ? ' (cached)' : ' (キャッシュ再利用)') : '';
     if (soaMatch.failure) {
@@ -1002,6 +1008,9 @@ function buildSoaMatchText(soaMatch) {
         lines.push(isEnglish
             ? `⚠️ SOA data (including serial numbers and TTLs) could not be compared across all authoritative servers. Reason: Only ${compared} of ${total} servers returned comparable SOA data.`
             : `⚠️ SOA 内容（シリアル番号と TTL を含む）を権威サーバー全台で比較できません。理由：比較可能な応答は ${compared}/${total} 台のみ。`);
+    }
+    if (soaMatch.reachedServersOnly && status) {
+        lines.push(isEnglish ? 'ℹ️ Comparison covers reached servers only.' : 'ℹ️ 比較対象は到達済みサーバーのみです。');
     }
     return lines.join('\n');
 }
@@ -1454,8 +1463,7 @@ function buildSummary(
         },
         {
             label: isEnglish ? 'NS names across child authoritative servers' : '子の権威サーバー間の NS 名',
-            value: childNsComparisonText + (childNsComparison?.reachedServersOnly
-                ? (isEnglish ? ' (reached servers only)' : '（到達済みサーバーのみ）') : ''),
+            value: childNsComparisonText + reachedServersScope(childNsComparison),
             tone: childNsMismatch || childNsComparisonNeedsReview
                 ? 'warning' : childNsComparison?.status === 'MATCH' ? 'success' : 'info',
             target: 'child-ns-soa-comparison'
@@ -1486,8 +1494,7 @@ function buildSummary(
         },
         {
             label: isEnglish ? 'SOA data across child servers (including serial numbers and TTLs)' : '子サーバー間の権威 SOA 内容（シリアル番号と TTL を含む）',
-            value: soaComparisonText + (childNsComparison?.reachedServersOnly
-                ? (isEnglish ? ' (reached servers only)' : '（到達済みサーバーのみ）') : ''),
+            value: soaComparisonText + reachedServersScope(childNsComparison),
             tone: soaMismatch || soaComparisonIncomplete
                 ? 'warning' : soaComparisonStatuses.has('MATCH') ? 'success' : 'info',
             target: 'child-ns-soa-comparison'
@@ -2099,7 +2106,8 @@ function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison
             }
 
             if (node.childNsInfo && Array.isArray(node.childNsInfo.nsRrset)) {
-                const childNsLabel = isEnglish ? 'Child authoritative NS RRset' : '子の権威 NS RRset';
+                const childNsLabel = (isEnglish ? 'Child authoritative NS RRset' : '子の権威 NS RRset')
+                    + reachedServersScope(node.childNsInfo);
                 const childNsMatches = node.childNsInfo.comparisonStatus === 'MATCH';
                 if (childNsMatches && childNsMatchShown) {
                     chips.push(createCheckChip(childNsLabel, true, null, {
@@ -2183,7 +2191,8 @@ function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison
 
             if (node.soaMatch) {
                 const serial = node.soaMatch.record?.serial;
-                const soaLabel = isEnglish ? 'Authoritative SOA response (AA flag)' : 'SOA の権威応答（AA フラグ）';
+                const soaLabel = (isEnglish ? 'Authoritative SOA response (AA flag)' : 'SOA の権威応答（AA フラグ）')
+                    + reachedServersScope(node.soaMatch);
                 const soaSerial = node.soaMatch.success && serial != null ? `${isEnglish ? 'serial' : 'シリアル番号'} ${serial}` : '';
                 // 全サーバーで SOA が同一なら、同じ内容を繰り返さず最初の 1 件だけ展開する
                 const soaKey = `${node.soaMatch.zone}|${JSON.stringify(node.soaMatch.record)}`;
@@ -2480,7 +2489,7 @@ function childNsRrsetComparisonSummary(comparison) {
             ? 'No authoritative NS RRset was found in the child responses.'
             : '子サーバーの応答に権威 NS RRset がありませんでした。'
     };
-    return summaryText[comparison.status] || summaryText.NO_RRSET;
+    return (summaryText[comparison.status] || summaryText.NO_RRSET) + reachedServersScope(comparison);
 }
 
 function renderChildNsRrsetResult(comparison, target) {
@@ -2584,7 +2593,7 @@ function renderChildSoaComparison(comparison, target) {
             : `SOA を確認できた子サーバーが1台以下のため、サーバー間の比較はできません（SOA を取得できたのは ${responseCount} 台）。`
     };
     const summary = document.createElement('p');
-    summary.textContent = summaryText[comparison.status] || summaryText.INCOMPLETE;
+    summary.textContent = (summaryText[comparison.status] || summaryText.INCOMPLETE) + reachedServersScope(comparison);
     box.appendChild(summary);
 
     const received = isEnglish ? 'SOA received' : 'SOA 取得済み';
@@ -2646,7 +2655,8 @@ function renderChildComparison(childNsComparison, childSoaComparison, target, tr
 }
 
 function isChildServerDiagnostic(item) {
-    return item.childOnly === true || item.parent != null || item.nsMatch || item.lameDelegation ||
+    return item.childOnly === true || item.status === 'LAME_DELEGATION_INVALID_NS_NAME' ||
+        item.parent != null || item.nsMatch || item.lameDelegation ||
         item.tcpCheck || item.soaMatch?.zone || (item.glueMatches || []).length > 0;
 }
 

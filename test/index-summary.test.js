@@ -1007,6 +1007,78 @@ test('親子同居時は親子比較不可を維持し、到達済みサーバ�
     }
 });
 
+test('親子同居の一致・不一致・応答不足は到達済み範囲の結果として日英で表示する', () => {
+    for (const [lang, scope, messages] of [
+        ['ja', '到達済みサーバーのみ', {
+            MATCH: ['一致（2/2 台応答）', '一致しました'],
+            MISMATCH: ['不一致', '一致しません'],
+            INCOMPLETE: ['比較不完全', '取得できなかった'],
+            MISMATCH_INCOMPLETE: ['不一致・一部', '取得できませんでした']
+        }],
+        ['en', 'reached servers only', {
+            MATCH: ['Match (2/2 responded)', 'match across child servers'],
+            MISMATCH: ['Mismatch', 'differ across child servers'],
+            INCOMPLETE: ['Incomplete', 'unavailable from some'],
+            MISMATCH_INCOMPLETE: ['Mismatch; some', 'unavailable from some']
+        }]
+    ]) {
+        for (const status of ['MATCH', 'MISMATCH', 'INCOMPLETE', 'MISMATCH_INCOMPLETE']) {
+            const { context, elements } = loadPage(lang);
+            const comparison = {
+                status, queriedServerCount: 2, respondingServerCount: status === 'INCOMPLETE' ? 1 : 2,
+                groups: [{ nsNames: ['ns.example.com'], servers: [] }],
+                missingServers: [], unavailableServers: [], differingNsNames: [], reachedServersOnly: true
+            };
+            const soaComparison = { ...comparison, groups: [] };
+            const log = {
+                server: '192.0.2.1', parent: null, status: 'COLOCATED_ZONE_CHECK', detail: '',
+                childNsInfo: { nsRrset: ['ns.example.com'], comparisonStatus: status, reachedServersOnly: true },
+                soaMatch: {
+                    success: status === 'MATCH', zone: 'example.com', record: { serial: 1 },
+                    comparisonStatus: status, comparedCount: comparison.respondingServerCount,
+                    totalCount: 2, reachedServersOnly: true
+                }
+            };
+            context.buildSummary([{ status: 'ZONE_APEX_FOUND', qname: 'example.com' }, log], true, null, comparison);
+            const summary = getElementText(elements.get('summary-panel'));
+            assert.ok(summary.includes(messages[status][0]), `${lang} ${status} summary`);
+            assert.ok(summary.includes(scope), `${lang} ${status} summary scope`);
+            if (status === 'MATCH') assert.ok(!summary.includes(lang === 'ja' ? '比較不完全' : 'Incomplete'));
+
+            const panel = createElement();
+            context.renderChildComparison(comparison, soaComparison, panel);
+            const panelText = getElementText(panel);
+            assert.ok(panelText.includes(messages[status][1]), `${lang} ${status} panel`);
+            assert.ok(panelText.includes(scope), `${lang} ${status} panel scope`);
+
+            const tree = createElement();
+            context.renderLogTree([log], tree, false, comparison);
+            const treeText = getElementText(tree);
+            assert.ok(treeText.includes(scope), `${lang} ${status} log scope`);
+            assert.ok(context.buildSoaMatchText(log.soaMatch).includes(
+                lang === 'ja' ? '比較対象は到達済みサーバーのみ' : 'Comparison covers reached servers only'
+            ));
+        }
+    }
+});
+
+test('親子同居で検出した IP 形式 NS は親子比較を仮定せず診断に表示する', () => {
+    for (const [lang, expected] of [['ja', 'RFC 違反: IP アドレス形式の NS 名'], ['en', 'RFC violation: NS name in IP address format']]) {
+        const { context } = loadPage(lang);
+        const target = createElement();
+        context.buildDualLogView([], [
+            { server: '192.0.2.50', parent: null, status: 'LAME_DELEGATION_INVALID_NS_NAME', detail: 'x', childOnly: false }
+        ], target);
+        const text = getElementText(target);
+        assert.ok(text.includes(expected));
+        assert.ok(!text.includes(lang === 'ja' ? '子のみが保持する NS 情報' : 'NS information held only by the child'));
+        const elements = collectElements(target);
+        const link = elements.find(element => element.className === 'log-detail-link');
+        assert.ok(link);
+        assert.ok(elements.some(element => `#${element.id}` === link.href));
+    }
+});
+
 test('委任追跡ログでは、子のみが保持する NS のサーバーを専用の見出しの下にまとめる', () => {
     const { renderLogTree } = loadPageWithSearch();
     const target = createElement();
