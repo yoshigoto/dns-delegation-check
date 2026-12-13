@@ -1285,10 +1285,10 @@ function buildSummary(
     );
     const cnameCoexistsWithSoa = apexCnames.some(cname =>
         cname.cnameWithSoa || logData.some(item =>
-            item.server === cname.serverIp &&
+            cname.serverIp && item.server === cname.serverIp &&
             item.soaMatch?.record &&
             item.soaMatch.ownerMatch === true &&
-            normalizeUserDomain(item.soaMatch.zone || '') === apexNameNormalized
+            normalizeUserDomain(item.soaMatch.zone || '') === normalizeUserDomain(cname.cnameOwner || '')
         )
     );
     const rfcViolations = [];

@@ -811,7 +811,8 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
             `CNAME (${cnameOwner} -> ${cnameTarget}) を検出しました。参照先は追跡せず、探索を続けます。 (${serverIp})`,
             currentNs, parent, {
                 parentLogId, cnameOwner, cnameTarget, serverIp,
-                cnameWithNs: hasApexNs, cnameWithSoa: hasApexSoa
+                cnameWithNs: cnameOwner === currentQname && hasApexNs,
+                cnameWithSoa: cnameOwner === currentQname && hasApexSoa
             }
         );
     };

@@ -486,6 +486,29 @@ test('ゾーン頂点の CNAME 共存と必須レコードの欠落を所見と�
     assert.match(missingViolations, /ゾーン頂点に必須の NS がありません.*RFC 1034 §4\.2\.1/);
 });
 
+test('CNAME と SOA の共存はサーバーと所有者名の両方が一致する場合のみ表示する', () => {
+    const render = (soaServer, soaZone) => {
+        const { buildSummary, summaryPanel } = loadBuildSummary();
+        buildSummary([
+            { status: 'FOLLOW_DELEGATION', qname: 'example.com' },
+            {
+                status: 'CNAME_OBSERVED', qname: 'example.com', cnameOwner: 'example.com',
+                serverIp: '192.0.2.1', cnameWithSoa: false
+            },
+            { status: 'ZONE_APEX_FOUND', qname: 'child.example.com', detail: 'ゾーン頂点を確定: child.example.com。' },
+            {
+                status: 'SUCCESS', server: soaServer,
+                soaMatch: { zone: soaZone, ownerMatch: true, record: { owner: soaZone } }
+            }
+        ]);
+        return getElementText(summaryPanel);
+    };
+
+    assert.doesNotMatch(render('192.0.2.1', 'child.example.com'), /CNAME と SOA が共存/);
+    assert.doesNotMatch(render('192.0.2.2', 'example.com'), /CNAME と SOA が共存/);
+    assert.match(render('192.0.2.1', 'EXAMPLE.COM.'), /CNAME と SOA が共存/);
+});
+
 test('上位ゾーンを検査するとき、ホスト名や別の所有者の CNAME を頂点の違反としない', () => {
     const { buildSummary, summaryPanel } = loadBuildSummary();
     buildSummary([
