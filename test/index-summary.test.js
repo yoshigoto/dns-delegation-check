@@ -179,7 +179,13 @@ test('入力名が CNAME の場合は先頭ラベルを一つ削って再試行�
                 success: true,
                 zoneApexLog: isInitial
                     ? [
-                        { status: 'FOLLOW_DELEGATION', qname: 'example.com' },
+                        {
+                            status: 'FOLLOW_DELEGATION', qname: 'example.com', server: 'ns.parent',
+                            nsResolutionWarning: { names: ['ns.failed.example'] },
+                            nsAddressResolutions: [
+                                { nsName: 'ns.failed.example', status: 'FAILED', resolvedIps: [], referralServer: '192.0.2.53' }
+                            ]
+                        },
                         {
                             status: 'NETWORK_ERROR', qname: 'www.example.com', server: 'ns.failed',
                             detail: 'ゾーン頂点探索中のエラー (192.0.2.1, qname: www.example.com, qtype: NS): TIMEOUT'
@@ -198,11 +204,13 @@ test('入力名が CNAME の場合は先頭ラベルを一つ削って再試行�
     assert.deepEqual(submittedDomains, ['www.example.com', 'example.com']);
     assert.match(getElementText(summaryPanel), /www\.example\.com -> alias\.example\.net/);
     assert.match(getElementText(summaryPanel), /www\.example\.com の先頭ラベルを削除し、example\.com を再試行しました/);
-    assert.match(getElementText(summaryPanel), /初回調査で警告・エラーを 1 件記録/);
+    assert.match(getElementText(summaryPanel), /初回調査で警告・エラーを 2 件記録/);
     const initialLog = resultContainer.children.find(element => getElementText(element).includes('初回調査ログ: www.example.com'));
     assert.ok(initialLog);
     assert.match(getElementText(initialLog), /NETWORK_ERROR[\s\S]*ns\.failed[\s\S]*TIMEOUT/);
     assert.match(getElementText(initialLog), /CNAME_FOUND[\s\S]*www\.example\.com -> alias\.example\.net/);
+    assert.match(getElementText(initialLog), /委任先 NS の名前解決に失敗しました: ns\.failed\.example/);
+    assert.match(getElementText(initialLog), /名前解決の状態: FAILED/);
 });
 
 test('再試行先も CNAME の場合は再度ラベルを削らず両方の結果を表示する', async () => {
@@ -258,6 +266,51 @@ test('初回調査の通信エラーとログを英語でも表示する', () =>
     assert.match(getElementText(elements.get('summary-panel')), /initial investigation recorded 1 warning/);
     assert.match(getElementText(result), /Initial investigation log: www\.example\.com/);
     assert.match(getElementText(result), /Zone apex discovery error \(TIMEOUT\)/);
+});
+
+test('再試行後も初回調査の NS 名前解決の失敗と詳細を日英で表示する', () => {
+    for (const [lang, warning, heading, resolution, source] of [
+        ['ja', /初回調査で警告・エラーを 1 件記録/, /委任先 NS の名前解決に失敗しました: ns\.failed\.example/, /名前解決の状態: NXDOMAIN/, /委任元: 192\.0\.2\.53/],
+        ['en', /initial investigation recorded 1 warning/, /Could not resolve delegated name server\(s\): ns\.failed\.example/, /Resolution status: NXDOMAIN/, /Delegation from: 192\.0\.2\.53/]
+    ]) {
+        const { context, elements } = loadPage(lang);
+        const result = createElement();
+        const cnameEntry = {
+            status: 'CNAME_FOUND', cnameOwner: 'www.example.com', cnameTarget: 'alias.example.net',
+            detail: '入力名は CNAME (www.example.com -> alias.example.net) です。'
+        };
+        const initialZoneApexLog = [{
+            status: 'FOLLOW_DELEGATION', qname: 'example.com', server: 'ns.parent',
+            nsResolutionWarning: { names: ['ns.failed.example'] },
+            nsAddressResolutions: [
+                { nsName: 'ns.failed.example', status: 'NXDOMAIN', resolvedIps: [], referralServer: '192.0.2.53' },
+                { nsName: 'ns.alias.example', status: 'CNAME', canonicalName: 'ns.target.example', resolvedIps: ['192.0.2.1'] }
+            ]
+        }, cnameEntry];
+        const retryLog = [{
+            status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。',
+            nsAddressResolutions: [{ nsName: 'ns.retry.example', status: 'FAILED', resolvedIps: [] }]
+        }];
+        context.buildDualLogView(retryLog, [], result, false, null, null, null, null, {
+            originalName: 'www.example.com', retriedName: 'example.com', cnameEntry,
+            initialZoneApexLog, initialTraceLog: []
+        });
+
+        assert.match(getElementText(elements.get('summary-panel')), warning);
+        const initial = result.children.find(element => getElementText(element).includes(
+            lang === 'ja' ? '初回調査ログ: www.example.com' : 'Initial investigation log: www.example.com'
+        ));
+        const initialText = getElementText(initial);
+        assert.match(initialText, heading);
+        assert.match(initialText, resolution);
+        assert.match(initialText, source);
+        assert.match(initialText, /ns\.alias\.example/);
+        assert.match(initialText, /CNAME → ns\.target\.example \(192\.0\.2\.1\)/);
+        const ids = collectElements(result).map(element => element.id).filter(Boolean);
+        assert.ok(ids.includes('initial-parent-ns-resolution-zone-0'));
+        assert.ok(ids.includes('parent-ns-resolution-zone-0'));
+        assert.equal(new Set(ids).size, ids.length);
+    }
 });
 
 test('入力名以外の CNAME 探索ログでは再試行しない', async () => {

@@ -1493,7 +1493,11 @@ function buildSummary(
     }));
     if (cnameRetryInfo) {
         const initialProblems = [...(cnameRetryInfo.initialZoneApexLog || []), ...(cnameRetryInfo.initialTraceLog || [])]
-            .filter(item => item.status && (item.status.startsWith('LAME_DELEGATION') || findingStatuses.has(item.status)));
+            .filter(item =>
+                (item.status && (item.status.startsWith('LAME_DELEGATION') || findingStatuses.has(item.status))) ||
+                hasPartialNsResolutionWarning(item) ||
+                (item.nsAddressResolutions || []).some(resolution => nsResolutionDetail(resolution))
+            );
         findings.unshift(
             {
                 status: cnameRetryInfo.cnameEntry.status,
@@ -2693,10 +2697,10 @@ function renderReferralSelectionDetails(zoneApexLog, traceLog, target) {
     });
 }
 
-function renderNsResolutionDetails(zoneApexLog, traceLog, target) {
+function renderNsResolutionDetails(zoneApexLog, traceLog, target, idPrefix = '') {
     const entries = [
-        ...zoneApexLog.map((item, index) => ({ item, id: `parent-ns-resolution-zone-${index}` })),
-        ...traceLog.map((item, index) => ({ item, id: `parent-ns-resolution-trace-${index}` }))
+        ...zoneApexLog.map((item, index) => ({ item, id: `${idPrefix}parent-ns-resolution-zone-${index}` })),
+        ...traceLog.map((item, index) => ({ item, id: `${idPrefix}parent-ns-resolution-trace-${index}` }))
     ].filter(({ item }) =>
         (item.nsAddressResolutions && item.nsAddressResolutions.length > 0) ||
         (item.nsResolutionWarning?.names && item.nsResolutionWarning.names.length > 0)
@@ -2705,7 +2709,7 @@ function renderNsResolutionDetails(zoneApexLog, traceLog, target) {
 
     const title = document.createElement('h3');
     title.className = 'response-subsection-title';
-    title.id = 'parent-ns-resolution-details';
+    title.id = `${idPrefix}parent-ns-resolution-details`;
     title.textContent = isEnglish ? 'Delegated name server resolution details' : '委任先 NS の名前解決詳細';
     target.appendChild(title);
 
@@ -3548,6 +3552,7 @@ function buildDualLogView(
             });
             body.appendChild(list);
         }
+        renderNsResolutionDetails(cnameRetryInfo.initialZoneApexLog, cnameRetryInfo.initialTraceLog, body, 'initial-');
         panel.appendChild(body);
         container.appendChild(panel);
     }
