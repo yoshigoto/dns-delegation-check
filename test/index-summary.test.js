@@ -160,6 +160,83 @@ test('アンダースコアを含む入力名を API に送信する', async () 
     assert.equal(submittedDomain, '_acme.example.com');
 });
 
+test('入力名が CNAME の場合は先頭ラベルを一つ削って再試行し、経緯を所見に表示する', async () => {
+    const submittedDomains = [];
+    const cnameEntry = {
+        status: 'CNAME_FOUND',
+        qname: 'www.example.com',
+        server: '8.8.8.8',
+        detail: '入力名は CNAME (www.example.com -> alias.example.net) です。'
+    };
+    const { domainInput, summaryPanel, startTrace } = loadPageWithSearch('', async (_url, options) => {
+        const domain = JSON.parse(options.body).domain;
+        submittedDomains.push(domain);
+        const isInitial = domain === 'www.example.com';
+        return {
+            json: async () => ({
+                success: true,
+                zoneApexLog: isInitial
+                    ? [
+                        { status: 'FOLLOW_DELEGATION', qname: 'example.com' },
+                        cnameEntry
+                    ]
+                    : [{ status: 'ZONE_APEX_FOUND', qname: domain, detail: `ゾーン頂点を確定: ${domain}。` }],
+                traceLog: []
+            })
+        };
+    });
+    domainInput.value = 'www.example.com';
+
+    await startTrace();
+
+    assert.deepEqual(submittedDomains, ['www.example.com', 'example.com']);
+    assert.match(getElementText(summaryPanel), /www\.example\.com -> alias\.example\.net/);
+    assert.match(getElementText(summaryPanel), /www\.example\.com の先頭ラベルを削除し、example\.com を再試行しました/);
+});
+
+test('入力名以外の CNAME 探索ログでは再試行しない', async () => {
+    const submittedDomains = [];
+    const { domainInput, startTrace } = loadPageWithSearch('', async (_url, options) => {
+        const domain = JSON.parse(options.body).domain;
+        submittedDomains.push(domain);
+        return {
+            json: async () => ({
+                success: true,
+                zoneApexLog: [{ status: 'CNAME_FOUND', qname: 'example.com', detail: '別名' }],
+                traceLog: []
+            })
+        };
+    });
+    domainInput.value = 'www.example.com';
+
+    await startTrace();
+
+    assert.deepEqual(submittedDomains, ['www.example.com']);
+});
+
+test('委任先ゾーン頂点の CNAME では再試行しない', async () => {
+    const submittedDomains = [];
+    const { domainInput, startTrace } = loadPageWithSearch('', async (_url, options) => {
+        submittedDomains.push(JSON.parse(options.body).domain);
+        return {
+            json: async () => ({
+                success: true,
+                zoneApexLog: [{
+                    status: 'DELEGATED_CNAME_FOUND',
+                    qname: 'example.com',
+                    detail: '委任先で入力名の CNAME を検出しました。'
+                }],
+                traceLog: []
+            })
+        };
+    });
+    domainInput.value = 'example.com';
+
+    await startTrace();
+
+    assert.deepEqual(submittedDomains, ['example.com']);
+});
+
 for (const [status, message] of [
     [429, 'リクエストが多すぎます。しばらく待ってから再度お試しください。'],
     [503, 'サーバーが混み合っています。しばらく待ってから再度お試しください。']
