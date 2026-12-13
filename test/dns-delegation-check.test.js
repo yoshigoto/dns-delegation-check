@@ -852,6 +852,8 @@ test('入力名への最終委任先にある CNAME を検出する', async () =
     assert.equal(result.hasCnameOrDname, true);
     assert.equal(result.zoneApex, '');
     assert.equal(result.explorationLogs.at(-1).status, 'DELEGATED_CNAME_FOUND');
+    assert.equal(result.explorationLogs.at(-1).cnameOwner, 'news.tv-asahi.co.jp');
+    assert.equal(result.explorationLogs.at(-1).cnameTarget, 'n.sni.global.fastly.net');
     assert.equal(result.explorationLogs.at(-1).parentLogId, 'zone-apex-3');
     assert.match(result.explorationLogs.at(-1).detail, /news\.tv-asahi\.co\.jp -> n\.sni\.global\.fastly\.net/);
     assert.match(result.explorationLogs.at(-1).detail, /ゾーン設定または委任先の応答を確認/);
@@ -872,6 +874,32 @@ test('委任先応答の CNAME が入力名と異なる場合は頂点の警告�
 
     const result = await getZoneApex('example.com', new Map(), dependencies);
     assert.equal(result.explorationLogs.at(-1).status, 'CNAME_FOUND');
+    assert.equal(result.explorationLogs.at(-1).qname, 'example.com');
+    assert.equal(result.explorationLogs.at(-1).cnameOwner, 'other.example.com');
+    assert.equal(result.explorationLogs.at(-1).cnameTarget, 'alias.example.net');
+});
+
+test('探索応答の CNAME チェーンでは問い合わせ名の所有者を優先する', async () => {
+    const dependencies = createZoneApexTestDependencies([
+        { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: referralResponse('com', 'ns.com', '192.0.2.2') },
+        {
+            qname: 'example.com', serverIp: '192.0.2.2', qType: 'NS', value: {
+                flags: 1024,
+                answers: [
+                    { type: 'CNAME', name: 'alias.example.net', data: 'target.example.org' },
+                    { type: 'CNAME', name: 'EXAMPLE.COM.', data: 'alias.example.net' }
+                ],
+                authorities: []
+            }
+        }
+    ]);
+
+    const result = await getZoneApex('example.com', new Map(), dependencies);
+    const cnameLog = result.explorationLogs.at(-1);
+    assert.equal(cnameLog.status, 'CNAME_FOUND');
+    assert.equal(cnameLog.qname, 'example.com');
+    assert.equal(cnameLog.cnameOwner, 'example.com');
+    assert.equal(cnameLog.cnameTarget, 'alias.example.net');
 });
 
 test('委任先応答の CNAME チェーンは順序によらず入力名を優先する', async t => {

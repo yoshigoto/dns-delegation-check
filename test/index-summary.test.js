@@ -160,6 +160,278 @@ test('アンダースコアを含む入力名を API に送信する', async () 
     assert.equal(submittedDomain, '_acme.example.com');
 });
 
+test('入力名が CNAME の場合は先頭ラベルを一つ削って再試行し、経緯を所見に表示する', async () => {
+    const submittedDomains = [];
+    const cnameEntry = {
+        status: 'CNAME_FOUND',
+        qname: 'www.example.com',
+        cnameOwner: 'www.example.com',
+        cnameTarget: 'alias.example.net',
+        server: '8.8.8.8',
+        detail: '入力名は CNAME (www.example.com -> alias.example.net) です。'
+    };
+    const { domainInput, summaryPanel, resultContainer, startTrace } = loadPageWithSearch('', async (_url, options) => {
+        const domain = JSON.parse(options.body).domain;
+        submittedDomains.push(domain);
+        const isInitial = domain === 'www.example.com';
+        return {
+            json: async () => ({
+                success: true,
+                zoneApexLog: isInitial
+                    ? [
+                        {
+                            status: 'FOLLOW_DELEGATION', qname: 'example.com', server: 'ns.parent',
+                            nsResolutionWarning: { names: ['ns.failed.example'] },
+                            nsAddressResolutions: [
+                                { nsName: 'ns.failed.example', status: 'FAILED', resolvedIps: [], referralServer: '192.0.2.53' }
+                            ]
+                        },
+                        {
+                            status: 'NETWORK_ERROR', qname: 'www.example.com', server: 'ns.failed',
+                            detail: 'ゾーン頂点探索中のエラー (192.0.2.1, qname: www.example.com, qtype: NS): TIMEOUT'
+                        },
+                        cnameEntry
+                    ]
+                    : [{ status: 'ZONE_APEX_FOUND', qname: domain, detail: `ゾーン頂点を確定: ${domain}。` }],
+                traceLog: []
+            })
+        };
+    });
+    domainInput.value = 'www.example.com';
+
+    await startTrace();
+
+    assert.deepEqual(submittedDomains, ['www.example.com', 'example.com']);
+    assert.match(getElementText(summaryPanel), /www\.example\.com -> alias\.example\.net/);
+    assert.match(getElementText(summaryPanel), /www\.example\.com の先頭ラベルを削除し、example\.com を再試行しました/);
+    assert.match(getElementText(summaryPanel), /初回調査で警告・エラーを 2 件記録/);
+    const initialLog = resultContainer.children.find(element => getElementText(element).includes('初回調査ログ: www.example.com'));
+    assert.ok(initialLog);
+    assert.match(getElementText(initialLog), /NETWORK_ERROR[\s\S]*ns\.failed[\s\S]*TIMEOUT/);
+    assert.match(getElementText(initialLog), /CNAME_FOUND[\s\S]*www\.example\.com -> alias\.example\.net/);
+    assert.match(getElementText(initialLog), /委任先 NS の名前解決に失敗しました: ns\.failed\.example/);
+    assert.match(getElementText(initialLog), /名前解決の状態: FAILED/);
+});
+
+test('再試行先も CNAME の場合は再度ラベルを削らず両方の結果を表示する', async () => {
+    const submittedDomains = [];
+    const { domainInput, summaryPanel, resultContainer, startTrace } = loadPageWithSearch('', async (_url, options) => {
+        const domain = JSON.parse(options.body).domain;
+        submittedDomains.push(domain);
+        const initial = domain === 'www.example.com';
+        return {
+            json: async () => ({
+                success: true,
+                zoneApexLog: [
+                    { status: 'FOLLOW_DELEGATION', qname: initial ? 'example.com' : 'com' },
+                    {
+                        status: 'CNAME_FOUND', qname: domain, cnameOwner: domain,
+                        cnameTarget: 'alias.example.net',
+                        detail: `入力名は CNAME (${domain} -> alias.example.net) です。`
+                    }
+                ],
+                traceLog: []
+            })
+        };
+    });
+    domainInput.value = 'www.example.com';
+
+    await startTrace();
+
+    assert.deepEqual(submittedDomains, ['www.example.com', 'example.com']);
+    assert.match(getElementText(summaryPanel), /検査対象外: 入力名は CNAME/);
+    assert.match(getElementText(resultContainer), /初回調査ログ: www\.example\.com/);
+    assert.match(getElementText(resultContainer), /example\.com -> alias\.example\.net/);
+});
+
+test('初回調査の通信エラーとログを英語でも表示する', () => {
+    const { context, elements } = loadPage('en');
+    const result = createElement();
+    const cnameEntry = {
+        status: 'CNAME_FOUND', cnameOwner: 'www.example.com', cnameTarget: 'alias.example.net',
+        detail: '入力名は CNAME (www.example.com -> alias.example.net) です。'
+    };
+    context.buildDualLogView(
+        [{ status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' }], [], result,
+        false, null, null, null, null, {
+            originalName: 'www.example.com', retriedName: 'example.com', cnameEntry,
+            initialZoneApexLog: [
+                { status: 'NETWORK_ERROR', server: 'ns.failed', detail: 'ゾーン頂点探索中のエラー (TIMEOUT)' },
+                cnameEntry
+            ],
+            initialTraceLog: []
+        }
+    );
+
+    assert.match(getElementText(elements.get('summary-panel')), /initial investigation recorded 1 warning/);
+    assert.match(getElementText(result), /Initial investigation log: www\.example\.com/);
+    assert.match(getElementText(result), /Zone apex discovery error \(TIMEOUT\)/);
+});
+
+test('再試行後も初回調査の NS 名前解決の失敗と詳細を日英で表示する', () => {
+    for (const [lang, warning, heading, resolution, source] of [
+        ['ja', /初回調査で警告・エラーを 1 件記録/, /委任先 NS の名前解決に失敗しました: ns\.failed\.example/, /名前解決の状態: NXDOMAIN/, /委任元: 192\.0\.2\.53/],
+        ['en', /initial investigation recorded 1 warning/, /Could not resolve delegated name server\(s\): ns\.failed\.example/, /Resolution status: NXDOMAIN/, /Delegation from: 192\.0\.2\.53/]
+    ]) {
+        const { context, elements } = loadPage(lang);
+        const result = createElement();
+        const cnameEntry = {
+            status: 'CNAME_FOUND', cnameOwner: 'www.example.com', cnameTarget: 'alias.example.net',
+            detail: '入力名は CNAME (www.example.com -> alias.example.net) です。'
+        };
+        const initialZoneApexLog = [{
+            status: 'FOLLOW_DELEGATION', qname: 'example.com', server: 'ns.parent',
+            nsResolutionWarning: { names: ['ns.failed.example'] },
+            nsAddressResolutions: [
+                { nsName: 'ns.failed.example', status: 'NXDOMAIN', resolvedIps: [], referralServer: '192.0.2.53' },
+                { nsName: 'ns.alias.example', status: 'CNAME', canonicalName: 'ns.target.example', resolvedIps: ['192.0.2.1'] }
+            ]
+        }, cnameEntry];
+        const retryLog = [{
+            status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。',
+            nsAddressResolutions: [{ nsName: 'ns.retry.example', status: 'FAILED', resolvedIps: [] }]
+        }];
+        context.buildDualLogView(retryLog, [], result, false, null, null, null, null, {
+            originalName: 'www.example.com', retriedName: 'example.com', cnameEntry,
+            initialZoneApexLog, initialTraceLog: []
+        });
+
+        assert.match(getElementText(elements.get('summary-panel')), warning);
+        const initial = result.children.find(element => getElementText(element).includes(
+            lang === 'ja' ? '初回調査ログ: www.example.com' : 'Initial investigation log: www.example.com'
+        ));
+        const initialText = getElementText(initial);
+        assert.match(initialText, heading);
+        assert.match(initialText, resolution);
+        assert.match(initialText, source);
+        assert.match(initialText, /ns\.alias\.example/);
+        assert.match(initialText, /CNAME → ns\.target\.example \(192\.0\.2\.1\)/);
+        const ids = collectElements(result).map(element => element.id).filter(Boolean);
+        assert.ok(ids.includes('initial-parent-ns-resolution-zone-0'));
+        assert.ok(ids.includes('parent-ns-resolution-zone-0'));
+        assert.equal(new Set(ids).size, ids.length);
+    }
+});
+
+test('入力名以外の CNAME 探索ログでは再試行しない', async () => {
+    const submittedDomains = [];
+    const { domainInput, startTrace } = loadPageWithSearch('', async (_url, options) => {
+        const domain = JSON.parse(options.body).domain;
+        submittedDomains.push(domain);
+        return {
+            json: async () => ({
+                success: true,
+                zoneApexLog: [
+                    { status: 'FOLLOW_DELEGATION', qname: 'example.com' },
+                    {
+                        status: 'CNAME_FOUND', qname: 'www.example.com',
+                        cnameOwner: 'other.example.com', cnameTarget: 'alias.example.net', detail: '別名'
+                    }
+                ],
+                traceLog: []
+            })
+        };
+    });
+    domainInput.value = 'www.example.com';
+
+    await startTrace();
+
+    assert.deepEqual(submittedDomains, ['www.example.com']);
+});
+
+test('CNAME の再試行が HTTP エラーを返した場合も初回所見と失敗を表示する', async () => {
+    let requestCount = 0;
+    const { domainInput, summaryPanel, startTrace } = loadPageWithSearch('', async () => {
+        requestCount++;
+        return {
+            json: async () => requestCount === 1
+                ? {
+                    success: true,
+                    zoneApexLog: [
+                        { status: 'FOLLOW_DELEGATION', qname: 'example.com' },
+                        {
+                            status: 'CNAME_FOUND', qname: 'www.example.com',
+                            cnameOwner: 'www.example.com', cnameTarget: 'alias.example.net',
+                            detail: '入力名は CNAME (www.example.com -> alias.example.net) です。'
+                        }
+                    ],
+                    traceLog: []
+                }
+                : { success: false, error: 'リクエストが多すぎます。しばらく待ってから再度お試しください。' }
+        };
+    });
+    domainInput.value = 'www.example.com';
+
+    await startTrace();
+
+    const summary = getElementText(summaryPanel);
+    assert.equal(requestCount, 2);
+    assert.match(summary, /www\.example\.com -> alias\.example\.net/);
+    assert.match(summary, /www\.example\.com の先頭ラベルを削除し、example\.com を再試行しました/);
+    assert.match(summary, /再試行に失敗しました: リクエストが多すぎます/);
+});
+
+test('CNAME の再試行で通信エラーになった場合も初回所見と失敗を表示する', async () => {
+    let requestCount = 0;
+    const { domainInput, summaryPanel, startTrace } = loadPageWithSearch('', async () => {
+        requestCount++;
+        if (requestCount === 2) throw new TypeError('network down');
+        return {
+            json: async () => ({
+                success: true,
+                zoneApexLog: [
+                    { status: 'FOLLOW_DELEGATION', qname: 'example.com' },
+                    {
+                        status: 'CNAME_FOUND', qname: 'www.example.com',
+                        cnameOwner: 'www.example.com', cnameTarget: 'alias.example.net',
+                        detail: '入力名は CNAME (www.example.com -> alias.example.net) です。'
+                    }
+                ],
+                traceLog: []
+            })
+        };
+    });
+    domainInput.value = 'www.example.com';
+
+    await startTrace();
+
+    const summary = getElementText(summaryPanel);
+    assert.equal(requestCount, 2);
+    assert.match(summary, /www\.example\.com -> alias\.example\.net/);
+    assert.match(summary, /再試行に失敗しました: 再試行中に通信エラーが発生しました/);
+});
+
+test('委任先ゾーン頂点の CNAME では再試行しない', async () => {
+    const submittedDomains = [];
+    const { domainInput, summaryPanel, startTrace } = loadPageWithSearch('', async (_url, options) => {
+        submittedDomains.push(JSON.parse(options.body).domain);
+        return {
+            json: async () => ({
+                success: true,
+                zoneApexLog: [
+                    { status: 'FOLLOW_DELEGATION', qname: 'com', server: 'a.root' },
+                    { status: 'FOLLOW_DELEGATION', qname: 'example.com', server: 'ns.com' },
+                    {
+                        status: 'DELEGATED_CNAME_FOUND',
+                        qname: 'example.com',
+                        cnameOwner: 'example.com',
+                        cnameTarget: 'alias.example.net',
+                        server: 'ns.example.com',
+                        detail: '委任先で入力名の CNAME (example.com -> alias.example.net) を検出しました。'
+                    }
+                ],
+                traceLog: []
+            })
+        };
+    });
+    domainInput.value = 'example.com';
+
+    await startTrace();
+
+    assert.deepEqual(submittedDomains, ['example.com']);
+    assert.match(getElementText(summaryPanel), /要確認: 入力名への委任がある一方、委任先が CNAME を返しました/);
+});
+
 for (const [status, message] of [
     [429, 'リクエストが多すぎます。しばらく待ってから再度お試しください。'],
     [503, 'サーバーが混み合っています。しばらく待ってから再度お試しください。']
@@ -2311,6 +2583,16 @@ test('委任先の CNAME を日英の警告と探索ログに表示する', () =
         assert.ok(elementsInLog.some(element => element.className.includes('path-step') && element.textContent === label && element.className.includes('problem')));
         assert.ok(elementsInLog.some(element => element.className === 'server-status ERROR-bg status-badge' && element.textContent === 'DELEGATED_CNAME_FOUND'));
     }
+});
+
+test('CNAME_FOUND の英語表示に CNAME の所有者と参照先を含める', () => {
+    const { context } = loadPage('en');
+    const translated = context.translateDetail(
+        '入力名は CNAME (www.example.com -> alias.example.net) です。',
+        'CNAME_FOUND'
+    );
+    assert.match(translated, /www\.example\.com/);
+    assert.match(translated, /alias\.example\.net/);
 });
 
 test('探索の流れは qname がないログでは表示せず、問題がなければサーバー別の応答を閉じる', () => {
