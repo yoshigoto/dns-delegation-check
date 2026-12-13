@@ -858,6 +858,7 @@ test('CNAME と同時に返された委任 NS をたどり、委任先でも頂�
     assert.equal(warnings[0].cnameTarget, 'alias.example.net');
     assert.equal(warnings[0].cnameWithNs, false);
     assert.equal(warnings[1].cnameWithNs, true);
+    assert.equal(warnings[1].serverIp, '192.0.2.3');
     assert.equal(warnings[1].parentLogId, result.explorationLogs.find(log =>
         log.status === 'FOLLOW_DELEGATION' && log.qname === 'example.com').id);
     assert.equal(result.explorationLogs.at(-1).status, 'ZONE_APEX_FOUND');

@@ -445,7 +445,14 @@ test('ゾーン頂点の CNAME 共存と必須レコードの欠落を所見と�
         { status: 'ZONE_APEX_FOUND', qname: 'example.com', detail: 'ゾーン頂点を確定: example.com。' },
         {
             status: 'CNAME_OBSERVED', qname: 'example.com', cnameOwner: 'example.com',
-            cnameWithSoa: true, cnameWithNs: true
+            serverIp: '192.0.2.1', cnameWithSoa: false, cnameWithNs: true
+        },
+        {
+            status: 'SUCCESS', server: '192.0.2.1',
+            soaMatch: {
+                zone: 'example.com', success: true, ownerMatch: true,
+                record: { owner: 'example.com' }
+            }
         }
     ], false, null, {
         status: 'MATCH',

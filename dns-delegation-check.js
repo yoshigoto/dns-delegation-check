@@ -810,7 +810,7 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
             'CNAME_OBSERVED',
             `CNAME (${cnameOwner} -> ${cnameTarget}) を検出しました。参照先は追跡せず、探索を続けます。 (${serverIp})`,
             currentNs, parent, {
-                parentLogId, cnameOwner, cnameTarget,
+                parentLogId, cnameOwner, cnameTarget, serverIp,
                 cnameWithNs: hasApexNs, cnameWithSoa: hasApexSoa
             }
         );
@@ -1267,8 +1267,6 @@ async function traceDomain(zoneName, servers, dnsResponseCache, parentIP = null,
             results.push(logEntry);
             return results;
         }
-
-        if (isChildServer) logEntry.childNsRrset = [];
 
         let soaFailureStatus = null;
         let soaFailureDetail = '';

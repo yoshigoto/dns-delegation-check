@@ -549,7 +549,7 @@ test('POST /api/trace は権威 SOA があっても NS の空の権威応答を�
     });
 });
 
-test('POST /api/trace は非権威 NOERROR 応答を応答済み・apex NS なしとして集計する', async t => {
+test('POST /api/trace は非権威 NOERROR 応答を NS 欠落ではなく比較不能として集計する', async t => {
     const rrset = ['ns1.example.com'];
     const fixture = createDnsFixture({
         childRrsets: [rrset, rrset],
@@ -557,14 +557,12 @@ test('POST /api/trace は非権威 NOERROR 応答を応答済み・apex NS な�
     });
     await withServer(t, fixture.dependencies, async baseUrl => {
         const body = await requestTrace(baseUrl);
-        assert.equal(body.childNsComparison.status, 'MISMATCH');
-        assert.equal(body.childNsComparison.respondingServerCount, 2);
-        assert.deepEqual(body.childNsComparison.missingServers, [{
-            server: childIP,
-            serverName: 'ns1.example.com'
-        }]);
+        assert.equal(body.childNsComparison.status, 'INCOMPLETE');
+        assert.equal(body.childNsComparison.respondingServerCount, 1);
+        assert.deepEqual(body.childNsComparison.missingServers, []);
+        assert.deepEqual(body.childNsComparison.unavailableServers.map(server => server.server), [childIP]);
         const nonAuthoritative = body.traceLog.find(log => log.server === childIP);
-        assert.deepEqual(nonAuthoritative.childNsInfo.nsRrset, []);
+        assert.equal(nonAuthoritative.childNsInfo, undefined);
     });
 });
 

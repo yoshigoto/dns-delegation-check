@@ -1283,13 +1283,21 @@ function buildSummary(
     const apexSoaChecks = logData.filter(item =>
         item.soaMatch && normalizeUserDomain(item.soaMatch.zone || '') === apexNameNormalized
     );
+    const cnameCoexistsWithSoa = apexCnames.some(cname =>
+        cname.cnameWithSoa || logData.some(item =>
+            item.server === cname.serverIp &&
+            item.soaMatch?.record &&
+            item.soaMatch.ownerMatch === true &&
+            normalizeUserDomain(item.soaMatch.zone || '') === apexNameNormalized
+        )
+    );
     const rfcViolations = [];
     if (isApexDetermined) {
         if (apexCnames.length > 0) {
             rfcViolations.push(isEnglish
                 ? 'A CNAME is configured at the zone apex (RFC 2181 §10.1).'
                 : 'ゾーン頂点に CNAME が設定されています（RFC 2181 §10.1）。');
-            if (apexCnames.some(item => item.cnameWithSoa)) {
+            if (cnameCoexistsWithSoa) {
                 rfcViolations.push(isEnglish
                     ? 'A CNAME coexists with an SOA record (RFC 2181 §10.1).'
                     : 'CNAME と SOA が共存しています（RFC 2181 §10.1）。');
