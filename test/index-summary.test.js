@@ -205,7 +205,8 @@ test('入力名が CNAME の場合は先頭ラベルを一つ削って再試行�
     assert.match(getElementText(summaryPanel), /www\.example\.com -> alias\.example\.net/);
     assert.match(getElementText(summaryPanel), /www\.example\.com の先頭ラベルを削除し、example\.com を再試行しました/);
     assert.match(getElementText(summaryPanel), /初回調査で警告・エラーを 2 件記録/);
-    const initialLog = resultContainer.children.find(element => getElementText(element).includes('初回調査ログ: www.example.com'));
+    const wrapper = resultContainer.children.find(element => element.className === 'dual-log-layout');
+    const initialLog = wrapper.children.find(element => getElementText(element).includes('初回調査ログ: www.example.com'));
     assert.ok(initialLog);
     assert.match(getElementText(initialLog), /NETWORK_ERROR[\s\S]*ns\.failed[\s\S]*TIMEOUT/);
     assert.match(getElementText(initialLog), /CNAME_FOUND[\s\S]*www\.example\.com -> alias\.example\.net/);
@@ -297,7 +298,8 @@ test('再試行後も初回調査の NS 名前解決の失敗と詳細を日英�
         });
 
         assert.match(getElementText(elements.get('summary-panel')), warning);
-        const initial = result.children.find(element => getElementText(element).includes(
+        const wrapper = result.children.find(element => element.className === 'dual-log-layout');
+        const initial = wrapper.children.find(element => getElementText(element).includes(
             lang === 'ja' ? '初回調査ログ: www.example.com' : 'Initial investigation log: www.example.com'
         ));
         const initialText = getElementText(initial);
