@@ -1242,6 +1242,13 @@ function findZoneApexName(logData) {
     return apexMatch ? apexMatch[1] : '';
 }
 
+function findApexCnames(logData) {
+    const apexNames = new Set(logData
+        .filter(item => item.qname && ['FOLLOW_DELEGATION', 'COLOCATED_DELEGATION', 'ZONE_APEX_FOUND'].includes(item.status))
+        .map(item => item.qname));
+    return logData.filter(item => item.status === 'CNAME_OBSERVED' && apexNames.has(item.cnameOwner));
+}
+
 function buildSummary(
     logData, parentDelegationUnavailable = false, parentNsComparison = null, childNsComparison = null,
     nsAddressRows = [], cnameRetryInfo = null
@@ -1264,6 +1271,7 @@ function buildSummary(
     const maxDepthCount = logData.filter(item => item.status === 'LAME_DELEGATION_MAX_DEPTH').length;
     const cnameFound = logData.some(item => item.status === 'CNAME_FOUND');
     const delegatedCnameFound = logData.some(item => item.status === 'DELEGATED_CNAME_FOUND');
+    const apexCnames = findApexCnames(logData);
     const dnameFound = logData.some(item => item.status === 'DNAME_FOUND');
     const addressRecordFound = logData.some(item => item.status === 'ADDRESS_RECORD_FOUND');
     const noDelegationForQname = logData.some(item => item.status === 'NO_DELEGATION_FOR_QNAME');
@@ -1487,6 +1495,7 @@ function buildSummary(
         seenFindings.add(key);
         return true;
     });
+    findings.unshift(...new Map(apexCnames.map(item => [`${item.cnameOwner}|${item.cnameTarget}`, item])).values());
     // EDNS なしで再試行したサーバーは、ステータスとは別に所見として示す
     new Map(logData.filter(item => item.ednsFallback).map(item => [item.server, item])).forEach(item => findings.push({
         status: 'EDNS_NOT_SUPPORTED', server: item.server, serverName: item.serverName,
@@ -1644,6 +1653,11 @@ function buildSummary(
             en: '⚠️ Review needed: Could not confirm that all parent authoritative servers return the same NS RRset.'
         },
         {
+            when: apexCnames.length > 0,
+            ja: '⚠️  要確認: ゾーン頂点で CNAME を検出しました',
+            en: '⚠️ Review needed: A CNAME was detected at a zone apex.',
+        },
+        {
             when: networkErrors.length > 0,
             ja: '⚠️  要確認: 通信エラーが発生したため、委任状態を確実に確認できませんでした',
             en: '⚠️ Review needed: A network error prevented reliable delegation checks.'
@@ -1741,6 +1755,11 @@ function buildSummary(
                     ? `${isEnglish ? 'Retry failed: ' : '再試行に失敗しました: '}${translateDetail(item.detail) || item.detail}`
                 : translateDetail(item.detail, item.status) || '';
             text.textContent = `${serverLabel ? `${serverLabel}: ` : ''}${detail}`;
+            if (item.status === 'CNAME_OBSERVED') {
+                text.textContent += isEnglish
+                    ? ' A CNAME cannot coexist with the SOA and NS records required at a zone apex (RFC 2181 §10.1).'
+                    : ' ゾーン頂点に必須の SOA・NS と CNAME は共存できません（RFC 2181 §10.1）。';
+            }
             row.appendChild(status);
             row.appendChild(text);
             list.appendChild(row);
@@ -3443,7 +3462,7 @@ function buildDualLogView(
             'ERROR', 'NETWORK_ERROR', 'ADDRESS_RECORD_FOUND', 'NO_DELEGATION_FOR_QNAME', 'ZONE_APEX_LOOKUP_TIMEOUT',
             'QUERY_LIMIT_EXCEEDED', 'UNEXPECTED_RESPONSE', 'CNAME_FOUND', 'DELEGATED_CNAME_FOUND', 'DNAME_FOUND'
         ]);
-        const problemCount = zoneApexLog.filter(item =>
+        const problemCount = findApexCnames(zoneApexLog).length + zoneApexLog.filter(item =>
             item.status && (item.status.startsWith('LAME_DELEGATION') || problemStatuses.has(item.status))).length;
         const apexName = findZoneApexName(zoneApexLog);
         const zoneDetails = document.createElement('details');
