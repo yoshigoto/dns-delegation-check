@@ -286,16 +286,23 @@ test('CNAME の再試行で通信エラーになった場合も初回所見と�
 
 test('委任先ゾーン頂点の CNAME では再試行しない', async () => {
     const submittedDomains = [];
-    const { domainInput, startTrace } = loadPageWithSearch('', async (_url, options) => {
+    const { domainInput, summaryPanel, startTrace } = loadPageWithSearch('', async (_url, options) => {
         submittedDomains.push(JSON.parse(options.body).domain);
         return {
             json: async () => ({
                 success: true,
-                zoneApexLog: [{
-                    status: 'DELEGATED_CNAME_FOUND',
-                    qname: 'example.com',
-                    detail: '委任先で入力名の CNAME を検出しました。'
-                }],
+                zoneApexLog: [
+                    { status: 'FOLLOW_DELEGATION', qname: 'com', server: 'a.root' },
+                    { status: 'FOLLOW_DELEGATION', qname: 'example.com', server: 'ns.com' },
+                    {
+                        status: 'DELEGATED_CNAME_FOUND',
+                        qname: 'example.com',
+                        cnameOwner: 'example.com',
+                        cnameTarget: 'alias.example.net',
+                        server: 'ns.example.com',
+                        detail: '委任先で入力名の CNAME (example.com -> alias.example.net) を検出しました。'
+                    }
+                ],
                 traceLog: []
             })
         };
@@ -305,6 +312,7 @@ test('委任先ゾーン頂点の CNAME では再試行しない', async () => {
     await startTrace();
 
     assert.deepEqual(submittedDomains, ['example.com']);
+    assert.match(getElementText(summaryPanel), /要確認: 入力名への委任がある一方、委任先が CNAME を返しました/);
 });
 
 for (const [status, message] of [
