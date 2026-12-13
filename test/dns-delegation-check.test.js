@@ -879,6 +879,29 @@ test('委任先応答の CNAME が入力名と異なる場合は頂点の警告�
     assert.equal(result.explorationLogs.at(-1).cnameTarget, 'alias.example.net');
 });
 
+test('探索応答の CNAME チェーンでは問い合わせ名の所有者を優先する', async () => {
+    const dependencies = createZoneApexTestDependencies([
+        { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: referralResponse('com', 'ns.com', '192.0.2.2') },
+        {
+            qname: 'example.com', serverIp: '192.0.2.2', qType: 'NS', value: {
+                flags: 1024,
+                answers: [
+                    { type: 'CNAME', name: 'alias.example.net', data: 'target.example.org' },
+                    { type: 'CNAME', name: 'EXAMPLE.COM.', data: 'alias.example.net' }
+                ],
+                authorities: []
+            }
+        }
+    ]);
+
+    const result = await getZoneApex('example.com', new Map(), dependencies);
+    const cnameLog = result.explorationLogs.at(-1);
+    assert.equal(cnameLog.status, 'CNAME_FOUND');
+    assert.equal(cnameLog.qname, 'example.com');
+    assert.equal(cnameLog.cnameOwner, 'example.com');
+    assert.equal(cnameLog.cnameTarget, 'alias.example.net');
+});
+
 test('委任先応答の CNAME チェーンは順序によらず入力名を優先する', async t => {
     const alias = { type: 'CNAME', name: 'alias.example.net', data: 'target.example.org' };
     const delegatedName = { type: 'CNAME', name: 'EXAMPLE.COM.', data: 'alias.example.net' };

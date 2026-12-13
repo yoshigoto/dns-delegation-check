@@ -781,7 +781,9 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
             const answers = res.answers || [];
             const authorities = res.authorities || [];
 
-            const cnameRecord = answers.find(r => r.type === 'CNAME');
+            const cnameRecord = answers.find(r =>
+                r.type === 'CNAME' && normalizeDnsName(r.name) === qname
+            ) || answers.find(r => r.type === 'CNAME');
             const dnameRecord = answers.find(r => r.type === 'DNAME');
             if (cnameRecord || dnameRecord) {
                 if (decisiveResponse) continue;
