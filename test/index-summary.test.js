@@ -403,9 +403,9 @@ test('CNAME の再試行で通信エラーになった場合も初回所見と�
     assert.match(summary, /再試行に失敗しました: 再試行中に通信エラーが発生しました/);
 });
 
-test('NS を優先した場合は CNAME の所見を表示し、先頭ラベルを削って再試行しない', async () => {
+test('探索を続けた CNAME は所見や判定に表示せず、先頭ラベルを削って再試行しない', async () => {
     const submittedDomains = [];
-    const detail = 'CNAME (example.com -> alias.example.net) を検出しました。example.com の NS を優先し、CNAME の参照先は追跡せずに検査を続けます。 (9.9.9.9)';
+    const detail = 'CNAME (example.com -> alias.example.net) を検出しました。参照先は追跡せず、探索を続けます。 (9.9.9.9)';
     const { domainInput, summaryPanel, startTrace } = loadPageWithSearch('', async (_url, options) => {
         submittedDomains.push(JSON.parse(options.body).domain);
         return {
@@ -413,7 +413,7 @@ test('NS を優先した場合は CNAME の所見を表示し、先頭ラベル�
                 success: true,
                 zoneApexLog: [
                     { status: 'FOLLOW_DELEGATION', qname: 'com', server: 'a.root' },
-                    { status: 'CNAME_WITH_NS', qname: 'example.com', cnameOwner: 'example.com', server: 'ns.com', detail },
+                    { status: 'CNAME_OBSERVED', qname: 'example.com', cnameOwner: 'example.com', server: 'ns.com', detail },
                     { status: 'ZONE_APEX_FOUND', qname: 'example.com', detail: 'ゾーン頂点を確定: example.com。' }
                 ],
                 traceLog: [{ status: 'SUCCESS', detail: '委任は正常です。' }]
@@ -423,10 +423,17 @@ test('NS を優先した場合は CNAME の所見を表示し、先頭ラベル�
     domainInput.value = 'example.com';
     await startTrace();
     assert.deepEqual(submittedDomains, ['example.com']);
-    assert.match(summaryPanel.children[0].textContent, /NS を優先/);
-    assert.match(getElementText(summaryPanel), /example\.com -> alias\.example\.net/);
+    assert.doesNotMatch(getElementText(summaryPanel), /CNAME|alias\.example\.net/);
     const { context } = loadPage('en');
-    assert.match(context.translateDetail(detail, 'CNAME_WITH_NS'), /example\.com -> alias\.example\.net.*NS records for example\.com/);
+    assert.match(context.translateDetail(detail, 'CNAME_OBSERVED'), /example\.com -> alias\.example\.net.*without following/);
+    const target = createElement();
+    context.buildDualLogView([
+        { status: 'CNAME_OBSERVED', qname: 'example.com', server: 'ns.com', detail },
+        { status: 'ZONE_APEX_FOUND', qname: 'example.com', detail: 'ゾーン頂点を確定: example.com。' }
+    ], [], target);
+    assert.match(getElementText(target), /CNAME_OBSERVED/);
+    assert.match(getElementText(target), /example\.com -> alias\.example\.net/);
+    assert.doesNotMatch(getElementText(target), /warning\(s\)\/error\(s\)/);
 });
 
 test('委任先ゾーン頂点の CNAME では再試行しない', async () => {

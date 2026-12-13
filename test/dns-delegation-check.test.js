@@ -461,7 +461,7 @@ test('親サーバーの SERVFAIL 応答は委任 NS RRset 比較の未応答と
     }]);
 });
 
-test('NS の IP アドレス未取得でも親サーバー別情報を保持し、対象外入力には祖先の情報を表示しない', async () => {
+test('NS の IP アドレス未取得時の情報と CNAME 入力で使う祖先の情報を保持する', async () => {
     const dependencies = createZoneApexTestDependencies([
         { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: referralResponse('com', 'ns.com', '192.0.2.2') },
         { qname: 'example.com', serverIp: '192.0.2.2', qType: 'NS', value: {
@@ -475,9 +475,11 @@ test('NS の IP アドレス未取得でも親サーバー別情報を保持し�
     assert.deepEqual(result.parentGlueInfos[0].records, []);
     const alias = await getZoneApex('alias.com', new Map(), createZoneApexTestDependencies([
         { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: referralResponse('com', 'ns.com', '192.0.2.2') },
-        { qname: 'alias.com', serverIp: '192.0.2.2', qType: 'NS', value: { flags: 1024, answers: [{ type: 'CNAME', name: 'alias.com', data: 'example.net' }] } }
+        { qname: 'alias.com', serverIp: '192.0.2.2', qType: 'NS', value: { flags: 1024, answers: [{ type: 'CNAME', name: 'alias.com', data: 'example.net' }] } },
+        { qname: 'alias.com', serverIp: '192.0.2.2', qType: 'SOA', value: { flags: 1024, answers: [] } }
     ]));
-    assert.deepEqual(alias.parentGlueInfos, []);
+    assert.equal(alias.zoneApex, 'com');
+    assert.equal(alias.parentGlueInfos.length, 1);
 });
 
 test('グルー情報は空・OPT のみの応答と通信失敗を区別し、親サーバーの順序を保持する', async () => {
@@ -501,7 +503,7 @@ test('グルー情報は空・OPT のみの応答と通信失敗を区別し、�
     assert.equal(result[2].glueInfo.server, '192.0.2.3');
 });
 
-test('ゾーン頂点探索は CNAME と DNAME で終了ログを記録する', async (t) => {
+test('CNAME は上位ゾーンで検査を続け、DNAME は探索を終了する', async (t) => {
     for (const record of [
         { type: 'CNAME', data: 'target.example.net', status: 'CNAME_FOUND' },
         { type: 'DNAME', data: 'target.example.net', status: 'DNAME_FOUND' }
@@ -516,23 +518,25 @@ test('ゾーン頂点探索は CNAME と DNAME で終了ログを記録する', 
                         answers: [{ type: record.type, name: 'alias.example.com', data: record.data }],
                         authorities: []
                     }
-                }
+                },
+                ...(record.type === 'CNAME' ? [
+                    { qname: 'alias.example.com', serverIp: '192.0.2.3', qType: 'SOA', value: { flags: 1024, answers: [] } }
+                ] : [])
             ]);
 
             const result = await getZoneApex('alias.example.com', new Map(), dependencies);
-            assert.equal(result.hasCnameOrDname, true);
-            assert.equal(result.zoneApex, '');
+            assert.equal(result.hasCnameOrDname, record.type === 'DNAME');
+            assert.equal(result.zoneApex, record.type === 'CNAME' ? 'example.com' : '');
             assert.deepEqual(result.explorationLogs.map(log => log.status), [
                 'FOLLOW_DELEGATION',
                 'FOLLOW_DELEGATION',
-                record.status
+                ...(record.type === 'CNAME' ? ['CNAME_OBSERVED', 'ZONE_APEX_FOUND'] : [record.status])
             ]);
-            assert.equal(result.explorationLogs.at(-1).parentLogId, null);
         });
     }
 });
 
-test('非権威応答の CNAME でもゾーン頂点探索を終了する', async () => {
+test('非権威応答の CNAME は記録し上位ゾーンの検査を続ける', async () => {
     const dependencies = createZoneApexTestDependencies([
         { qname: 'jp', serverIp: '192.0.2.1', qType: 'NS', value: referralResponse('jp', 'ns.jp', '192.0.2.2') },
         { qname: 'co.jp', serverIp: '192.0.2.2', qType: 'NS', value: referralResponse('co.jp', 'ns.co.jp', '192.0.2.3') },
@@ -543,14 +547,15 @@ test('非権威応答の CNAME でもゾーン頂点探索を終了する', asyn
                 answers: [{ type: 'CNAME', name: 'news.tv-asahi.co.jp', data: 'n.sni.global.fastly.net' }],
                 authorities: []
             }
-        }
+        },
+        { qname: 'news.tv-asahi.co.jp', serverIp: '192.0.2.4', qType: 'SOA', value: { flags: 0, answers: [] } }
     ]);
 
     const result = await getZoneApex('news.tv-asahi.co.jp', new Map(), dependencies);
 
-    assert.equal(result.hasCnameOrDname, true);
-    assert.equal(result.zoneApex, '');
-    assert.equal(result.explorationLogs.at(-1).status, 'CNAME_FOUND');
+    assert.equal(result.hasCnameOrDname, false);
+    assert.equal(result.zoneApex, 'tv-asahi.co.jp');
+    assert.ok(result.explorationLogs.some(log => log.status === 'CNAME_OBSERVED'));
 });
 
 test('A レコード応答では直前に委任されたゾーンを頂点として確定する', async () => {
@@ -847,7 +852,7 @@ test('CNAME と同時に返された委任 NS をたどり、委任先でも頂�
     const result = await getZoneApex('example.com', new Map(), dependencies);
     assert.equal(result.zoneApex, 'example.com');
     assert.equal(result.hasCnameOrDname, false);
-    const warnings = result.explorationLogs.filter(log => log.status === 'CNAME_WITH_NS');
+    const warnings = result.explorationLogs.filter(log => log.status === 'CNAME_OBSERVED');
     assert.equal(warnings.length, 2);
     assert.equal(warnings[0].cnameOwner, 'example.com');
     assert.equal(warnings[0].cnameTarget, 'alias.example.net');
@@ -856,7 +861,7 @@ test('CNAME と同時に返された委任 NS をたどり、委任先でも頂�
     assert.equal(result.explorationLogs.at(-1).status, 'ZONE_APEX_FOUND');
 });
 
-test('親子同居の頂点 NS は CNAME より優先し、参照先の NS や SOA だけならホスト名判定を維持する', async () => {
+test('親子同居の頂点 NS を優先し、参照先の NS や SOA なら上位ゾーンを使う', async () => {
     const cname = { type: 'CNAME', name: 'example.com', data: 'alias.example.net' };
     for (const owner of ['example.com', 'alias.example.net']) {
         const dependencies = createZoneApexTestDependencies([
@@ -864,18 +869,120 @@ test('親子同居の頂点 NS は CNAME より優先し、参照先の NS や S
             { qname: 'example.com', serverIp: '192.0.2.2', qType: 'NS', value: {
                 flags: 1024, answers: [{ type: 'NS', name: owner, data: 'ns.com' }, cname],
                 authorities: [{ type: 'SOA', name: 'com', data: {} }]
-            } }
+            } },
+            { qname: 'example.com', serverIp: '192.0.2.2', qType: 'SOA', value: { flags: 1024, answers: [] } }
         ]);
         const result = await getZoneApex('example.com', new Map(), dependencies);
         if (owner === 'example.com') {
             assert.equal(result.zoneApex, owner);
             assert.equal(result.parentDelegationUnavailable, true);
-            assert.ok(result.explorationLogs.some(log => log.status === 'CNAME_WITH_NS'));
+            assert.ok(result.explorationLogs.some(log => log.status === 'CNAME_OBSERVED'));
         } else {
-            assert.equal(result.zoneApex, '');
-            assert.equal(result.explorationLogs.at(-1).status, 'CNAME_FOUND');
+            assert.equal(result.zoneApex, 'com');
+            assert.ok(result.explorationLogs.some(log => log.status === 'CNAME_OBSERVED'));
         }
     }
+});
+
+test('CNAME に加え問い合わせ名の権威 SOA があれば、その名前を頂点として探索を続ける', async t => {
+    for (const inNsResponse of [true, false]) {
+        await t.test(inNsResponse ? 'NS 応答内の SOA' : 'SOA の追加問い合わせ', async () => {
+            const soa = { type: 'SOA', name: 'EXAMPLE.COM.', data: {} };
+            const cname = { type: 'CNAME', name: 'example.com', data: 'alias.example.net' };
+            const responses = [
+                { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: referralResponse('com', 'ns.com', '192.0.2.2') },
+                { qname: 'example.com', serverIp: '192.0.2.2', qType: 'NS', value: {
+                    flags: 1024, answers: [cname], authorities: inNsResponse ? [soa] : []
+                } }
+            ];
+            if (!inNsResponse) responses.push({
+                qname: 'example.com', serverIp: '192.0.2.2', qType: 'SOA', value: { flags: 1024, answers: [soa] }
+            });
+            const result = await getZoneApex('example.com', new Map(), createZoneApexTestDependencies(responses));
+            assert.equal(result.zoneApex, 'example.com');
+            assert.equal(result.parentDelegationUnavailable, true);
+            assert.ok(result.explorationLogs.some(log => log.status === 'CNAME_OBSERVED'));
+            assert.match(result.explorationLogs.find(log => log.status === 'COLOCATED_DELEGATION').detail, /権威 SOA/);
+        });
+    }
+});
+
+test('SOA の所有者・権威性・回答セクションが適切でなければ上位ゾーンを使う', async t => {
+    const soa = { type: 'SOA', name: 'example.com', data: {} };
+    const cases = [
+        ['参照先の SOA', { flags: 1024, answers: [{ ...soa, name: 'alias.example.net' }] }],
+        ['非権威 SOA', { flags: 0, answers: [soa] }],
+        ['SOA 問い合わせの Authority', { flags: 1024, answers: [], authorities: [soa] }],
+        ['NXDOMAIN', { flags: 1024, rcode: 'NXDOMAIN', answers: [soa] }],
+        ['通信失敗', { error: 'TIMEOUT' }]
+    ];
+    for (const [label, value] of cases) {
+        await t.test(label, async () => {
+            const result = await getZoneApex('example.com', new Map(), createZoneApexTestDependencies([
+                { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: referralResponse('com', 'ns.com', '192.0.2.2') },
+                { qname: 'example.com', serverIp: '192.0.2.2', qType: 'NS', value: {
+                    flags: 1024, answers: [{ type: 'CNAME', name: 'example.com', data: 'alias.example.net' }]
+                } },
+                { qname: 'example.com', serverIp: '192.0.2.2', qType: 'SOA', value }
+            ]));
+            assert.equal(result.zoneApex, 'com');
+            assert.ok(result.explorationLogs.some(log => log.status === 'CNAME_OBSERVED'));
+            if (value.error) assert.ok(result.explorationLogs.some(log => log.status === 'NETWORK_ERROR'));
+        });
+    }
+});
+
+test('別の権威サーバーから SOA を得た場合も、CNAME を記録して探索を続ける', async () => {
+    const result = await getZoneApex('example.com', new Map(), createZoneApexTestDependencies([
+        { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: {
+            flags: 0,
+            authorities: [
+                { type: 'NS', name: 'com', data: 'ns1.com' },
+                { type: 'NS', name: 'com', data: 'ns2.com' }
+            ],
+            additionals: [
+                { type: 'A', name: 'ns1.com', data: '192.0.2.2' },
+                { type: 'A', name: 'ns2.com', data: '192.0.2.3' }
+            ]
+        } },
+        { qname: 'example.com', serverIp: '192.0.2.2', qType: 'NS', value: {
+            flags: 1024, answers: [{ type: 'CNAME', name: 'example.com', data: 'alias.example.net' }]
+        } },
+        { qname: 'example.com', serverIp: '192.0.2.3', qType: 'NS', value: { flags: 1024, answers: [] } },
+        { qname: 'example.com', serverIp: '192.0.2.2', qType: 'SOA', value: { error: 'TIMEOUT' } },
+        { qname: 'example.com', serverIp: '192.0.2.3', qType: 'SOA', value: {
+            flags: 1024, answers: [{ type: 'SOA', name: 'example.com', data: {} }]
+        } }
+    ]));
+    assert.equal(result.zoneApex, 'example.com');
+    assert.ok(result.explorationLogs.some(log => log.status === 'CNAME_OBSERVED'));
+    assert.ok(result.explorationLogs.some(log => log.status === 'NETWORK_ERROR'));
+});
+
+test('中間ラベルの CNAME を記録し、その先の委任を探索する', async () => {
+    const result = await getZoneApex('child.alias.example.com', new Map(), createZoneApexTestDependencies([
+        { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: referralResponse('com', 'ns.com', '192.0.2.2') },
+        { qname: 'example.com', serverIp: '192.0.2.2', qType: 'NS', value: referralResponse('example.com', 'ns.example.com', '192.0.2.3') },
+        { qname: 'alias.example.com', serverIp: '192.0.2.3', qType: 'NS', value: {
+            flags: 1024, answers: [{ type: 'CNAME', name: 'alias.example.com', data: 'alias.example.net' }]
+        } },
+        { qname: 'alias.example.com', serverIp: '192.0.2.3', qType: 'SOA', value: { flags: 1024, answers: [] } },
+        { qname: 'child.alias.example.com', serverIp: '192.0.2.3', qType: 'NS', value: referralResponse('child.alias.example.com', 'ns.child.alias.example.com', '192.0.2.4') },
+        { qname: 'child.alias.example.com', serverIp: '192.0.2.4', qType: 'NS', value: { flags: 1024, answers: [{ type: 'NS', name: 'child.alias.example.com', data: 'ns.child.alias.example.com' }] } }
+    ]));
+    assert.equal(result.zoneApex, 'child.alias.example.com');
+    assert.ok(result.explorationLogs.some(log => log.status === 'CNAME_OBSERVED' && log.qname === 'alias.example.com'));
+});
+
+test('先へ進む根拠がない CNAME は探索終了として記録する', async () => {
+    const result = await getZoneApex('com', new Map(), createZoneApexTestDependencies([
+        { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: {
+            flags: 1024, answers: [{ type: 'CNAME', name: 'com', data: 'example.net' }]
+        } },
+        { qname: 'com', serverIp: '192.0.2.1', qType: 'SOA', value: { flags: 1024, answers: [] } }
+    ]));
+    assert.equal(result.zoneApex, '');
+    assert.equal(result.explorationLogs.at(-1).status, 'CNAME_FOUND');
 });
 
 test('DNAME と合成 CNAME を含む応答は、委任 NS があっても NS を追わずに探索を終了する', async () => {
@@ -894,7 +1001,7 @@ test('DNAME と合成 CNAME を含む応答は、委任 NS があっても NS �
     assert.equal(result.hasCnameOrDname, true);
     assert.equal(result.zoneApex, '');
     assert.ok(!result.explorationLogs.some(log => log.status === 'FOLLOW_DELEGATION' && log.qname === 'example.com'));
-    assert.ok(!result.explorationLogs.some(log => log.status === 'CNAME_WITH_NS'));
+    assert.ok(!result.explorationLogs.some(log => log.status === 'CNAME_OBSERVED'));
 });
 
 test('入力名への最終委任先にある CNAME を検出する', async () => {
@@ -914,14 +1021,12 @@ test('入力名への最終委任先にある CNAME を検出する', async () =
 
     const result = await getZoneApex('news.tv-asahi.co.jp', new Map(), dependencies);
 
-    assert.equal(result.hasCnameOrDname, true);
-    assert.equal(result.zoneApex, '');
-    assert.equal(result.explorationLogs.at(-1).status, 'DELEGATED_CNAME_FOUND');
-    assert.equal(result.explorationLogs.at(-1).cnameOwner, 'news.tv-asahi.co.jp');
-    assert.equal(result.explorationLogs.at(-1).cnameTarget, 'n.sni.global.fastly.net');
-    assert.equal(result.explorationLogs.at(-1).parentLogId, 'zone-apex-3');
-    assert.match(result.explorationLogs.at(-1).detail, /news\.tv-asahi\.co\.jp -> n\.sni\.global\.fastly\.net/);
-    assert.match(result.explorationLogs.at(-1).detail, /ゾーン設定または委任先の応答を確認/);
+    assert.equal(result.hasCnameOrDname, false);
+    assert.equal(result.zoneApex, 'news.tv-asahi.co.jp');
+    const cnameLog = result.explorationLogs.find(log => log.status === 'CNAME_OBSERVED');
+    assert.equal(cnameLog.cnameOwner, 'news.tv-asahi.co.jp');
+    assert.equal(cnameLog.cnameTarget, 'n.sni.global.fastly.net');
+    assert.equal(cnameLog.parentLogId, 'zone-apex-3');
 });
 
 test('委任先応答の CNAME が入力名と異なる場合は頂点の警告にしない', async () => {
@@ -938,10 +1043,10 @@ test('委任先応答の CNAME が入力名と異なる場合は頂点の警告�
     ]);
 
     const result = await getZoneApex('example.com', new Map(), dependencies);
-    assert.equal(result.explorationLogs.at(-1).status, 'CNAME_FOUND');
-    assert.equal(result.explorationLogs.at(-1).qname, 'example.com');
-    assert.equal(result.explorationLogs.at(-1).cnameOwner, 'other.example.com');
-    assert.equal(result.explorationLogs.at(-1).cnameTarget, 'alias.example.net');
+    const cnameLog = result.explorationLogs.find(log => log.status === 'CNAME_OBSERVED');
+    assert.equal(cnameLog.qname, 'example.com');
+    assert.equal(cnameLog.cnameOwner, 'other.example.com');
+    assert.equal(cnameLog.cnameTarget, 'alias.example.net');
 });
 
 test('探索応答の CNAME チェーンでは問い合わせ名の所有者を優先する', async () => {
@@ -956,12 +1061,12 @@ test('探索応答の CNAME チェーンでは問い合わせ名の所有者を�
                 ],
                 authorities: []
             }
-        }
+        },
+        { qname: 'example.com', serverIp: '192.0.2.2', qType: 'SOA', value: { flags: 1024, answers: [] } }
     ]);
 
     const result = await getZoneApex('example.com', new Map(), dependencies);
-    const cnameLog = result.explorationLogs.at(-1);
-    assert.equal(cnameLog.status, 'CNAME_FOUND');
+    const cnameLog = result.explorationLogs.find(log => log.status === 'CNAME_OBSERVED');
     assert.equal(cnameLog.qname, 'example.com');
     assert.equal(cnameLog.cnameOwner, 'example.com');
     assert.equal(cnameLog.cnameTarget, 'alias.example.net');
@@ -979,9 +1084,8 @@ test('委任先応答の CNAME チェーンは順序によらず入力名を優�
             ]);
 
             const result = await getZoneApex('example.com', new Map(), dependencies);
-            assert.equal(result.zoneApex, '');
-            assert.equal(result.explorationLogs.at(-1).status, 'DELEGATED_CNAME_FOUND');
-            assert.match(result.explorationLogs.at(-1).detail, /example\.com -> alias\.example\.net/);
+            assert.equal(result.zoneApex, 'example.com');
+            assert.match(result.explorationLogs.find(log => log.status === 'CNAME_OBSERVED').detail, /example\.com -> alias\.example\.net/);
         });
     }
 });
