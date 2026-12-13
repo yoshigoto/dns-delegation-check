@@ -1292,22 +1292,22 @@ function buildSummary(
         )
     );
     const rfcViolations = [];
-    if (isApexDetermined) {
-        if (apexCnames.length > 0) {
+    if (apexCnames.length > 0) {
+        rfcViolations.push(isEnglish
+            ? 'A CNAME is configured at a zone apex (RFC 2181 §10.1).'
+            : 'ゾーン頂点に CNAME が設定されています（RFC 2181 §10.1）。');
+        if (cnameCoexistsWithSoa) {
             rfcViolations.push(isEnglish
-                ? 'A CNAME is configured at the zone apex (RFC 2181 §10.1).'
-                : 'ゾーン頂点に CNAME が設定されています（RFC 2181 §10.1）。');
-            if (cnameCoexistsWithSoa) {
-                rfcViolations.push(isEnglish
-                    ? 'A CNAME coexists with an SOA record (RFC 2181 §10.1).'
-                    : 'CNAME と SOA が共存しています（RFC 2181 §10.1）。');
-            }
-            if (apexCnames.some(item => item.cnameWithNs)) {
-                rfcViolations.push(isEnglish
-                    ? 'A CNAME coexists with an NS record (RFC 2181 §10.1).'
-                    : 'CNAME と NS が共存しています（RFC 2181 §10.1）。');
-            }
+                ? 'A CNAME coexists with an SOA record (RFC 2181 §10.1).'
+                : 'CNAME と SOA が共存しています（RFC 2181 §10.1）。');
         }
+        if (apexCnames.some(item => item.cnameWithNs)) {
+            rfcViolations.push(isEnglish
+                ? 'A CNAME coexists with an NS record (RFC 2181 §10.1).'
+                : 'CNAME と NS が共存しています（RFC 2181 §10.1）。');
+        }
+    }
+    if (isApexDetermined) {
         if (apexSoaChecks.some(item => item.soaMatch.authoritative === true && item.soaMatch.soaPresent === false)) {
             rfcViolations.push(isEnglish
                 ? 'The required SOA record is missing at the zone apex (RFC 1034 §4.2.1).'

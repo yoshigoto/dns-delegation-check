@@ -436,7 +436,7 @@ test('探索を続けたゾーン頂点の CNAME は警告と所見に表示し�
     assert.match(getElementText(target), /CNAME_OBSERVED/);
     assert.match(getElementText(target), /example\.com -> alias\.example\.net/);
     assert.match(getElementText(target), /warning\(s\)\/error\(s\)/);
-    assert.match(getElementText(elements.get('summary-panel')), /Review needed: A CNAME.*Findings.*RFC violations.*CNAME is configured at the zone apex/s);
+    assert.match(getElementText(elements.get('summary-panel')), /Review needed: A CNAME.*Findings.*RFC violations.*CNAME is configured at a zone apex/s);
 });
 
 test('ゾーン頂点の CNAME 共存と必須レコードの欠落を所見と分けて表示する', () => {
@@ -484,6 +484,37 @@ test('ゾーン頂点の CNAME 共存と必須レコードの欠落を所見と�
     const missingViolations = getElementText(summaryPanel);
     assert.match(missingViolations, /ゾーン頂点に必須の SOA がありません.*RFC 1034 §4\.2\.1/);
     assert.match(missingViolations, /ゾーン頂点に必須の NS がありません.*RFC 1034 §4\.2\.1/);
+});
+
+test('最終的なゾーン頂点を確定できなくても探索途中の頂点 CNAME 違反を表示する', () => {
+    const logs = [
+        { status: 'FOLLOW_DELEGATION', qname: 'example.com' },
+        {
+            status: 'CNAME_OBSERVED', qname: 'example.com', cnameOwner: 'example.com',
+            cnameTarget: 'alias.example.net', server: 'ns.example.com',
+            cnameWithSoa: true, cnameWithNs: true,
+            detail: 'CNAME (example.com -> alias.example.net) を検出しました。参照先は追跡せず、探索を続けます。 (192.0.2.1)'
+        },
+        { status: 'LAME_DELEGATION_NO_NS_IP_ADDRESS', qname: 'child.example.com', detail: '委任先 NS の IP アドレスを取得できません。' }
+    ];
+    for (const [lang, heading, cname, soa, ns] of [
+        ['ja', 'RFC 違反', 'ゾーン頂点に CNAME が設定されています', 'CNAME と SOA が共存しています', 'CNAME と NS が共存しています'],
+        ['en', 'RFC violations', 'A CNAME is configured at a zone apex', 'A CNAME coexists with an SOA record', 'A CNAME coexists with an NS record']
+    ]) {
+        const { context, elements } = loadPage(lang);
+        context.buildSummary(logs);
+        const summary = getElementText(elements.get('summary-panel'));
+        for (const text of [heading, cname, soa, ns]) assert.ok(summary.includes(text), text);
+        assert.ok(summary.includes('example.com -> alias.example.net'));
+        assert.doesNotMatch(summary, /必須の (SOA|NS) がありません|The required (SOA|NS) record is missing/);
+    }
+
+    const { buildSummary, summaryPanel } = loadBuildSummary();
+    buildSummary([
+        { status: 'CNAME_OBSERVED', qname: 'www.example.com', cnameOwner: 'www.example.com' },
+        { status: 'LAME_DELEGATION_NO_NS_IP_ADDRESS', qname: 'example.com' }
+    ]);
+    assert.doesNotMatch(getElementText(summaryPanel), /RFC 違反/);
 });
 
 test('CNAME と SOA の共存はサーバーと所有者名の両方が一致する場合のみ表示する', () => {
