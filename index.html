@@ -810,6 +810,11 @@ async function startTrace() {
 
 function translateDetail(detail, status = '') {
     if (!isEnglish || !detail) return detail;
+    if (status === 'COLOCATED_ZONE_CHECK' || status === 'COLOCATED_ZONE_INCOMPLETE') {
+        return detail
+            .replace('親子同居の到達済みサーバーで子ゾーンの検査は不完全です。', 'The child-zone check on a reached server is incomplete.')
+            .replace('親子同居の到達済みサーバーで子ゾーンの検査を行いました。', 'Checked the child zone on a reached server.');
+    }
     const fixedTranslations = new Map([
         ['リクエストが多すぎます。しばらく待ってから再度お試しください。', 'Too many requests. Please wait and try again.'],
         ['サーバーが混み合っています。しばらく待ってから再度お試しください。', 'The server is busy. Please wait and try again.'],
@@ -947,6 +952,12 @@ function translateSoaFailureDetail(detail) {
         .replace(/\((\d+) 回送信\)/, '($1 attempts)');
 }
 
+function reachedServersScope(comparison) {
+    return comparison?.reachedServersOnly
+        ? (isEnglish ? ' (reached servers only)' : '（到達済みサーバーのみ）')
+        : '';
+}
+
 function buildSoaMatchText(soaMatch) {
     const cachedNote = soaMatch.cached ? (isEnglish ? ' (cached)' : ' (キャッシュ再利用)') : '';
     if (soaMatch.failure) {
@@ -997,6 +1008,9 @@ function buildSoaMatchText(soaMatch) {
         lines.push(isEnglish
             ? `⚠️ SOA data (including serial numbers and TTLs) could not be compared across all authoritative servers. Reason: Only ${compared} of ${total} servers returned comparable SOA data.`
             : `⚠️ SOA 内容（シリアル番号と TTL を含む）を権威サーバー全台で比較できません。理由：比較可能な応答は ${compared}/${total} 台のみ。`);
+    }
+    if (soaMatch.reachedServersOnly && status) {
+        lines.push(isEnglish ? 'ℹ️ Comparison covers reached servers only.' : 'ℹ️ 比較対象は到達済みサーバーのみです。');
     }
     return lines.join('\n');
 }
@@ -1279,6 +1293,46 @@ function buildSummary(
     const queryLimitExceeded = logData.some(item => item.status === 'QUERY_LIMIT_EXCEEDED');
     const colocatedDelegation = parentDelegationUnavailable;
     const isApexDetermined = apexName !== '未判定' && apexName !== 'Undetermined';
+    const apexNameNormalized = normalizeUserDomain(apexName);
+    const apexSoaChecks = logData.filter(item =>
+        item.soaMatch && normalizeUserDomain(item.soaMatch.zone || '') === apexNameNormalized
+    );
+    const cnameCoexistsWithSoa = apexCnames.some(cname =>
+        cname.cnameWithSoa || logData.some(item =>
+            cname.serverIp && item.server === cname.serverIp &&
+            item.soaMatch?.record &&
+            item.soaMatch.ownerMatch === true &&
+            normalizeUserDomain(item.soaMatch.zone || '') === normalizeUserDomain(cname.cnameOwner || '')
+        )
+    );
+    const rfcViolations = [];
+    if (apexCnames.length > 0) {
+        rfcViolations.push(isEnglish
+            ? 'A CNAME is configured at a zone apex (RFC 2181 §10.1).'
+            : 'ゾーン頂点に CNAME が設定されています（RFC 2181 §10.1）。');
+        if (cnameCoexistsWithSoa) {
+            rfcViolations.push(isEnglish
+                ? 'A CNAME coexists with an SOA record (RFC 2181 §10.1).'
+                : 'CNAME と SOA が共存しています（RFC 2181 §10.1）。');
+        }
+        if (apexCnames.some(item => item.cnameWithNs)) {
+            rfcViolations.push(isEnglish
+                ? 'A CNAME coexists with an NS record (RFC 2181 §10.1).'
+                : 'CNAME と NS が共存しています（RFC 2181 §10.1）。');
+        }
+    }
+    if (isApexDetermined) {
+        if (apexSoaChecks.some(item => item.soaMatch.authoritative === true && item.soaMatch.soaPresent === false)) {
+            rfcViolations.push(isEnglish
+                ? 'The required SOA record is missing at the zone apex (RFC 1034 §4.2.1).'
+                : 'ゾーン頂点に必須の SOA がありません（RFC 1034 §4.2.1）。');
+        }
+        if ((childNsComparison?.missingServers || []).length > 0) {
+            rfcViolations.push(isEnglish
+                ? 'The required NS record is missing at the zone apex on one or more authoritative servers (RFC 1034 §4.2.1).'
+                : '一部の権威サーバーで、ゾーン頂点に必須の NS がありません（RFC 1034 §4.2.1）。');
+        }
+    }
     const parentNsMismatch = ['MISMATCH', 'MISMATCH_INCOMPLETE'].includes(parentNsComparison?.status);
     const parentNsComparisonNeedsReview = ['INCOMPLETE', 'SINGLE_SERVER', 'NO_RRSET'].includes(parentNsComparison?.status);
     const parentNsComparisonText = parentNsMismatch
@@ -1386,6 +1440,12 @@ function buildSummary(
     if (glueComparisonIncomplete) {
         completenessIssues.push(isEnglish ? 'Glue comparison incomplete' : 'Glue の照合が不完全');
     }
+    const colocatedIncompleteCount = logData.filter(item => item.status === 'COLOCATED_ZONE_INCOMPLETE').length;
+    if (colocatedIncompleteCount > 0) {
+        completenessIssues.push(isEnglish
+            ? `Incomplete child-zone checks on reached servers: ${colocatedIncompleteCount}`
+            : `到達済みサーバーの子ゾーン検査が不完全 ${colocatedIncompleteCount} 台`);
+    }
 
     const summaryItems = [
         {
@@ -1403,7 +1463,7 @@ function buildSummary(
         },
         {
             label: isEnglish ? 'NS names across child authoritative servers' : '子の権威サーバー間の NS 名',
-            value: childNsComparisonText,
+            value: childNsComparisonText + reachedServersScope(childNsComparison),
             tone: childNsMismatch || childNsComparisonNeedsReview
                 ? 'warning' : childNsComparison?.status === 'MATCH' ? 'success' : 'info',
             target: 'child-ns-soa-comparison'
@@ -1434,7 +1494,7 @@ function buildSummary(
         },
         {
             label: isEnglish ? 'SOA data across child servers (including serial numbers and TTLs)' : '子サーバー間の権威 SOA 内容（シリアル番号と TTL を含む）',
-            value: soaComparisonText,
+            value: soaComparisonText + reachedServersScope(childNsComparison),
             tone: soaMismatch || soaComparisonIncomplete
                 ? 'warning' : soaComparisonStatuses.has('MATCH') ? 'success' : 'info',
             target: 'child-ns-soa-comparison'
@@ -1483,7 +1543,8 @@ function buildSummary(
 
     const findingStatuses = new Set([
         'NETWORK_ERROR', 'UNEXPECTED_RESPONSE', 'QUERY_LIMIT_EXCEEDED',
-        'ZONE_APEX_LOOKUP_TIMEOUT', 'SOA_COMPARISON_INCOMPLETE', 'GLUE_COMPARISON_INCOMPLETE', 'ADDRESS_LIMIT_EXCEEDED'
+        'ZONE_APEX_LOOKUP_TIMEOUT', 'SOA_COMPARISON_INCOMPLETE', 'GLUE_COMPARISON_INCOMPLETE', 'ADDRESS_LIMIT_EXCEEDED',
+        'COLOCATED_ZONE_INCOMPLETE'
     ]);
     const seenFindings = new Set();
     const findings = logData.filter(item => {
@@ -1755,11 +1816,6 @@ function buildSummary(
                     ? `${isEnglish ? 'Retry failed: ' : '再試行に失敗しました: '}${translateDetail(item.detail) || item.detail}`
                 : translateDetail(item.detail, item.status) || '';
             text.textContent = `${serverLabel ? `${serverLabel}: ` : ''}${detail}`;
-            if (item.status === 'CNAME_OBSERVED') {
-                text.textContent += isEnglish
-                    ? ' A CNAME cannot coexist with the SOA and NS records required at a zone apex (RFC 2181 §10.1).'
-                    : ' ゾーン頂点に必須の SOA・NS と CNAME は共存できません（RFC 2181 §10.1）。';
-            }
             row.appendChild(status);
             row.appendChild(text);
             list.appendChild(row);
@@ -1773,6 +1829,21 @@ function buildSummary(
         }
         summaryPanel.appendChild(findingsTitle);
         summaryPanel.appendChild(list);
+    }
+    if (rfcViolations.length > 0) {
+        const violationsTitle = document.createElement('div');
+        violationsTitle.className = 'summary-title summary-findings-title';
+        violationsTitle.id = 'rfc-violations';
+        violationsTitle.textContent = isEnglish ? 'RFC violations' : 'RFC 違反';
+        const violationsList = document.createElement('ul');
+        violationsList.className = 'summary-findings';
+        rfcViolations.forEach(detail => {
+            const row = document.createElement('li');
+            row.textContent = detail;
+            violationsList.appendChild(row);
+        });
+        summaryPanel.appendChild(violationsTitle);
+        summaryPanel.appendChild(violationsList);
     }
     summaryPanel.classList.add('visible');
 }
@@ -1838,7 +1909,7 @@ function logStatusTypeKey(status, isZoneApexLog) {
     if (status === 'SUCCESS') typeKey = 'SUCCESS';
     if (status === 'COLOCATED_DELEGATION') typeKey = 'COLOCATED';
     if (status && status.startsWith('LAME_DELEGATION')) typeKey = 'LAME';
-    if (['SOA_COMPARISON_INCOMPLETE', 'GLUE_COMPARISON_INCOMPLETE', 'ADDRESS_LIMIT_EXCEEDED'].includes(status)) typeKey = 'WARNING';
+    if (['SOA_COMPARISON_INCOMPLETE', 'GLUE_COMPARISON_INCOMPLETE', 'ADDRESS_LIMIT_EXCEEDED', 'COLOCATED_ZONE_INCOMPLETE'].includes(status)) typeKey = 'WARNING';
     if (status === 'ERROR' || status === 'NETWORK_ERROR' || status === 'ADDRESS_RECORD_FOUND' ||
         status === 'CNAME_FOUND' || status === 'DNAME_FOUND' || status === 'DELEGATED_CNAME_FOUND' ||
         status === 'ZONE_APEX_LOOKUP_TIMEOUT' || status === 'QUERY_LIMIT_EXCEEDED' || status === 'UNEXPECTED_RESPONSE') {
@@ -2035,7 +2106,8 @@ function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison
             }
 
             if (node.childNsInfo && Array.isArray(node.childNsInfo.nsRrset)) {
-                const childNsLabel = isEnglish ? 'Child authoritative NS RRset' : '子の権威 NS RRset';
+                const childNsLabel = (isEnglish ? 'Child authoritative NS RRset' : '子の権威 NS RRset')
+                    + reachedServersScope(node.childNsInfo);
                 const childNsMatches = node.childNsInfo.comparisonStatus === 'MATCH';
                 if (childNsMatches && childNsMatchShown) {
                     chips.push(createCheckChip(childNsLabel, true, null, {
@@ -2119,7 +2191,8 @@ function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison
 
             if (node.soaMatch) {
                 const serial = node.soaMatch.record?.serial;
-                const soaLabel = isEnglish ? 'Authoritative SOA response (AA flag)' : 'SOA の権威応答（AA フラグ）';
+                const soaLabel = (isEnglish ? 'Authoritative SOA response (AA flag)' : 'SOA の権威応答（AA フラグ）')
+                    + reachedServersScope(node.soaMatch);
                 const soaSerial = node.soaMatch.success && serial != null ? `${isEnglish ? 'serial' : 'シリアル番号'} ${serial}` : '';
                 // 全サーバーで SOA が同一なら、同じ内容を繰り返さず最初の 1 件だけ展開する
                 const soaKey = `${node.soaMatch.zone}|${JSON.stringify(node.soaMatch.record)}`;
@@ -2416,7 +2489,7 @@ function childNsRrsetComparisonSummary(comparison) {
             ? 'No authoritative NS RRset was found in the child responses.'
             : '子サーバーの応答に権威 NS RRset がありませんでした。'
     };
-    return summaryText[comparison.status] || summaryText.NO_RRSET;
+    return (summaryText[comparison.status] || summaryText.NO_RRSET) + reachedServersScope(comparison);
 }
 
 function renderChildNsRrsetResult(comparison, target) {
@@ -2520,7 +2593,7 @@ function renderChildSoaComparison(comparison, target) {
             : `SOA を確認できた子サーバーが1台以下のため、サーバー間の比較はできません（SOA を取得できたのは ${responseCount} 台）。`
     };
     const summary = document.createElement('p');
-    summary.textContent = summaryText[comparison.status] || summaryText.INCOMPLETE;
+    summary.textContent = (summaryText[comparison.status] || summaryText.INCOMPLETE) + reachedServersScope(comparison);
     box.appendChild(summary);
 
     const received = isEnglish ? 'SOA received' : 'SOA 取得済み';
@@ -2547,9 +2620,13 @@ function renderChildComparison(childNsComparison, childSoaComparison, target, tr
 
     const note = document.createElement('p');
     note.className = 'glue-note';
-    note.textContent = isEnglish
-        ? 'Compares the set of NS names (NS RRset) and the SOA record that each child authoritative server returns for the zone. NS names that appear only in the child (not in the parent delegation) are resolved and queried as well. NS names are compared ignoring order, case and trailing dots; SOA is compared by all fields including the serial number and TTL.'
-        : '子の各権威サーバーが対象ゾーンについて返した NS 名の集合（NS RRset）と SOA を比較します。親の委任にはなく子のサーバーだけが返す NS 名も、名前解決して問い合わせ対象に加えます。NS 名は順序・大文字小文字・末尾のドットを区別せず、SOA はシリアル番号と TTL を含む全項目を比較します。';
+    note.textContent = childNsComparison?.reachedServersOnly
+        ? (isEnglish
+            ? 'The parent delegation could not be obtained. Only servers reached during discovery were checked; other child servers may exist. NS names are compared ignoring order, case and trailing dots; SOA is compared by all fields including the serial number and TTL.'
+            : '親の委任を取得できないため、探索で到達したサーバーのみを検査しました。他にも子サーバーが存在する可能性があります。NS 名は順序・大文字小文字・末尾のドットを区別せず、SOA はシリアル番号と TTL を含む全項目を比較します。')
+        : (isEnglish
+            ? 'Compares the set of NS names (NS RRset) and the SOA record that each child authoritative server returns for the zone. NS names that appear only in the child (not in the parent delegation) are resolved and queried as well. NS names are compared ignoring order, case and trailing dots; SOA is compared by all fields including the serial number and TTL.'
+            : '子の各権威サーバーが対象ゾーンについて返した NS 名の集合（NS RRset）と SOA を比較します。親の委任にはなく子のサーバーだけが返す NS 名も、名前解決して問い合わせ対象に加えます。NS 名は順序・大文字小文字・末尾のドットを区別せず、SOA はシリアル番号と TTL を含む全項目を比較します。');
     target.appendChild(note);
 
     if (!childNsComparison && !childSoaComparison) {
@@ -2578,7 +2655,8 @@ function renderChildComparison(childNsComparison, childSoaComparison, target, tr
 }
 
 function isChildServerDiagnostic(item) {
-    return item.childOnly === true || item.parent != null || item.nsMatch || item.lameDelegation ||
+    return item.childOnly === true || item.status === 'LAME_DELEGATION_INVALID_NS_NAME' ||
+        item.parent != null || item.nsMatch || item.lameDelegation ||
         item.tcpCheck || item.soaMatch?.zone || (item.glueMatches || []).length > 0;
 }
 

@@ -856,6 +856,9 @@ test('CNAME と同時に返された委任 NS をたどり、委任先でも頂�
     assert.equal(warnings.length, 2);
     assert.equal(warnings[0].cnameOwner, 'example.com');
     assert.equal(warnings[0].cnameTarget, 'alias.example.net');
+    assert.equal(warnings[0].cnameWithNs, false);
+    assert.equal(warnings[1].cnameWithNs, true);
+    assert.equal(warnings[1].serverIp, '192.0.2.3');
     assert.equal(warnings[1].parentLogId, result.explorationLogs.find(log =>
         log.status === 'FOLLOW_DELEGATION' && log.qname === 'example.com').id);
     assert.equal(result.explorationLogs.at(-1).status, 'ZONE_APEX_FOUND');
@@ -884,6 +887,24 @@ test('親子同居の頂点 NS を優先し、参照先の NS や SOA なら上�
     }
 });
 
+test('問い合わせ名と異なる CNAME 所有者に頂点 NS・SOA の共存を記録しない', async () => {
+    const result = await getZoneApex('example.com', new Map(), createZoneApexTestDependencies([
+        { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: referralResponse('com', 'ns.com', '192.0.2.2') },
+        { qname: 'example.com', serverIp: '192.0.2.2', qType: 'NS', value: {
+            flags: 1024,
+            answers: [
+                { type: 'CNAME', name: 'other.example.com', data: 'alias.example.net' },
+                { type: 'NS', name: 'example.com', data: 'ns.example.com' },
+                { type: 'SOA', name: 'example.com', data: {} }
+            ]
+        } }
+    ]));
+    const cname = result.explorationLogs.find(log => log.status === 'CNAME_OBSERVED');
+    assert.equal(cname.cnameOwner, 'other.example.com');
+    assert.equal(cname.cnameWithNs, false);
+    assert.equal(cname.cnameWithSoa, false);
+});
+
 test('CNAME に加え問い合わせ名の権威 SOA があれば、その名前を頂点として探索を続ける', async t => {
     for (const inNsResponse of [true, false]) {
         await t.test(inNsResponse ? 'NS 応答内の SOA' : 'SOA の追加問い合わせ', async () => {
@@ -901,7 +922,8 @@ test('CNAME に加え問い合わせ名の権威 SOA があれば、その名前
             const result = await getZoneApex('example.com', new Map(), createZoneApexTestDependencies(responses));
             assert.equal(result.zoneApex, 'example.com');
             assert.equal(result.parentDelegationUnavailable, true);
-            assert.ok(result.explorationLogs.some(log => log.status === 'CNAME_OBSERVED'));
+            assert.ok(result.explorationLogs.some(log =>
+                log.status === 'CNAME_OBSERVED' && log.cnameWithSoa === true));
             assert.match(result.explorationLogs.find(log => log.status === 'COLOCATED_DELEGATION').detail, /権威 SOA/);
         });
     }

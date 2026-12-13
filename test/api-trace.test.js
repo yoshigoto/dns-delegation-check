@@ -25,7 +25,8 @@ function authoritative(answers) {
 function createDnsFixture({
     mismatch = false, colocated = false, cname = false, childRrsets = null,
     timeoutChildIPs = [], nonAuthoritativeChildIPs = [], childOnlyServers = [],
-    childSoaSerials = [], timeoutChildAaaa = false
+    childSoaSerials = [], timeoutChildAaaa = false,
+    colocatedNsResponse, colocatedSoaResponse, colocatedDsResponse
 } = {}) {
     const queries = [];
     const resolutions = [];
@@ -33,7 +34,7 @@ function createDnsFixture({
         ? [{ ip: childIP, name: 'ns1.example.com' }, { ip: '8.8.4.4', name: 'ns2.example.com' }]
         : [{ ip: childIP, name: 'ns.example.com' }];
     const parentResponse = colocated
-        ? authoritative([{ type: 'NS', name: 'example.com', data: 'ns.com' }])
+        ? colocatedNsResponse ?? authoritative([{ type: 'NS', name: 'example.com', data: 'ns.com' }])
         : {
             flags: 0,
             answers: [],
@@ -86,6 +87,10 @@ function createDnsFixture({
     const responses = new Map([
         [`${rootIP}|com|NS`, referral('com', 'ns.com', parentIP)],
         [`${parentIP}|example.com|NS`, parentResponse],
+        ...(colocated ? [
+            [`${parentIP}|example.com|SOA`, colocatedSoaResponse ?? childResponses[1][1]],
+            [`${parentIP}|example.com|DS`, colocatedDsResponse ?? authoritative([{ type: 'DS', name: 'example.com', data: {} }])]
+        ] : []),
         ...childResponses,
         ...childOnlyResponses
     ]);
@@ -549,7 +554,7 @@ test('POST /api/trace は権威 SOA があっても NS の空の権威応答を�
     });
 });
 
-test('POST /api/trace は非権威 NOERROR 応答を応答済み・apex NS なしとして集計する', async t => {
+test('POST /api/trace は非権威 NOERROR 応答を NS 欠落ではなく比較不能として集計する', async t => {
     const rrset = ['ns1.example.com'];
     const fixture = createDnsFixture({
         childRrsets: [rrset, rrset],
@@ -557,14 +562,12 @@ test('POST /api/trace は非権威 NOERROR 応答を応答済み・apex NS な�
     });
     await withServer(t, fixture.dependencies, async baseUrl => {
         const body = await requestTrace(baseUrl);
-        assert.equal(body.childNsComparison.status, 'MISMATCH');
-        assert.equal(body.childNsComparison.respondingServerCount, 2);
-        assert.deepEqual(body.childNsComparison.missingServers, [{
-            server: childIP,
-            serverName: 'ns1.example.com'
-        }]);
+        assert.equal(body.childNsComparison.status, 'INCOMPLETE');
+        assert.equal(body.childNsComparison.respondingServerCount, 1);
+        assert.deepEqual(body.childNsComparison.missingServers, []);
+        assert.deepEqual(body.childNsComparison.unavailableServers.map(server => server.server), [childIP]);
         const nonAuthoritative = body.traceLog.find(log => log.server === childIP);
-        assert.deepEqual(nonAuthoritative.childNsInfo.nsRrset, []);
+        assert.equal(nonAuthoritative.childNsInfo, undefined);
     });
 });
 
@@ -589,16 +592,212 @@ test('POST /api/trace はタイムアウトした子権威サーバーを比較�
     });
 });
 
-test('POST /api/trace は親子同居で比較不能の場合も所定の JSON で返す', async t => {
+test('POST /api/trace は親子同居でも到達済みサーバーの子ゾーン NS と SOA を確認する', async t => {
     const fixture = createDnsFixture({ colocated: true });
     await withServer(t, fixture.dependencies, async baseUrl => {
         const body = await requestTrace(baseUrl);
         assert.equal(body.parentDelegationUnavailable, true);
         assert.deepEqual(body.parentGlueInfos, []);
-        assert.deepEqual(body.traceLog.map(log => log.status), ['COLOCATED_DELEGATION']);
+        assert.deepEqual(body.traceLog.map(log => log.status), ['COLOCATED_DELEGATION', 'COLOCATED_ZONE_CHECK']);
         assert.equal(body.zoneApexLog.at(-1).status, 'ZONE_APEX_FOUND');
-        assert.equal(fixture.queries.length, 2, 'Do not trace a colocated delegation');
+        assert.equal(body.parentNsComparison, null);
+        assert.equal(body.childNsComparison.reachedServersOnly, true);
+        assert.deepEqual(body.childNsComparison.missingServers, []);
+        assert.equal(body.childNsComparison.groups[0].nsNames[0], 'ns.com');
+        assert.equal(body.childSoaComparison.groups[0].record.owner, 'example.com');
+        assert.ok(fixture.queries.some(query => query.serverIP === parentIP && query.type === 'SOA'));
     });
+});
+
+test('親子同居でも IP アドレス形式の NS を警告し、新たな NS の名前解決や問い合わせをしない', async t => {
+    const fixture = createDnsFixture({
+        colocated: true,
+        colocatedNsResponse: authoritative([
+            { type: 'NS', name: 'example.com', data: '192.0.2.50' },
+            { type: 'NS', name: 'example.com', data: 'unreached.example.net' }
+        ])
+    });
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.deepEqual(body.childNsComparison.invalidNsNames, ['192.0.2.50']);
+        assert.deepEqual(body.childNsComparison.childOnlyNs, []);
+        const invalid = body.traceLog.find(log => log.status === 'LAME_DELEGATION_INVALID_NS_NAME');
+        assert.equal(invalid.server, '192.0.2.50');
+        assert.equal(invalid.childOnly, false);
+        assert.deepEqual(fixture.resolutions.map(({ name }) => name), ['a.root-servers.net']);
+        assert.ok(fixture.queries.every(query => [rootIP, parentIP].includes(query.serverIP)));
+        assert.ok(fixture.queries.every(query => !['192.0.2.50', 'unreached.example.net'].includes(query.name)));
+    });
+});
+
+test('親子同居では同一サーバーの子ゾーン権威応答を根拠に NS・SOA の欠落を区別する', async t => {
+    const parentSoa = { type: 'SOA', name: 'com', data: {} };
+    for (const [label, options, missingNs, missingSoa] of [
+        ['NS 欠落', { colocatedNsResponse: authoritative([]) }, true, false],
+        ['SOA 欠落', { colocatedSoaResponse: authoritative([]) }, false, true],
+        ['親ゾーンの否定応答', {
+            colocatedNsResponse: { ...authoritative([]), authorities: [parentSoa] },
+            colocatedSoaResponse: { ...authoritative([]), authorities: [parentSoa] }
+        }, false, false],
+        ['親ゾーンの NS 否定応答と子の SOA', {
+            colocatedNsResponse: { ...authoritative([]), authorities: [parentSoa] }
+        }, false, false],
+        ['NS の CNAME 応答', {
+            colocatedNsResponse: authoritative([{ type: 'CNAME', name: 'example.com', data: 'alias.example.net' }])
+        }, false, false],
+        ['非権威 SOA 応答', {
+            colocatedSoaResponse: { flags: 0, answers: [], authorities: [] }
+        }, false, false],
+        ['親ゾーンの SOA 否定応答', {
+            colocatedSoaResponse: { ...authoritative([]), authorities: [parentSoa] }
+        }, false, false],
+        ['SOA タイムアウト', {
+            colocatedNsResponse: authoritative([]), colocatedSoaResponse: { error: 'TIMEOUT' }
+        }, false, false],
+        ['SOA の CNAME 応答', {
+            colocatedSoaResponse: authoritative([{ type: 'CNAME', name: 'example.com', data: 'alias.example.net' }])
+        }, false, false]
+    ]) {
+        await t.test(label, async t => {
+            const fixture = createDnsFixture({ colocated: true, ...options });
+            await withServer(t, fixture.dependencies, async baseUrl => {
+                const body = await requestTrace(baseUrl);
+                assert.equal(body.parentDelegationUnavailable, true);
+                assert.equal(body.parentNsComparison, null);
+                assert.equal(body.childNsComparison.missingServers.length > 0, missingNs);
+                const log = body.traceLog.find(entry => entry.server === parentIP);
+                assert.equal(log.soaMatch.authoritative === true && log.soaMatch.soaPresent === false, missingSoa);
+                if (!missingNs && options.colocatedNsResponse) {
+                    assert.equal(body.childNsComparison.status, 'INCOMPLETE');
+                    assert.equal(body.childNsComparison.unavailableServers[0].server, parentIP);
+                }
+                if (label === 'SOA タイムアウト') assert.match(log.detail, /SOA: TIMEOUT/);
+            });
+        });
+    }
+});
+
+test('親子同居の NS 検査が不完全でも SOA を確認し、NS 欠落とはしない', async t => {
+    for (const [label, response, detail] of [
+        ['タイムアウト', { error: 'TIMEOUT' }, /NS: TIMEOUT/],
+        ['非権威応答', { flags: 0, answers: [], authorities: [] }, /NS: NOERROR \(AA=0\)/]
+    ]) {
+        await t.test(label, async t => {
+            const fixture = createDnsFixture({ colocated: true });
+            const query = fixture.dependencies.queryDirectlyUDP;
+            let nsQueries = 0;
+            fixture.dependencies.queryDirectlyUDP = async (...args) => {
+                if (args[0] === 'example.com' && args[1] === parentIP && args[3] === 'NS' && ++nsQueries === 2) {
+                    return response;
+                }
+                return query(...args);
+            };
+            await withServer(t, fixture.dependencies, async baseUrl => {
+                const body = await requestTrace(baseUrl);
+                assert.deepEqual(body.childNsComparison.missingServers, []);
+                assert.equal(body.childNsComparison.status, 'INCOMPLETE');
+                assert.equal(body.childSoaComparison.groups[0].record.owner, 'example.com');
+                assert.match(body.traceLog.find(log => log.server === parentIP).detail, detail);
+            });
+        });
+    }
+});
+
+test('親子同居では別のサーバーの SOA を NS 欠落の根拠にしない', async t => {
+    const fixture = createDnsFixture({
+        colocated: true, colocatedNsResponse: authoritative([]), colocatedSoaResponse: { error: 'TIMEOUT' }
+    });
+    const query = fixture.dependencies.queryDirectlyUDP;
+    const secondIP = '8.8.4.4';
+    fixture.dependencies.queryDirectlyUDP = async (name, serverIP, cache, type, options) => {
+        if (name === 'com' && serverIP === rootIP && type === 'NS') {
+            const response = referral('com', 'ns.com', parentIP);
+            response.authorities.push({ type: 'NS', name: 'com', data: 'ns2.com' });
+            response.additionals.push({ type: 'A', name: 'ns2.com', data: secondIP });
+            return response;
+        }
+        return query(name, serverIP === secondIP ? childIP : serverIP, cache, type, options);
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.deepEqual(body.childNsComparison.missingServers, []);
+        assert.equal(body.childNsComparison.status, 'INCOMPLETE');
+        assert.deepEqual(body.childNsComparison.unavailableServers.map(server => server.server), [parentIP]);
+        assert.equal(body.childSoaComparison.groups[0].servers[0].server, secondIP);
+    });
+});
+
+test('親子同居では複数の到達済みサーバーが一致しても全子サーバーの一致と断定しない', async t => {
+    const fixture = createDnsFixture({ colocated: true });
+    const query = fixture.dependencies.queryDirectlyUDP;
+    const secondIP = '8.8.4.4';
+    fixture.dependencies.queryDirectlyUDP = async (name, serverIP, cache, type, options) => {
+        if (name === 'com' && serverIP === rootIP && type === 'NS') {
+            const response = referral('com', 'ns.com', parentIP);
+            response.authorities.push({ type: 'NS', name: 'com', data: 'ns2.com' });
+            response.additionals.push({ type: 'A', name: 'ns2.com', data: secondIP });
+            return response;
+        }
+        return query(name, serverIP === secondIP ? parentIP : serverIP, cache, type, options);
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.equal(body.childNsComparison.queriedServerCount, 2);
+        assert.equal(body.childNsComparison.status, 'MATCH');
+        assert.equal(body.childSoaComparison.status, 'MATCH');
+        assert.equal(body.childNsComparison.reachedServersOnly, true);
+        assert.equal(body.childSoaComparison.reachedServersOnly, true);
+        const checks = body.traceLog.filter(log => log.status === 'COLOCATED_ZONE_CHECK');
+        assert.equal(checks.length, 2);
+        assert.ok(checks.every(log => log.childNsInfo.comparisonStatus === 'MATCH' && log.childNsInfo.reachedServersOnly));
+        assert.ok(checks.every(log => log.soaMatch.comparisonStatus === 'MATCH' && log.soaMatch.reachedServersOnly && log.soaMatch.success));
+    });
+});
+
+test('親子同居では到達済みサーバー内の不一致と実際の応答不足を区別する', async t => {
+    for (const [label, expected] of [
+        ['不一致', 'MISMATCH'], ['応答不足', 'INCOMPLETE'], ['不一致と応答不足', 'MISMATCH_INCOMPLETE']
+    ]) {
+        await t.test(label, async t => {
+            const fixture = createDnsFixture({ colocated: true });
+            const query = fixture.dependencies.queryDirectlyUDP;
+            const secondIP = '8.8.4.4';
+            const thirdIP = '8.8.8.9';
+            fixture.dependencies.queryDirectlyUDP = async (name, serverIP, cache, type, options) => {
+                if (name === 'com' && serverIP === rootIP && type === 'NS') {
+                    const response = referral('com', 'ns.com', parentIP);
+                    response.authorities.push({ type: 'NS', name: 'com', data: 'ns2.com' });
+                    response.additionals.push({ type: 'A', name: 'ns2.com', data: secondIP });
+                    if (expected === 'MISMATCH_INCOMPLETE') {
+                        response.authorities.push({ type: 'NS', name: 'com', data: 'ns3.com' });
+                        response.additionals.push({ type: 'A', name: 'ns3.com', data: thirdIP });
+                    }
+                    return response;
+                }
+                if (serverIP === thirdIP && name === 'example.com' && ['NS', 'SOA'].includes(type)) {
+                    return { error: 'TIMEOUT' };
+                }
+                if (serverIP === secondIP && name === 'example.com' && ['NS', 'SOA'].includes(type)) {
+                    if (expected === 'INCOMPLETE') return { error: 'TIMEOUT' };
+                    const response = await query(name, parentIP, cache, type, options);
+                    if (type === 'NS') return authoritative([{ type: 'NS', name, data: 'other.example.net' }]);
+                    return { ...response, answers: response.answers.map(record => ({
+                        ...record, data: { ...record.data, serial: record.data.serial + 1 }
+                    })) };
+                }
+                return query(name, serverIP, cache, type, options);
+            };
+            await withServer(t, fixture.dependencies, async baseUrl => {
+                const body = await requestTrace(baseUrl);
+                assert.equal(body.childNsComparison.status, expected);
+                assert.equal(body.childSoaComparison.status, expected);
+                assert.equal(body.childNsComparison.reachedServersOnly, true);
+                assert.equal(body.childSoaComparison.reachedServersOnly, true);
+                assert.ok(body.traceLog.some(log => log.soaMatch?.comparisonStatus === expected));
+                assert.deepEqual(fixture.resolutions.map(({ name }) => name), ['a.root-servers.net']);
+            });
+        });
+    }
 });
 
 test('POST /api/trace は親の権威応答に CNAME と委任 NS があっても子の NS・SOA を検査する', async t => {

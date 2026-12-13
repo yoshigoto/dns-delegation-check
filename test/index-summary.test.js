@@ -424,7 +424,8 @@ test('探索を続けたゾーン頂点の CNAME は警告と所見に表示し�
     await startTrace();
     assert.deepEqual(submittedDomains, ['example.com']);
     assert.match(summaryPanel.children[0].textContent, /要確認: ゾーン頂点で CNAME/);
-    assert.match(getElementText(summaryPanel), /検出された所見.*example\.com -> alias\.example\.net.*SOA・NS.*RFC 2181/s);
+    assert.match(getElementText(summaryPanel), /検出された所見.*example\.com -> alias\.example\.net.*RFC 違反.*ゾーン頂点に CNAME が設定されています/s);
+    assert.doesNotMatch(getElementText(summaryPanel), /CNAME と SOA|CNAME と NS/);
     const { context, elements } = loadPage('en');
     assert.match(context.translateDetail(detail, 'CNAME_OBSERVED'), /example\.com -> alias\.example\.net.*without following/);
     const target = createElement();
@@ -435,7 +436,108 @@ test('探索を続けたゾーン頂点の CNAME は警告と所見に表示し�
     assert.match(getElementText(target), /CNAME_OBSERVED/);
     assert.match(getElementText(target), /example\.com -> alias\.example\.net/);
     assert.match(getElementText(target), /warning\(s\)\/error\(s\)/);
-    assert.match(getElementText(elements.get('summary-panel')), /Review needed: A CNAME.*Findings.*cannot coexist.*RFC 2181/s);
+    assert.match(getElementText(elements.get('summary-panel')), /Review needed: A CNAME.*Findings.*RFC violations.*CNAME is configured at a zone apex/s);
+});
+
+test('ゾーン頂点の CNAME 共存と必須レコードの欠落を所見と分けて表示する', () => {
+    const { buildSummary, summaryPanel } = loadBuildSummary();
+    buildSummary([
+        { status: 'ZONE_APEX_FOUND', qname: 'example.com', detail: 'ゾーン頂点を確定: example.com。' },
+        {
+            status: 'CNAME_OBSERVED', qname: 'example.com', cnameOwner: 'example.com',
+            serverIp: '192.0.2.1', cnameWithSoa: false, cnameWithNs: true
+        },
+        {
+            status: 'SUCCESS', server: '192.0.2.1',
+            soaMatch: {
+                zone: 'example.com', success: true, ownerMatch: true,
+                record: { owner: 'example.com' }
+            }
+        }
+    ], false, null, {
+        status: 'MATCH',
+        groups: [{ nsNames: ['ns1.example.com'] }],
+        missingServers: []
+    });
+
+    const findingsTitle = summaryPanel.children.find(element => element.textContent === '検出された所見');
+    const violationsTitle = summaryPanel.children.find(element => element.textContent === 'RFC 違反');
+    assert.ok(findingsTitle);
+    assert.ok(violationsTitle);
+    assert.ok(summaryPanel.children.indexOf(violationsTitle) > summaryPanel.children.indexOf(findingsTitle));
+    const violationList = summaryPanel.children[summaryPanel.children.indexOf(violationsTitle) + 1];
+    assert.match(getElementText(violationList), /ゾーン頂点に CNAME が設定されています.*RFC 2181 §10\.1/);
+    assert.match(getElementText(violationList), /CNAME と SOA が共存しています.*RFC 2181 §10\.1/);
+    assert.match(getElementText(violationList), /CNAME と NS が共存しています.*RFC 2181 §10\.1/);
+
+    buildSummary([
+        { status: 'ZONE_APEX_FOUND', qname: 'example.com', detail: 'ゾーン頂点を確定: example.com。' },
+        {
+            status: 'LAME_DELEGATION_NO_AUTHORITY_SOA',
+            soaMatch: { zone: 'example.com', authoritative: true, soaPresent: false }
+        }
+    ], false, null, {
+        status: 'NO_RRSET',
+        groups: [],
+        missingServers: [{ server: 'ns1.example.com' }]
+    });
+    const missingViolations = getElementText(summaryPanel);
+    assert.match(missingViolations, /ゾーン頂点に必須の SOA がありません.*RFC 1034 §4\.2\.1/);
+    assert.match(missingViolations, /ゾーン頂点に必須の NS がありません.*RFC 1034 §4\.2\.1/);
+});
+
+test('最終的なゾーン頂点を確定できなくても探索途中の頂点 CNAME 違反を表示する', () => {
+    const logs = [
+        { status: 'FOLLOW_DELEGATION', qname: 'example.com' },
+        {
+            status: 'CNAME_OBSERVED', qname: 'example.com', cnameOwner: 'example.com',
+            cnameTarget: 'alias.example.net', server: 'ns.example.com',
+            cnameWithSoa: true, cnameWithNs: true,
+            detail: 'CNAME (example.com -> alias.example.net) を検出しました。参照先は追跡せず、探索を続けます。 (192.0.2.1)'
+        },
+        { status: 'LAME_DELEGATION_NO_NS_IP_ADDRESS', qname: 'child.example.com', detail: '委任先 NS の IP アドレスを取得できません。' }
+    ];
+    for (const [lang, heading, cname, soa, ns] of [
+        ['ja', 'RFC 違反', 'ゾーン頂点に CNAME が設定されています', 'CNAME と SOA が共存しています', 'CNAME と NS が共存しています'],
+        ['en', 'RFC violations', 'A CNAME is configured at a zone apex', 'A CNAME coexists with an SOA record', 'A CNAME coexists with an NS record']
+    ]) {
+        const { context, elements } = loadPage(lang);
+        context.buildSummary(logs);
+        const summary = getElementText(elements.get('summary-panel'));
+        for (const text of [heading, cname, soa, ns]) assert.ok(summary.includes(text), text);
+        assert.ok(summary.includes('example.com -> alias.example.net'));
+        assert.doesNotMatch(summary, /必須の (SOA|NS) がありません|The required (SOA|NS) record is missing/);
+    }
+
+    const { buildSummary, summaryPanel } = loadBuildSummary();
+    buildSummary([
+        { status: 'CNAME_OBSERVED', qname: 'www.example.com', cnameOwner: 'www.example.com' },
+        { status: 'LAME_DELEGATION_NO_NS_IP_ADDRESS', qname: 'example.com' }
+    ]);
+    assert.doesNotMatch(getElementText(summaryPanel), /RFC 違反/);
+});
+
+test('CNAME と SOA の共存はサーバーと所有者名の両方が一致する場合のみ表示する', () => {
+    const render = (soaServer, soaZone) => {
+        const { buildSummary, summaryPanel } = loadBuildSummary();
+        buildSummary([
+            { status: 'FOLLOW_DELEGATION', qname: 'example.com' },
+            {
+                status: 'CNAME_OBSERVED', qname: 'example.com', cnameOwner: 'example.com',
+                serverIp: '192.0.2.1', cnameWithSoa: false
+            },
+            { status: 'ZONE_APEX_FOUND', qname: 'child.example.com', detail: 'ゾーン頂点を確定: child.example.com。' },
+            {
+                status: 'SUCCESS', server: soaServer,
+                soaMatch: { zone: soaZone, ownerMatch: true, record: { owner: soaZone } }
+            }
+        ]);
+        return getElementText(summaryPanel);
+    };
+
+    assert.doesNotMatch(render('192.0.2.1', 'child.example.com'), /CNAME と SOA が共存/);
+    assert.doesNotMatch(render('192.0.2.2', 'example.com'), /CNAME と SOA が共存/);
+    assert.match(render('192.0.2.1', 'EXAMPLE.COM.'), /CNAME と SOA が共存/);
 });
 
 test('上位ゾーンを検査するとき、ホスト名や別の所有者の CNAME を頂点の違反としない', () => {
@@ -870,6 +972,110 @@ test('子サーバー間の NS 情報と SOA 情報の比較に、親に登録�
         '子のみ', '親の委任になく', 'ns3.example.com: IP アドレスを取得できません',
         '子サーバー間で SOA 内容（シリアル番号と TTL を含む）が一致しません', 'SERIAL=1', 'SERIAL=2']) {
         assert.ok(text.includes(expected), expected);
+    }
+});
+
+test('親子同居時は親子比較不可を維持し、到達済みサーバーだけの検査結果と限界を日英で表示する', () => {
+    const comparison = {
+        status: 'NO_RRSET', queriedServerCount: 1, respondingServerCount: 1,
+        groups: [], missingServers: [{ server: '192.0.2.1' }], unavailableServers: [],
+        reachedServersOnly: true
+    };
+    const logs = [
+        { status: 'ZONE_APEX_FOUND', qname: 'example.com', detail: 'ゾーン頂点を確定: example.com。' },
+        {
+            status: 'COLOCATED_ZONE_INCOMPLETE', server: '192.0.2.1',
+            detail: '親子同居の到達済みサーバーで子ゾーンの検査は不完全です。 NS: TIMEOUT; SOA: NOERROR (AA=1)'
+        }
+    ];
+    for (const [lang, unavailable, limit, missing, incomplete] of [
+        ['ja', '親子比較不可', '到達済みサーバーのみ', 'ゾーン頂点に必須の NS がありません', '子ゾーン検査が不完全 1 台'],
+        ['en', 'Parent-child comparison unavailable', 'reached servers only', 'The required NS record is missing', 'Incomplete child-zone checks on reached servers: 1']
+    ]) {
+        const { context, elements } = loadPage(lang);
+        context.buildSummary(logs, true, null, comparison);
+        const summary = getElementText(elements.get('summary-panel'));
+        assert.ok(summary.includes(unavailable));
+        assert.ok(summary.includes(limit));
+        assert.ok(summary.includes(missing));
+        assert.ok(summary.includes(incomplete));
+        assert.ok(summary.includes('NS: TIMEOUT'));
+
+        const target = createElement();
+        context.renderChildComparison(comparison, null, target);
+        assert.ok(getElementText(target).includes(lang === 'ja' ? '他にも子サーバーが存在する可能性' : 'other child servers may exist'));
+    }
+});
+
+test('親子同居の一致・不一致・応答不足は到達済み範囲の結果として日英で表示する', () => {
+    for (const [lang, scope, messages] of [
+        ['ja', '到達済みサーバーのみ', {
+            MATCH: ['一致（2/2 台応答）', '一致しました'],
+            MISMATCH: ['不一致', '一致しません'],
+            INCOMPLETE: ['比較不完全', '取得できなかった'],
+            MISMATCH_INCOMPLETE: ['不一致・一部', '取得できませんでした']
+        }],
+        ['en', 'reached servers only', {
+            MATCH: ['Match (2/2 responded)', 'match across child servers'],
+            MISMATCH: ['Mismatch', 'differ across child servers'],
+            INCOMPLETE: ['Incomplete', 'unavailable from some'],
+            MISMATCH_INCOMPLETE: ['Mismatch; some', 'unavailable from some']
+        }]
+    ]) {
+        for (const status of ['MATCH', 'MISMATCH', 'INCOMPLETE', 'MISMATCH_INCOMPLETE']) {
+            const { context, elements } = loadPage(lang);
+            const comparison = {
+                status, queriedServerCount: 2, respondingServerCount: status === 'INCOMPLETE' ? 1 : 2,
+                groups: [{ nsNames: ['ns.example.com'], servers: [] }],
+                missingServers: [], unavailableServers: [], differingNsNames: [], reachedServersOnly: true
+            };
+            const soaComparison = { ...comparison, groups: [] };
+            const log = {
+                server: '192.0.2.1', parent: null, status: 'COLOCATED_ZONE_CHECK', detail: '',
+                childNsInfo: { nsRrset: ['ns.example.com'], comparisonStatus: status, reachedServersOnly: true },
+                soaMatch: {
+                    success: status === 'MATCH', zone: 'example.com', record: { serial: 1 },
+                    comparisonStatus: status, comparedCount: comparison.respondingServerCount,
+                    totalCount: 2, reachedServersOnly: true
+                }
+            };
+            context.buildSummary([{ status: 'ZONE_APEX_FOUND', qname: 'example.com' }, log], true, null, comparison);
+            const summary = getElementText(elements.get('summary-panel'));
+            assert.ok(summary.includes(messages[status][0]), `${lang} ${status} summary`);
+            assert.ok(summary.includes(scope), `${lang} ${status} summary scope`);
+            if (status === 'MATCH') assert.ok(!summary.includes(lang === 'ja' ? '比較不完全' : 'Incomplete'));
+
+            const panel = createElement();
+            context.renderChildComparison(comparison, soaComparison, panel);
+            const panelText = getElementText(panel);
+            assert.ok(panelText.includes(messages[status][1]), `${lang} ${status} panel`);
+            assert.ok(panelText.includes(scope), `${lang} ${status} panel scope`);
+
+            const tree = createElement();
+            context.renderLogTree([log], tree, false, comparison);
+            const treeText = getElementText(tree);
+            assert.ok(treeText.includes(scope), `${lang} ${status} log scope`);
+            assert.ok(context.buildSoaMatchText(log.soaMatch).includes(
+                lang === 'ja' ? '比較対象は到達済みサーバーのみ' : 'Comparison covers reached servers only'
+            ));
+        }
+    }
+});
+
+test('親子同居で検出した IP 形式 NS は親子比較を仮定せず診断に表示する', () => {
+    for (const [lang, expected] of [['ja', 'RFC 違反: IP アドレス形式の NS 名'], ['en', 'RFC violation: NS name in IP address format']]) {
+        const { context } = loadPage(lang);
+        const target = createElement();
+        context.buildDualLogView([], [
+            { server: '192.0.2.50', parent: null, status: 'LAME_DELEGATION_INVALID_NS_NAME', detail: 'x', childOnly: false }
+        ], target);
+        const text = getElementText(target);
+        assert.ok(text.includes(expected));
+        assert.ok(!text.includes(lang === 'ja' ? '子のみが保持する NS 情報' : 'NS information held only by the child'));
+        const elements = collectElements(target);
+        const link = elements.find(element => element.className === 'log-detail-link');
+        assert.ok(link);
+        assert.ok(elements.some(element => `#${element.id}` === link.href));
     }
 });
 
