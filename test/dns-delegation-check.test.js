@@ -878,6 +878,25 @@ test('親子同居の頂点 NS は CNAME より優先し、参照先の NS や S
     }
 });
 
+test('DNAME と合成 CNAME を含む応答は、委任 NS があっても NS を追わずに探索を終了する', async () => {
+    const dependencies = createZoneApexTestDependencies([
+        { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: referralResponse('com', 'ns.com', '192.0.2.2') },
+        { qname: 'example.com', serverIp: '192.0.2.2', qType: 'NS', value: {
+            ...referralResponse('example.com', 'ns.example.com', '192.0.2.3'),
+            answers: [
+                { type: 'DNAME', name: 'com', data: 'example.net' },
+                { type: 'CNAME', name: 'example.com', data: 'example.example.net' }
+            ]
+        } }
+    ]);
+
+    const result = await getZoneApex('example.com', new Map(), dependencies);
+    assert.equal(result.hasCnameOrDname, true);
+    assert.equal(result.zoneApex, '');
+    assert.ok(!result.explorationLogs.some(log => log.status === 'FOLLOW_DELEGATION' && log.qname === 'example.com'));
+    assert.ok(!result.explorationLogs.some(log => log.status === 'CNAME_WITH_NS'));
+});
+
 test('入力名への最終委任先にある CNAME を検出する', async () => {
     const dependencies = createZoneApexTestDependencies([
         { qname: 'jp', serverIp: '192.0.2.1', qType: 'NS', value: referralResponse('jp', 'ns.jp', '192.0.2.2') },
