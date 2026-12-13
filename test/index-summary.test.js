@@ -170,7 +170,7 @@ test('入力名が CNAME の場合は先頭ラベルを一つ削って再試行�
         server: '8.8.8.8',
         detail: '入力名は CNAME (www.example.com -> alias.example.net) です。'
     };
-    const { domainInput, summaryPanel, startTrace } = loadPageWithSearch('', async (_url, options) => {
+    const { domainInput, summaryPanel, resultContainer, startTrace } = loadPageWithSearch('', async (_url, options) => {
         const domain = JSON.parse(options.body).domain;
         submittedDomains.push(domain);
         const isInitial = domain === 'www.example.com';
@@ -180,6 +180,10 @@ test('入力名が CNAME の場合は先頭ラベルを一つ削って再試行�
                 zoneApexLog: isInitial
                     ? [
                         { status: 'FOLLOW_DELEGATION', qname: 'example.com' },
+                        {
+                            status: 'NETWORK_ERROR', qname: 'www.example.com', server: 'ns.failed',
+                            detail: 'ゾーン頂点探索中のエラー (192.0.2.1, qname: www.example.com, qtype: NS): TIMEOUT'
+                        },
                         cnameEntry
                     ]
                     : [{ status: 'ZONE_APEX_FOUND', qname: domain, detail: `ゾーン頂点を確定: ${domain}。` }],
@@ -194,6 +198,66 @@ test('入力名が CNAME の場合は先頭ラベルを一つ削って再試行�
     assert.deepEqual(submittedDomains, ['www.example.com', 'example.com']);
     assert.match(getElementText(summaryPanel), /www\.example\.com -> alias\.example\.net/);
     assert.match(getElementText(summaryPanel), /www\.example\.com の先頭ラベルを削除し、example\.com を再試行しました/);
+    assert.match(getElementText(summaryPanel), /初回調査で警告・エラーを 1 件記録/);
+    const initialLog = resultContainer.children.find(element => getElementText(element).includes('初回調査ログ: www.example.com'));
+    assert.ok(initialLog);
+    assert.match(getElementText(initialLog), /NETWORK_ERROR[\s\S]*ns\.failed[\s\S]*TIMEOUT/);
+    assert.match(getElementText(initialLog), /CNAME_FOUND[\s\S]*www\.example\.com -> alias\.example\.net/);
+});
+
+test('再試行先も CNAME の場合は再度ラベルを削らず両方の結果を表示する', async () => {
+    const submittedDomains = [];
+    const { domainInput, summaryPanel, resultContainer, startTrace } = loadPageWithSearch('', async (_url, options) => {
+        const domain = JSON.parse(options.body).domain;
+        submittedDomains.push(domain);
+        const initial = domain === 'www.example.com';
+        return {
+            json: async () => ({
+                success: true,
+                zoneApexLog: [
+                    { status: 'FOLLOW_DELEGATION', qname: initial ? 'example.com' : 'com' },
+                    {
+                        status: 'CNAME_FOUND', qname: domain, cnameOwner: domain,
+                        cnameTarget: 'alias.example.net',
+                        detail: `入力名は CNAME (${domain} -> alias.example.net) です。`
+                    }
+                ],
+                traceLog: []
+            })
+        };
+    });
+    domainInput.value = 'www.example.com';
+
+    await startTrace();
+
+    assert.deepEqual(submittedDomains, ['www.example.com', 'example.com']);
+    assert.match(getElementText(summaryPanel), /検査対象外: 入力名は CNAME/);
+    assert.match(getElementText(resultContainer), /初回調査ログ: www\.example\.com/);
+    assert.match(getElementText(resultContainer), /example\.com -> alias\.example\.net/);
+});
+
+test('初回調査の通信エラーとログを英語でも表示する', () => {
+    const { context, elements } = loadPage('en');
+    const result = createElement();
+    const cnameEntry = {
+        status: 'CNAME_FOUND', cnameOwner: 'www.example.com', cnameTarget: 'alias.example.net',
+        detail: '入力名は CNAME (www.example.com -> alias.example.net) です。'
+    };
+    context.buildDualLogView(
+        [{ status: 'ZONE_APEX_FOUND', detail: 'ゾーン頂点を確定: example.com。' }], [], result,
+        false, null, null, null, null, {
+            originalName: 'www.example.com', retriedName: 'example.com', cnameEntry,
+            initialZoneApexLog: [
+                { status: 'NETWORK_ERROR', server: 'ns.failed', detail: 'ゾーン頂点探索中のエラー (TIMEOUT)' },
+                cnameEntry
+            ],
+            initialTraceLog: []
+        }
+    );
+
+    assert.match(getElementText(elements.get('summary-panel')), /initial investigation recorded 1 warning/);
+    assert.match(getElementText(result), /Initial investigation log: www\.example\.com/);
+    assert.match(getElementText(result), /Zone apex discovery error \(TIMEOUT\)/);
 });
 
 test('入力名以外の CNAME 探索ログでは再試行しない', async () => {
