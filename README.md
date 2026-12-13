@@ -250,7 +250,7 @@ NS 名の解決で循環依存を観測した場合は、`nsAddressResolutions` 
 
 委任追跡ログでは、ほかの親サーバーの下で問い合わせ済みの委任先を、この親サーバーの委任との照合だけの項目として示し、`alreadyTracedUnder`（NS と SOA の応答を表示した親サーバーの `server`、`serverName`）を含めます。この項目の照合結果は `nsMatch` と `glueMatches` だけで、SOA の確認や子サーバー間の比較には含めません。
 
-ゾーン頂点探索ログ `zoneApexLog` の各項目には、そのとき調べていた名前 `qname` が含まれます（`ZONE_APEX_FOUND` では確定したゾーン頂点。探索全体のタイムアウトを示す `ZONE_APEX_LOOKUP_TIMEOUT` では `null`）。画面は、これを使って探索の流れを名前ごとにまとめます。
+ゾーン頂点探索ログ `zoneApexLog` の各項目には、そのとき調べていた名前 `qname` が含まれます（`ZONE_APEX_FOUND` では確定したゾーン頂点。探索全体のタイムアウトを示す `ZONE_APEX_LOOKUP_TIMEOUT` では `null`）。画面は、これを使って探索の流れを名前ごとにまとめます。CNAME を検出したログには、問い合わせ名（`qname`）とは別にレコード所有者 `cnameOwner` と参照先 `cnameTarget` も含まれます。自動再試行は `cnameOwner` が入力名と一致する場合に限ります。
 
 | HTTP ステータス | 発生条件 |
 | --- | --- |

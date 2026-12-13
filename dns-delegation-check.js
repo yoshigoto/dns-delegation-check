@@ -788,7 +788,16 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
                 const detail = cnameRecord
                     ? `入力名は CNAME (${normalizeDnsName(cnameRecord.name)} -> ${normalizeDnsName(cnameRecord.data)}) です。CNAME の参照先は追跡せず、委任の検査を終了します。 (${serverIp})`
                     : `回答に DNAME が含まれており、ゾーン頂点を確定できませんでした。 (${serverIp})`;
-                pushExplorationLog(cnameRecord ? 'CNAME_FOUND' : 'DNAME_FOUND', detail, currentNs, currentParent, { parentLogId: currentParentLogId });
+                pushExplorationLog(
+                    cnameRecord ? 'CNAME_FOUND' : 'DNAME_FOUND', detail, currentNs, currentParent,
+                    {
+                        parentLogId: currentParentLogId,
+                        ...(cnameRecord ? {
+                            cnameOwner: normalizeDnsName(cnameRecord.name),
+                            cnameTarget: normalizeDnsName(cnameRecord.data)
+                        } : {})
+                    }
+                );
                 hasCnameOrDname = true;
                 decisiveResponse = true;
                 continue;
@@ -1050,7 +1059,17 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
                         : childCnameRecord
                         ? `入力名は CNAME (${normalizeDnsName(childCnameRecord.name)} -> ${normalizeDnsName(childCnameRecord.data)}) です。CNAME の参照先は追跡せず、委任の検査を終了します。 (${serverIp})`
                         : `回答に DNAME が含まれており、ゾーン頂点を確定できませんでした。 (${serverIp})`;
-                    pushExplorationLog(delegatedCnameRecord ? 'DELEGATED_CNAME_FOUND' : childCnameRecord ? 'CNAME_FOUND' : 'DNAME_FOUND', detail, currentNs, currentNs, { parentLogId: delegationLog.id });
+                    pushExplorationLog(
+                        delegatedCnameRecord ? 'DELEGATED_CNAME_FOUND' : childCnameRecord ? 'CNAME_FOUND' : 'DNAME_FOUND',
+                        detail, currentNs, currentNs,
+                        {
+                            parentLogId: delegationLog.id,
+                            ...(childCnameRecord ? {
+                                cnameOwner: normalizeDnsName(childCnameRecord.name),
+                                cnameTarget: normalizeDnsName(childCnameRecord.data)
+                            } : {})
+                        }
+                    );
                     hasCnameOrDname = true;
                 }
             }

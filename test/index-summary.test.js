@@ -165,6 +165,8 @@ test('入力名が CNAME の場合は先頭ラベルを一つ削って再試行�
     const cnameEntry = {
         status: 'CNAME_FOUND',
         qname: 'www.example.com',
+        cnameOwner: 'www.example.com',
+        cnameTarget: 'alias.example.net',
         server: '8.8.8.8',
         detail: '入力名は CNAME (www.example.com -> alias.example.net) です。'
     };
@@ -202,7 +204,13 @@ test('入力名以外の CNAME 探索ログでは再試行しない', async () =
         return {
             json: async () => ({
                 success: true,
-                zoneApexLog: [{ status: 'CNAME_FOUND', qname: 'example.com', detail: '別名' }],
+                zoneApexLog: [
+                    { status: 'FOLLOW_DELEGATION', qname: 'example.com' },
+                    {
+                        status: 'CNAME_FOUND', qname: 'www.example.com',
+                        cnameOwner: 'other.example.com', cnameTarget: 'alias.example.net', detail: '別名'
+                    }
+                ],
                 traceLog: []
             })
         };
@@ -212,6 +220,68 @@ test('入力名以外の CNAME 探索ログでは再試行しない', async () =
     await startTrace();
 
     assert.deepEqual(submittedDomains, ['www.example.com']);
+});
+
+test('CNAME の再試行が HTTP エラーを返した場合も初回所見と失敗を表示する', async () => {
+    let requestCount = 0;
+    const { domainInput, summaryPanel, startTrace } = loadPageWithSearch('', async () => {
+        requestCount++;
+        return {
+            json: async () => requestCount === 1
+                ? {
+                    success: true,
+                    zoneApexLog: [
+                        { status: 'FOLLOW_DELEGATION', qname: 'example.com' },
+                        {
+                            status: 'CNAME_FOUND', qname: 'www.example.com',
+                            cnameOwner: 'www.example.com', cnameTarget: 'alias.example.net',
+                            detail: '入力名は CNAME (www.example.com -> alias.example.net) です。'
+                        }
+                    ],
+                    traceLog: []
+                }
+                : { success: false, error: 'リクエストが多すぎます。しばらく待ってから再度お試しください。' }
+        };
+    });
+    domainInput.value = 'www.example.com';
+
+    await startTrace();
+
+    const summary = getElementText(summaryPanel);
+    assert.equal(requestCount, 2);
+    assert.match(summary, /www\.example\.com -> alias\.example\.net/);
+    assert.match(summary, /www\.example\.com の先頭ラベルを削除し、example\.com を再試行しました/);
+    assert.match(summary, /再試行に失敗しました: リクエストが多すぎます/);
+});
+
+test('CNAME の再試行で通信エラーになった場合も初回所見と失敗を表示する', async () => {
+    let requestCount = 0;
+    const { domainInput, summaryPanel, startTrace } = loadPageWithSearch('', async () => {
+        requestCount++;
+        if (requestCount === 2) throw new TypeError('network down');
+        return {
+            json: async () => ({
+                success: true,
+                zoneApexLog: [
+                    { status: 'FOLLOW_DELEGATION', qname: 'example.com' },
+                    {
+                        status: 'CNAME_FOUND', qname: 'www.example.com',
+                        cnameOwner: 'www.example.com', cnameTarget: 'alias.example.net',
+                        detail: '入力名は CNAME (www.example.com -> alias.example.net) です。'
+                    }
+                ],
+                traceLog: []
+            })
+        };
+    });
+    domainInput.value = 'www.example.com';
+
+    await startTrace();
+
+    const summary = getElementText(summaryPanel);
+    assert.equal(requestCount, 2);
+    assert.match(summary, /www\.example\.com -> alias\.example\.net/);
+    assert.match(summary, /再試行に失敗しました: 再試行中に通信エラーが発生しました/);
 });
 
 test('委任先ゾーン頂点の CNAME では再試行しない', async () => {
@@ -2388,6 +2458,16 @@ test('委任先の CNAME を日英の警告と探索ログに表示する', () =
         assert.ok(elementsInLog.some(element => element.className.includes('path-step') && element.textContent === label && element.className.includes('problem')));
         assert.ok(elementsInLog.some(element => element.className === 'server-status ERROR-bg status-badge' && element.textContent === 'DELEGATED_CNAME_FOUND'));
     }
+});
+
+test('CNAME_FOUND の英語表示に CNAME の所有者と参照先を含める', () => {
+    const { context } = loadPage('en');
+    const translated = context.translateDetail(
+        '入力名は CNAME (www.example.com -> alias.example.net) です。',
+        'CNAME_FOUND'
+    );
+    assert.match(translated, /www\.example\.com/);
+    assert.match(translated, /alias\.example\.net/);
 });
 
 test('探索の流れは qname がないログでは表示せず、問題がなければサーバー別の応答を閉じる', () => {

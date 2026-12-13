@@ -852,6 +852,8 @@ test('入力名への最終委任先にある CNAME を検出する', async () =
     assert.equal(result.hasCnameOrDname, true);
     assert.equal(result.zoneApex, '');
     assert.equal(result.explorationLogs.at(-1).status, 'DELEGATED_CNAME_FOUND');
+    assert.equal(result.explorationLogs.at(-1).cnameOwner, 'news.tv-asahi.co.jp');
+    assert.equal(result.explorationLogs.at(-1).cnameTarget, 'n.sni.global.fastly.net');
     assert.equal(result.explorationLogs.at(-1).parentLogId, 'zone-apex-3');
     assert.match(result.explorationLogs.at(-1).detail, /news\.tv-asahi\.co\.jp -> n\.sni\.global\.fastly\.net/);
     assert.match(result.explorationLogs.at(-1).detail, /ゾーン設定または委任先の応答を確認/);
@@ -872,6 +874,9 @@ test('委任先応答の CNAME が入力名と異なる場合は頂点の警告�
 
     const result = await getZoneApex('example.com', new Map(), dependencies);
     assert.equal(result.explorationLogs.at(-1).status, 'CNAME_FOUND');
+    assert.equal(result.explorationLogs.at(-1).qname, 'example.com');
+    assert.equal(result.explorationLogs.at(-1).cnameOwner, 'other.example.com');
+    assert.equal(result.explorationLogs.at(-1).cnameTarget, 'alias.example.net');
 });
 
 test('委任先応答の CNAME チェーンは順序によらず入力名を優先する', async t => {

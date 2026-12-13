@@ -737,7 +737,7 @@ async function startTrace() {
         const initialTraceLog = Array.isArray(data.traceLog) ? data.traceLog : [];
         const inputCname = [...initialZoneApexLog, ...initialTraceLog].find(item =>
             item.status === 'CNAME_FOUND' &&
-            normalizeUserDomain(item.qname || '') === domainName
+            normalizeUserDomain(item.cnameOwner || '') === domainName
         );
         const hasParentZone = initialZoneApexLog.some(item => {
             if (!['FOLLOW_DELEGATION', 'COLOCATED_DELEGATION'].includes(item.status)) return false;
@@ -755,7 +755,22 @@ async function startTrace() {
                 : `${domainName} が CNAME だったため、先頭ラベルを削除して ${retriedName} を再試行中...`;
             container.innerHTML = '';
             container.appendChild(progress);
-            data = await requestTrace(retriedName);
+            try {
+                const retryData = await requestTrace(retriedName);
+                const retryZoneApexLog = Array.isArray(retryData.zoneApexLog) ? retryData.zoneApexLog : [];
+                const retryTraceLog = Array.isArray(retryData.traceLog) ? retryData.traceLog : [];
+                if (!retryData.success || (retryZoneApexLog.length === 0 && retryTraceLog.length === 0)) {
+                    cnameRetryInfo.retryError = typeof retryData.error === 'string' && retryData.error
+                        ? retryData.error
+                        : (isEnglish ? 'The retry returned no usable results.' : '再試行から有効な結果を取得できませんでした。');
+                } else {
+                    data = retryData;
+                }
+            } catch (error) {
+                cnameRetryInfo.retryError = error?.name === 'AbortError'
+                    ? (isEnglish ? 'The retry timed out.' : '再試行がタイムアウトしました。')
+                    : (isEnglish ? 'A communication error occurred during the retry.' : '再試行中に通信エラーが発生しました。');
+            }
         }
         const zoneApexLog = Array.isArray(data.zoneApexLog) ? data.zoneApexLog : [];
         const traceLog = Array.isArray(data.traceLog) ? data.traceLog : [];
@@ -828,6 +843,12 @@ function translateDetail(detail, status = '') {
         const match = detail.match(/入力名の CNAME \(([^ ]+) -> ([^)]+)\)/);
         const server = detail.match(/\(([^()]*)\)$/);
         return `The parent delegated this name, but a delegated server returned a CNAME${match ? ` (${match[1]} -> ${match[2]})` : ''}. A normal zone apex cannot have a CNAME alongside SOA and NS records. Check the zone configuration or the delegated server's response. The CNAME target was not followed; the delegation check stopped.${server ? ` (${server[1]})` : ''}`;
+    }
+    if (status === 'CNAME_FOUND') {
+        const match = detail.match(/CNAME \(([^ ]+) -> ([^)]+)\)/);
+        return match
+            ? `A CNAME was detected for ${match[1]} pointing to ${match[2]}. The target was not followed.`
+            : 'The input name is a CNAME and is not eligible for delegation checks.';
     }
     if (status === 'LAME_DELEGATION_TIMEOUT') {
         const queryTimeout = detail.match(/(?:UDP 応答が切り詰められ、TCP に切り替えた |UDP での |TCP での )?(?:NS|SOA) 問い合わせがタイムアウトしました。(?: \(UDP 送信: \d+ 回\))?(?: \(キャッシュした結果を再利用\))?/);
@@ -1473,13 +1494,19 @@ function buildSummary(
             {
                 status: cnameRetryInfo.cnameEntry.status,
                 server: cnameRetryInfo.cnameEntry.server,
-                detail: cnameRetryInfo.cnameEntry.detail
+                detail: cnameRetryInfo.cnameEntry.detail,
+                cnameOwner: cnameRetryInfo.cnameEntry.cnameOwner,
+                cnameTarget: cnameRetryInfo.cnameEntry.cnameTarget
             },
             {
                 status: 'CNAME_RETRIED',
                 originalName: cnameRetryInfo.originalName,
                 retriedName: cnameRetryInfo.retriedName
-            }
+            },
+            ...(cnameRetryInfo.retryError ? [{
+                status: 'CNAME_RETRY_FAILED',
+                detail: cnameRetryInfo.retryError
+            }] : [])
         );
     }
 
@@ -1687,6 +1714,8 @@ function buildSummary(
                 ? (isEnglish
                     ? `Removed the leftmost label from ${item.originalName} and retried ${item.retriedName}.`
                     : `${item.originalName} の先頭ラベルを削除し、${item.retriedName} を再試行しました。`)
+                : item.status === 'CNAME_RETRY_FAILED'
+                    ? `${isEnglish ? 'Retry failed: ' : '再試行に失敗しました: '}${translateDetail(item.detail) || item.detail}`
                 : translateDetail(item.detail, item.status) || '';
             text.textContent = `${serverLabel ? `${serverLabel}: ` : ''}${detail}`;
             row.appendChild(status);
