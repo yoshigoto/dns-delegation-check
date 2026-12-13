@@ -856,6 +856,8 @@ test('CNAME と同時に返された委任 NS をたどり、委任先でも頂�
     assert.equal(warnings.length, 2);
     assert.equal(warnings[0].cnameOwner, 'example.com');
     assert.equal(warnings[0].cnameTarget, 'alias.example.net');
+    assert.equal(warnings[0].cnameWithNs, false);
+    assert.equal(warnings[1].cnameWithNs, true);
     assert.equal(warnings[1].parentLogId, result.explorationLogs.find(log =>
         log.status === 'FOLLOW_DELEGATION' && log.qname === 'example.com').id);
     assert.equal(result.explorationLogs.at(-1).status, 'ZONE_APEX_FOUND');
@@ -901,7 +903,8 @@ test('CNAME に加え問い合わせ名の権威 SOA があれば、その名前
             const result = await getZoneApex('example.com', new Map(), createZoneApexTestDependencies(responses));
             assert.equal(result.zoneApex, 'example.com');
             assert.equal(result.parentDelegationUnavailable, true);
-            assert.ok(result.explorationLogs.some(log => log.status === 'CNAME_OBSERVED'));
+            assert.ok(result.explorationLogs.some(log =>
+                log.status === 'CNAME_OBSERVED' && log.cnameWithSoa === true));
             assert.match(result.explorationLogs.find(log => log.status === 'COLOCATED_DELEGATION').detail, /権威 SOA/);
         });
     }

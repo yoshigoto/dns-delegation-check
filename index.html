@@ -1279,6 +1279,38 @@ function buildSummary(
     const queryLimitExceeded = logData.some(item => item.status === 'QUERY_LIMIT_EXCEEDED');
     const colocatedDelegation = parentDelegationUnavailable;
     const isApexDetermined = apexName !== '未判定' && apexName !== 'Undetermined';
+    const apexNameNormalized = normalizeUserDomain(apexName);
+    const apexSoaChecks = logData.filter(item =>
+        item.soaMatch && normalizeUserDomain(item.soaMatch.zone || '') === apexNameNormalized
+    );
+    const rfcViolations = [];
+    if (isApexDetermined) {
+        if (apexCnames.length > 0) {
+            rfcViolations.push(isEnglish
+                ? 'A CNAME is configured at the zone apex (RFC 2181 §10.1).'
+                : 'ゾーン頂点に CNAME が設定されています（RFC 2181 §10.1）。');
+            if (apexCnames.some(item => item.cnameWithSoa)) {
+                rfcViolations.push(isEnglish
+                    ? 'A CNAME coexists with an SOA record (RFC 2181 §10.1).'
+                    : 'CNAME と SOA が共存しています（RFC 2181 §10.1）。');
+            }
+            if (apexCnames.some(item => item.cnameWithNs)) {
+                rfcViolations.push(isEnglish
+                    ? 'A CNAME coexists with an NS record (RFC 2181 §10.1).'
+                    : 'CNAME と NS が共存しています（RFC 2181 §10.1）。');
+            }
+        }
+        if (apexSoaChecks.some(item => item.soaMatch.authoritative === true && item.soaMatch.soaPresent === false)) {
+            rfcViolations.push(isEnglish
+                ? 'The required SOA record is missing at the zone apex (RFC 1034 §4.2.1).'
+                : 'ゾーン頂点に必須の SOA がありません（RFC 1034 §4.2.1）。');
+        }
+        if ((childNsComparison?.missingServers || []).length > 0) {
+            rfcViolations.push(isEnglish
+                ? 'The required NS record is missing at the zone apex on one or more authoritative servers (RFC 1034 §4.2.1).'
+                : '一部の権威サーバーで、ゾーン頂点に必須の NS がありません（RFC 1034 §4.2.1）。');
+        }
+    }
     const parentNsMismatch = ['MISMATCH', 'MISMATCH_INCOMPLETE'].includes(parentNsComparison?.status);
     const parentNsComparisonNeedsReview = ['INCOMPLETE', 'SINGLE_SERVER', 'NO_RRSET'].includes(parentNsComparison?.status);
     const parentNsComparisonText = parentNsMismatch
@@ -1755,11 +1787,6 @@ function buildSummary(
                     ? `${isEnglish ? 'Retry failed: ' : '再試行に失敗しました: '}${translateDetail(item.detail) || item.detail}`
                 : translateDetail(item.detail, item.status) || '';
             text.textContent = `${serverLabel ? `${serverLabel}: ` : ''}${detail}`;
-            if (item.status === 'CNAME_OBSERVED') {
-                text.textContent += isEnglish
-                    ? ' A CNAME cannot coexist with the SOA and NS records required at a zone apex (RFC 2181 §10.1).'
-                    : ' ゾーン頂点に必須の SOA・NS と CNAME は共存できません（RFC 2181 §10.1）。';
-            }
             row.appendChild(status);
             row.appendChild(text);
             list.appendChild(row);
@@ -1773,6 +1800,21 @@ function buildSummary(
         }
         summaryPanel.appendChild(findingsTitle);
         summaryPanel.appendChild(list);
+    }
+    if (rfcViolations.length > 0) {
+        const violationsTitle = document.createElement('div');
+        violationsTitle.className = 'summary-title summary-findings-title';
+        violationsTitle.id = 'rfc-violations';
+        violationsTitle.textContent = isEnglish ? 'RFC violations' : 'RFC 違反';
+        const violationsList = document.createElement('ul');
+        violationsList.className = 'summary-findings';
+        rfcViolations.forEach(detail => {
+            const row = document.createElement('li');
+            row.textContent = detail;
+            violationsList.appendChild(row);
+        });
+        summaryPanel.appendChild(violationsTitle);
+        summaryPanel.appendChild(violationsList);
     }
     summaryPanel.classList.add('visible');
 }

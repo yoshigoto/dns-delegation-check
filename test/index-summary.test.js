@@ -424,7 +424,8 @@ test('探索を続けたゾーン頂点の CNAME は警告と所見に表示し�
     await startTrace();
     assert.deepEqual(submittedDomains, ['example.com']);
     assert.match(summaryPanel.children[0].textContent, /要確認: ゾーン頂点で CNAME/);
-    assert.match(getElementText(summaryPanel), /検出された所見.*example\.com -> alias\.example\.net.*SOA・NS.*RFC 2181/s);
+    assert.match(getElementText(summaryPanel), /検出された所見.*example\.com -> alias\.example\.net.*RFC 違反.*ゾーン頂点に CNAME が設定されています/s);
+    assert.doesNotMatch(getElementText(summaryPanel), /CNAME と SOA|CNAME と NS/);
     const { context, elements } = loadPage('en');
     assert.match(context.translateDetail(detail, 'CNAME_OBSERVED'), /example\.com -> alias\.example\.net.*without following/);
     const target = createElement();
@@ -435,7 +436,47 @@ test('探索を続けたゾーン頂点の CNAME は警告と所見に表示し�
     assert.match(getElementText(target), /CNAME_OBSERVED/);
     assert.match(getElementText(target), /example\.com -> alias\.example\.net/);
     assert.match(getElementText(target), /warning\(s\)\/error\(s\)/);
-    assert.match(getElementText(elements.get('summary-panel')), /Review needed: A CNAME.*Findings.*cannot coexist.*RFC 2181/s);
+    assert.match(getElementText(elements.get('summary-panel')), /Review needed: A CNAME.*Findings.*RFC violations.*CNAME is configured at the zone apex/s);
+});
+
+test('ゾーン頂点の CNAME 共存と必須レコードの欠落を所見と分けて表示する', () => {
+    const { buildSummary, summaryPanel } = loadBuildSummary();
+    buildSummary([
+        { status: 'ZONE_APEX_FOUND', qname: 'example.com', detail: 'ゾーン頂点を確定: example.com。' },
+        {
+            status: 'CNAME_OBSERVED', qname: 'example.com', cnameOwner: 'example.com',
+            cnameWithSoa: true, cnameWithNs: true
+        }
+    ], false, null, {
+        status: 'MATCH',
+        groups: [{ nsNames: ['ns1.example.com'] }],
+        missingServers: []
+    });
+
+    const findingsTitle = summaryPanel.children.find(element => element.textContent === '検出された所見');
+    const violationsTitle = summaryPanel.children.find(element => element.textContent === 'RFC 違反');
+    assert.ok(findingsTitle);
+    assert.ok(violationsTitle);
+    assert.ok(summaryPanel.children.indexOf(violationsTitle) > summaryPanel.children.indexOf(findingsTitle));
+    const violationList = summaryPanel.children[summaryPanel.children.indexOf(violationsTitle) + 1];
+    assert.match(getElementText(violationList), /ゾーン頂点に CNAME が設定されています.*RFC 2181 §10\.1/);
+    assert.match(getElementText(violationList), /CNAME と SOA が共存しています.*RFC 2181 §10\.1/);
+    assert.match(getElementText(violationList), /CNAME と NS が共存しています.*RFC 2181 §10\.1/);
+
+    buildSummary([
+        { status: 'ZONE_APEX_FOUND', qname: 'example.com', detail: 'ゾーン頂点を確定: example.com。' },
+        {
+            status: 'LAME_DELEGATION_NO_AUTHORITY_SOA',
+            soaMatch: { zone: 'example.com', authoritative: true, soaPresent: false }
+        }
+    ], false, null, {
+        status: 'NO_RRSET',
+        groups: [],
+        missingServers: [{ server: 'ns1.example.com' }]
+    });
+    const missingViolations = getElementText(summaryPanel);
+    assert.match(missingViolations, /ゾーン頂点に必須の SOA がありません.*RFC 1034 §4\.2\.1/);
+    assert.match(missingViolations, /ゾーン頂点に必須の NS がありません.*RFC 1034 §4\.2\.1/);
 });
 
 test('上位ゾーンを検査するとき、ホスト名や別の所有者の CNAME を頂点の違反としない', () => {

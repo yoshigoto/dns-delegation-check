@@ -771,7 +771,10 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
             const cnameRecord = answers.find(r => r.type === 'CNAME' && normalizeDnsName(r.name) === qname)
                 || answers.find(r => r.type === 'CNAME');
             const dnameRecord = answers.find(r => r.type === 'DNAME');
-            results.push({ serverIp, res, answers, isAuthoritative, validNsRecords, hasApexNs, cnameRecord, dnameRecord });
+            results.push({
+                serverIp, res, answers, isAuthoritative, validNsRecords, hasApexNs, cnameRecord, dnameRecord,
+                hasApexSoa: false
+            });
         }
 
         const hasNs = results.some(result => result.validNsRecords.length || result.hasApexNs);
@@ -779,6 +782,9 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
             (res.rcode === undefined || res.rcode === 'NOERROR') &&
             (res.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0 &&
             records.some(record => record.type === 'SOA' && normalizeDnsName(record.name) === qname);
+        for (const result of results) {
+            result.hasApexSoa = isApexSoa(result.res, [...(result.res.answers || []), ...(result.res.authorities || [])]);
+        }
         const hasCname = results.some(result => result.cnameRecord && !result.dnameRecord);
         let hasSoa = hasCname && results.some(({ res }) => isApexSoa(res, [...(res.answers || []), ...(res.authorities || [])]));
         if (probeSoa && !hasNs && !hasSoa && hasCname) {
@@ -787,19 +793,26 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
             })));
             for (const { serverIp, res } of soaResponses) {
                 if (logExplorationError(res, qname, 'SOA', serverIp, parent, parentLogId)) continue;
-                if (isApexSoa(res, res.answers || [])) hasSoa = true;
+                if (isApexSoa(res, res.answers || [])) {
+                    hasSoa = true;
+                    const result = results.find(item => item.serverIp === serverIp);
+                    if (result) result.hasApexSoa = true;
+                }
             }
         }
         return { serverResponses: responses, results, hasNs, hasSoa };
     };
 
-    const logContinuingCname = (cnameRecord, serverIp, parent, parentLogId) => {
+    const logContinuingCname = (cnameRecord, serverIp, parent, parentLogId, hasApexNs, hasApexSoa) => {
         const cnameOwner = normalizeDnsName(cnameRecord.name);
         const cnameTarget = normalizeDnsName(cnameRecord.data);
         pushExplorationLog(
             'CNAME_OBSERVED',
             `CNAME (${cnameOwner} -> ${cnameTarget}) を検出しました。参照先は追跡せず、探索を続けます。 (${serverIp})`,
-            currentNs, parent, { parentLogId, cnameOwner, cnameTarget }
+            currentNs, parent, {
+                parentLogId, cnameOwner, cnameTarget,
+                cnameWithNs: hasApexNs, cnameWithSoa: hasApexSoa
+            }
         );
     };
 
@@ -821,9 +834,11 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
         const { serverResponses, results, hasNs, hasSoa } = await queryExplorationNs(qname, currentParent, currentParentLogId);
         const canContinueCname = hasNs || hasSoa || !!lastDelegatedZone || !!lastColocatedDelegation ||
             qnameIndex < minimizedQnames.length - 1;
-        for (const { serverIp, res, answers, isAuthoritative, validNsRecords, hasApexNs, cnameRecord, dnameRecord } of results) {
+        for (const { serverIp, res, answers, isAuthoritative, validNsRecords, hasApexNs, hasApexSoa, cnameRecord, dnameRecord } of results) {
             const continueWithCname = cnameRecord && !dnameRecord && canContinueCname;
-            if (continueWithCname) logContinuingCname(cnameRecord, serverIp, currentParent, currentParentLogId);
+            if (continueWithCname) {
+                logContinuingCname(cnameRecord, serverIp, currentParent, currentParentLogId, hasApexNs, hasApexSoa);
+            }
             if (!continueWithCname && (cnameRecord || dnameRecord)) {
                 if (decisiveResponse) continue;
                 const detail = cnameRecord
@@ -1077,10 +1092,12 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
         // 最終入力名への委任がある場合は、委任先で CNAME/DNAME か確認する。
         if (qnameIndex >= minimizedQnames.length) {
             const childResponses = await queryExplorationNs(qname, currentNs, delegationLog.id, false);
-            for (const { serverIp, cnameRecord: childCnameRecord, dnameRecord: childDnameRecord } of childResponses.results) {
+            for (const {
+                serverIp, hasApexNs, hasApexSoa, cnameRecord: childCnameRecord, dnameRecord: childDnameRecord
+            } of childResponses.results) {
                 if (hasCnameOrDname) continue;
                 if (childCnameRecord && !childDnameRecord) {
-                    logContinuingCname(childCnameRecord, serverIp, currentNs, delegationLog.id);
+                    logContinuingCname(childCnameRecord, serverIp, currentNs, delegationLog.id, hasApexNs, hasApexSoa);
                     continue;
                 }
                 const delegatedCnameRecord = childCnameRecord && normalizeDnsName(childCnameRecord.name) === qname;
