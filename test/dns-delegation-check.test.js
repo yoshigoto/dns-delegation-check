@@ -832,6 +832,52 @@ test('ホスト名入力（例: www.on-link.jp）でホストへの委任がな�
     ]);
 });
 
+test('CNAME と同時に返された委任 NS をたどり、委任先でも頂点 NS を優先する', async () => {
+    const cname = { type: 'CNAME', name: 'EXAMPLE.COM.', data: 'Alias.Example.Net.' };
+    const dependencies = createZoneApexTestDependencies([
+        { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: referralResponse('com', 'ns.com', '192.0.2.2') },
+        { qname: 'example.com', serverIp: '192.0.2.2', qType: 'NS', value: {
+            ...referralResponse('example.com', 'ns.example.com', '192.0.2.3'), answers: [cname]
+        } },
+        { qname: 'example.com', serverIp: '192.0.2.3', qType: 'NS', value: {
+            flags: 1024, answers: [cname, { type: 'NS', name: 'EXAMPLE.COM.', data: 'ns.example.com' }]
+        } }
+    ]);
+
+    const result = await getZoneApex('example.com', new Map(), dependencies);
+    assert.equal(result.zoneApex, 'example.com');
+    assert.equal(result.hasCnameOrDname, false);
+    const warnings = result.explorationLogs.filter(log => log.status === 'CNAME_WITH_NS');
+    assert.equal(warnings.length, 2);
+    assert.equal(warnings[0].cnameOwner, 'example.com');
+    assert.equal(warnings[0].cnameTarget, 'alias.example.net');
+    assert.equal(warnings[1].parentLogId, result.explorationLogs.find(log =>
+        log.status === 'FOLLOW_DELEGATION' && log.qname === 'example.com').id);
+    assert.equal(result.explorationLogs.at(-1).status, 'ZONE_APEX_FOUND');
+});
+
+test('親子同居の頂点 NS は CNAME より優先し、参照先の NS や SOA だけならホスト名判定を維持する', async () => {
+    const cname = { type: 'CNAME', name: 'example.com', data: 'alias.example.net' };
+    for (const owner of ['example.com', 'alias.example.net']) {
+        const dependencies = createZoneApexTestDependencies([
+            { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: referralResponse('com', 'ns.com', '192.0.2.2') },
+            { qname: 'example.com', serverIp: '192.0.2.2', qType: 'NS', value: {
+                flags: 1024, answers: [{ type: 'NS', name: owner, data: 'ns.com' }, cname],
+                authorities: [{ type: 'SOA', name: 'com', data: {} }]
+            } }
+        ]);
+        const result = await getZoneApex('example.com', new Map(), dependencies);
+        if (owner === 'example.com') {
+            assert.equal(result.zoneApex, owner);
+            assert.equal(result.parentDelegationUnavailable, true);
+            assert.ok(result.explorationLogs.some(log => log.status === 'CNAME_WITH_NS'));
+        } else {
+            assert.equal(result.zoneApex, '');
+            assert.equal(result.explorationLogs.at(-1).status, 'CNAME_FOUND');
+        }
+    }
+});
+
 test('入力名への最終委任先にある CNAME を検出する', async () => {
     const dependencies = createZoneApexTestDependencies([
         { qname: 'jp', serverIp: '192.0.2.1', qType: 'NS', value: referralResponse('jp', 'ns.jp', '192.0.2.2') },

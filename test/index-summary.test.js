@@ -403,6 +403,32 @@ test('CNAME の再試行で通信エラーになった場合も初回所見と�
     assert.match(summary, /再試行に失敗しました: 再試行中に通信エラーが発生しました/);
 });
 
+test('NS を優先した場合は CNAME の所見を表示し、先頭ラベルを削って再試行しない', async () => {
+    const submittedDomains = [];
+    const detail = 'CNAME (example.com -> alias.example.net) を検出しました。example.com の NS を優先し、CNAME の参照先は追跡せずに検査を続けます。 (9.9.9.9)';
+    const { domainInput, summaryPanel, startTrace } = loadPageWithSearch('', async (_url, options) => {
+        submittedDomains.push(JSON.parse(options.body).domain);
+        return {
+            json: async () => ({
+                success: true,
+                zoneApexLog: [
+                    { status: 'FOLLOW_DELEGATION', qname: 'com', server: 'a.root' },
+                    { status: 'CNAME_WITH_NS', qname: 'example.com', cnameOwner: 'example.com', server: 'ns.com', detail },
+                    { status: 'ZONE_APEX_FOUND', qname: 'example.com', detail: 'ゾーン頂点を確定: example.com。' }
+                ],
+                traceLog: [{ status: 'SUCCESS', detail: '委任は正常です。' }]
+            })
+        };
+    });
+    domainInput.value = 'example.com';
+    await startTrace();
+    assert.deepEqual(submittedDomains, ['example.com']);
+    assert.match(summaryPanel.children[0].textContent, /NS を優先/);
+    assert.match(getElementText(summaryPanel), /example\.com -> alias\.example\.net/);
+    const { context } = loadPage('en');
+    assert.match(context.translateDetail(detail, 'CNAME_WITH_NS'), /example\.com -> alias\.example\.net.*NS records for example\.com/);
+});
+
 test('委任先ゾーン頂点の CNAME では再試行しない', async () => {
     const submittedDomains = [];
     const { domainInput, summaryPanel, startTrace } = loadPageWithSearch('', async (_url, options) => {
