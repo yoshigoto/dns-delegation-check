@@ -1839,6 +1839,22 @@ test('ゾーン頂点探索ログは問題がなければ折りたたみ、問�
     assert.equal(problem.open, true);
 });
 
+test('入力名がゾーン頂点でないだけなら、警告数に数えず探索ログを閉じたままにする', () => {
+    const { buildDualLogView } = loadPageWithSearch();
+    const target = createElement();
+    buildDualLogView([
+        { server: 'ns1', parent: null, status: 'NO_DELEGATION_FOR_QNAME', qname: 'www.example.com' },
+        { server: 'ns1', parent: null, status: 'ZONE_APEX_FOUND', qname: 'example.com', detail: 'ゾーン頂点を確定: example.com。' }
+    ], [], target);
+    const [zoneDetails, serverDetails] = collectElements(target.children[0].children[0])
+        .filter(element => element.className.startsWith('log-collapsible'));
+    assert.equal(zoneDetails.children[0].textContent, 'ゾーン頂点: example.com (ログ 2 件)');
+    assert.ok(!zoneDetails.open);
+    assert.ok(!serverDetails.open);
+    assert.ok(!zoneDetails.children.some(element => element.className === 'zone-apex-path' && collectElements(element)
+        .some(step => step.className.includes('problem'))));
+});
+
 test('親子照合表は glue を採用せず名前解決した NS 名の解決結果も表示する', () => {
     const { renderGlueInfo } = loadPageWithSearch();
     const target = createElement();
