@@ -852,6 +852,12 @@ function translateDetail(detail, status = '') {
             ? `Detected a CNAME (${match[1]}). Continuing discovery without following the CNAME target. (${match[2]})`
             : 'Detected a CNAME. Continuing discovery without following the CNAME target.';
     }
+    if (status === 'APEX_CNAME_FOUND') {
+        const match = detail.match(/CNAME \(([^ ]+) -> ([^)]+)\)/);
+        return match
+            ? `Detected a CNAME at the confirmed zone apex (${match[1]} -> ${match[2]}).`
+            : 'Detected a CNAME at the confirmed zone apex.';
+    }
     if (status === 'DELEGATED_CNAME_FOUND') {
         const match = detail.match(/入力名の CNAME \(([^ ]+) -> ([^)]+)\)/);
         const server = detail.match(/\(([^()]*)\)$/);
@@ -1260,7 +1266,9 @@ function findApexCnames(logData) {
     const apexNames = new Set(logData
         .filter(item => item.qname && ['FOLLOW_DELEGATION', 'COLOCATED_DELEGATION', 'ZONE_APEX_FOUND'].includes(item.status))
         .map(item => item.qname));
-    return logData.filter(item => item.status === 'CNAME_OBSERVED' && apexNames.has(item.cnameOwner));
+    return logData.filter(item =>
+        ['CNAME_OBSERVED', 'APEX_CNAME_FOUND'].includes(item.status) && apexNames.has(item.cnameOwner)
+    );
 }
 
 function buildSummary(
@@ -3453,10 +3461,11 @@ function renderZoneApexPath(zoneApexLog, apexName, target) {
     const stepsByName = new Map();
     const problemStatuses = new Set([
         'ERROR', 'NETWORK_ERROR', 'UNEXPECTED_RESPONSE', 'QUERY_LIMIT_EXCEEDED', 'ZONE_APEX_LOOKUP_TIMEOUT',
-        'DELEGATED_CNAME_FOUND'
+        'DELEGATED_CNAME_FOUND', 'APEX_CNAME_FOUND'
     ]);
     const specialLabels = {
         CNAME_FOUND: 'CNAME',
+        APEX_CNAME_FOUND: isEnglish ? 'CNAME at zone apex' : 'ゾーン頂点で CNAME',
         DELEGATED_CNAME_FOUND: isEnglish ? 'CNAME at delegated name' : '委任先で CNAME',
         DNAME_FOUND: 'DNAME',
         ADDRESS_RECORD_FOUND: 'A/AAAA'

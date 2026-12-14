@@ -258,6 +258,57 @@ function getChildServerLogs(traceLog) {
     return [...new Map(childServerLogs.map(log => [log.server, log])).values()];
 }
 
+async function checkZoneApexCnames(zoneApex, traceLog, dnsResponseCache, dependencies) {
+    const queryUDP = createQueryFunction(dependencies);
+    const eligibleServers = getChildServerLogs(traceLog).filter(log =>
+        Array.isArray(log.childNsRrset) || log.soaMatch?.ownerMatch === true
+    );
+    const checks = await Promise.all(eligibleServers.map(async log => ({
+        log,
+        response: await queryUDP(zoneApex, log.server, dnsResponseCache, 'CNAME')
+    })));
+
+    return checks.flatMap(({ log, response }) => {
+        const base = {
+            server: log.server,
+            parent: null,
+            qname: zoneApex,
+            nsMatch: null,
+            glueMatches: null
+        };
+        if (response.error) {
+            const status = response.error === 'QUERY_LIMIT_EXCEEDED' ? 'QUERY_LIMIT_EXCEEDED' : 'NETWORK_ERROR';
+            return [{
+                ...base,
+                status,
+                detail: `ゾーン頂点探索中のエラー (${log.server}, qname: ${zoneApex}, qtype: CNAME): ${response.error}${response.detail ? ` - ${response.detail}` : ''}`
+            }];
+        }
+        const isAuthoritative = (response.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0;
+        if ((response.rcode !== undefined && response.rcode !== 'NOERROR') || !isAuthoritative) {
+            return [{
+                ...base,
+                status: 'UNEXPECTED_RESPONSE',
+                detail: `予期しない DNS 応答です (${log.server}, qname: ${zoneApex}, qtype: CNAME, rcode: ${response.rcode || 'NOERROR'}, AA: ${isAuthoritative})。`
+            }];
+        }
+
+        const cname = (response.answers || []).find(record =>
+            record.type === 'CNAME' && normalizeDnsName(record.name) === zoneApex
+        );
+        return cname ? [{
+            ...base,
+            status: 'APEX_CNAME_FOUND',
+            serverIp: log.server,
+            cnameOwner: normalizeDnsName(cname.name),
+            cnameTarget: normalizeDnsName(cname.data),
+            cnameWithNs: Array.isArray(log.childNsRrset) && log.childNsRrset.length > 0,
+            cnameWithSoa: log.soaMatch?.ownerMatch === true,
+            detail: `ゾーン頂点 ${zoneApex} の CNAME (${normalizeDnsName(cname.name)} -> ${normalizeDnsName(cname.data)}) を追加確認で検出しました。 (${log.server})`
+        }] : [];
+    });
+}
+
 function summarizeChildNsRrsets(traceLog, childOnlyNs = [], invalidNsNames = []) {
     const childServerLogs = traceLog.filter(log => Object.hasOwn(log, 'childNsRrset'));
     if (childServerLogs.length === 0) return null;
@@ -1675,6 +1726,9 @@ async function handleTrace(req, res, dnsDependencies) {
             childOnlyNs = childOnly.childOnlyNs;
             invalidNsNames = childOnly.invalidNsNames;
             traceLog.push(...childOnly.logs);
+            explorationLog.push(...await checkZoneApexCnames(
+                zoneApexInfo.zoneApex, traceLog, dnsResponseCache, traceDependencies
+            ));
         }
         // 親サーバーごとに委任先が異なる場合、traceDomain は一部のサーバーだけで SOA を比較するため、全体で比較し直す
         summarizeSoaResponses(getChildServerLogs(traceLog));
