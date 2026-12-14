@@ -536,6 +536,33 @@ test('ゾーン頂点確定後に検出した CNAME を RFC 違反として表�
     );
 });
 
+test('ゾーン頂点 CNAME があるサーバーの正常な委任ログに注意書きを添える', () => {
+    const zoneApexLog = [
+        { status: 'ZONE_APEX_FOUND', qname: 'example.com', detail: 'ゾーン頂点を確定: example.com。' },
+        {
+            status: 'APEX_CNAME_FOUND',
+            qname: 'example.com',
+            serverIp: '9.9.9.9',
+            cnameOwner: 'example.com',
+            cnameTarget: 'alias.example.net',
+            detail: 'ゾーン頂点 example.com の CNAME (example.com -> alias.example.net) を追加確認で検出しました。 (9.9.9.9)'
+        }
+    ];
+    for (const [language, note] of [
+        ['ja', '委任照合は正常ですが、ゾーン頂点に CNAME 違反があります。'],
+        ['en', 'Delegation checks passed, but a zone-apex CNAME violation was detected.']
+    ]) {
+        const { context } = loadPage(language);
+        const target = createElement();
+        context.buildDualLogView(zoneApexLog, [{
+            status: 'SUCCESS',
+            server: '9.9.9.9',
+            detail: '正しく委任できています。'
+        }], target);
+        assert.ok(getElementText(target).includes(note), language);
+    }
+});
+
 test('最終的なゾーン頂点を確定できなくても探索途中の頂点 CNAME 違反を表示する', () => {
     const logs = [
         { status: 'FOLLOW_DELEGATION', qname: 'example.com' },

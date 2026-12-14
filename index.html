@@ -1930,7 +1930,7 @@ function logStatusTypeKey(status, isZoneApexLog) {
     return typeKey;
 }
 
-function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison = null) {
+function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison = null, apexCnameServers = new Set()) {
     let childNsMatchShown = false;
     const shownSoaKeys = new Set();
     const nodes = logData.map((item, index) => ({
@@ -2013,7 +2013,13 @@ function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison
 
             const serverDetail = document.createElement('span');
             serverDetail.className = 'server-detail';
-            serverDetail.textContent = translateDetail(node.detail, node.status);
+            const detail = translateDetail(node.detail, node.status);
+            const apexCnameNote = node.status === 'SUCCESS' && apexCnameServers.has(node.server)
+                ? (isEnglish
+                    ? ' Delegation checks passed, but a zone-apex CNAME violation was detected.'
+                    : ' 委任照合は正常ですが、ゾーン頂点に CNAME 違反があります。')
+                : '';
+            serverDetail.textContent = `${detail}${apexCnameNote}`;
 
             rowDiv.appendChild(serverIp);
             rowDiv.appendChild(serverStatus);
@@ -3590,7 +3596,10 @@ function buildDualLogView(
     const traceBody = document.createElement('div');
     traceBody.className = 'log-panel-body';
     if (traceLog.length > 0) {
-        renderLogTree(traceLog, traceBody, false, childNsComparison);
+        const apexCnameServers = new Set(zoneApexLog
+            .filter(item => item.status === 'APEX_CNAME_FOUND' && item.serverIp)
+            .map(item => item.serverIp));
+        renderLogTree(traceLog, traceBody, false, childNsComparison, apexCnameServers);
     } else {
         traceBody.innerHTML = `<div class="empty-log">${isEnglish ? 'No logs to display.' : '表示するログがありません'}</div>`;
     }
