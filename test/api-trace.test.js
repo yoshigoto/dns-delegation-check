@@ -909,6 +909,30 @@ test('POST /api/trace は DNAME で合成された CNAME をゾーン頂点違�
     });
 });
 
+test('POST /api/trace は同じ所有者または無関係な DNAME で頂点 CNAME 判定を抑止しない', async t => {
+    const fixture = createDnsFixture();
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) => {
+        const response = await query(...args);
+        if (args[1] === childIP && args[3] === 'CNAME') {
+            return authoritative([
+                { type: 'DNAME', name: 'example.com', data: 'other.net' },
+                { type: 'DNAME', name: 'unrelated.org', data: 'other.net' },
+                { type: 'CNAME', name: 'example.com', data: 'alias.example.net' }
+            ]);
+        }
+        return response;
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.ok(body.zoneApexLog.some(log =>
+            log.status === 'APEX_CNAME_FOUND' &&
+            log.cnameOwner === 'example.com' &&
+            log.cnameTarget === 'alias.example.net'
+        ));
+    });
+});
+
 test('POST /api/trace は非権威の SOA を CNAME 共存の根拠にしない', async t => {
     const fixture = createDnsFixture();
     const query = fixture.dependencies.queryDirectlyUDP;

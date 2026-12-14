@@ -260,6 +260,18 @@ function getChildServerLogs(traceLog) {
 
 async function checkZoneApexCnames(zoneApex, traceLog, dnsResponseCache, dependencies) {
     const queryUDP = createQueryFunction(dependencies);
+    const isDnameSynthesizedCname = (cname, answers) => {
+        const owner = normalizeDnsName(cname.name);
+        const target = normalizeDnsName(cname.data);
+        return answers.some(record => {
+            if (record.type !== 'DNAME') return false;
+            const dnameOwner = normalizeDnsName(record.name);
+            if (owner === dnameOwner || !isSubdomainOrEqual(owner, dnameOwner)) return false;
+            const ownerPrefix = owner.slice(0, -(dnameOwner.length + 1));
+            const synthesizedTarget = normalizeDnsName(`${ownerPrefix}.${normalizeDnsName(record.data)}`);
+            return target === synthesizedTarget;
+        });
+    };
     const eligibleServers = getChildServerLogs(traceLog).filter(log =>
         Array.isArray(log.childNsRrset) || log.soaMatch?.ownerMatch === true
     );
@@ -294,11 +306,10 @@ async function checkZoneApexCnames(zoneApex, traceLog, dnsResponseCache, depende
         }
 
         const answers = response.answers || [];
-        if (answers.some(record => record.type === 'DNAME')) return [];
-
         const cname = answers.find(record =>
             record.type === 'CNAME' && normalizeDnsName(record.name) === zoneApex
         );
+        if (cname && isDnameSynthesizedCname(cname, answers)) return [];
         return cname ? [{
             ...base,
             status: 'APEX_CNAME_FOUND',
