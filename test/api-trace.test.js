@@ -890,6 +890,48 @@ test('POST /api/trace はゾーン頂点確定後に CNAME を直接照会して
     });
 });
 
+test('POST /api/trace は DNAME で合成された CNAME をゾーン頂点違反として扱わない', async t => {
+    const fixture = createDnsFixture();
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) => {
+        const response = await query(...args);
+        if (args[1] === childIP && args[3] === 'CNAME') {
+            return authoritative([
+                { type: 'DNAME', name: 'com', data: 'other.net' },
+                { type: 'CNAME', name: 'example.com', data: 'example.other.net' }
+            ]);
+        }
+        return response;
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.ok(!body.zoneApexLog.some(log => log.status === 'APEX_CNAME_FOUND'));
+    });
+});
+
+test('POST /api/trace は非権威の SOA を CNAME 共存の根拠にしない', async t => {
+    const fixture = createDnsFixture();
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) => {
+        const response = await query(...args);
+        if (args[1] !== childIP) return response;
+        if (args[3] === 'SOA') return { ...response, flags: 0 };
+        if (args[3] === 'CNAME') {
+            return authoritative([{ type: 'CNAME', name: 'example.com', data: 'alias.example.net' }]);
+        }
+        return response;
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        const apexCname = body.zoneApexLog.find(log => log.status === 'APEX_CNAME_FOUND');
+        const childLog = body.traceLog.find(log => log.server === childIP);
+        assert.ok(apexCname);
+        assert.equal(childLog.soaMatch.ownerMatch, true);
+        assert.equal(childLog.soaMatch.record, null);
+        assert.equal(apexCname.cnameWithSoa, false);
+    });
+});
+
 test('POST /api/trace は内部例外の詳細を隠し、失敗後に実行枠を解放する', async t => {
     const fixture = createDnsFixture();
     const queryDirectlyUDP = fixture.dependencies.queryDirectlyUDP;

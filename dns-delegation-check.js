@@ -293,7 +293,10 @@ async function checkZoneApexCnames(zoneApex, traceLog, dnsResponseCache, depende
             }];
         }
 
-        const cname = (response.answers || []).find(record =>
+        const answers = response.answers || [];
+        if (answers.some(record => record.type === 'DNAME')) return [];
+
+        const cname = answers.find(record =>
             record.type === 'CNAME' && normalizeDnsName(record.name) === zoneApex
         );
         return cname ? [{
@@ -303,7 +306,7 @@ async function checkZoneApexCnames(zoneApex, traceLog, dnsResponseCache, depende
             cnameOwner: normalizeDnsName(cname.name),
             cnameTarget: normalizeDnsName(cname.data),
             cnameWithNs: Array.isArray(log.childNsRrset) && log.childNsRrset.length > 0,
-            cnameWithSoa: log.soaMatch?.ownerMatch === true,
+            cnameWithSoa: !!log.soaMatch?.record && log.soaMatch.ownerMatch === true,
             detail: `ゾーン頂点 ${zoneApex} の CNAME (${normalizeDnsName(cname.name)} -> ${normalizeDnsName(cname.data)}) を追加確認で検出しました。 (${log.server})`
         }] : [];
     });

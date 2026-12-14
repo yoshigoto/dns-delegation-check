@@ -492,8 +492,11 @@ test('ゾーン頂点確定後に検出した CNAME を RFC 違反として表�
         {
             status: 'APEX_CNAME_FOUND',
             qname: 'example.com',
+            serverIp: '9.9.9.9',
             cnameOwner: 'example.com',
             cnameTarget: 'alias.example.net',
+            cnameWithNs: true,
+            cnameWithSoa: false,
             detail: 'ゾーン頂点 example.com の CNAME (example.com -> alias.example.net) を追加確認で検出しました。 (9.9.9.9)'
         }
     ];
@@ -505,6 +508,16 @@ test('ゾーン頂点確定後に検出した CNAME を RFC 違反として表�
     assert.match(summary, /RFC violations.*A CNAME is configured at a zone apex \(RFC 2181 §10\.1\)/s);
     assert.match(summary, /example\.com -> alias\.example\.net/);
     assert.match(context.translateDetail(logs[1].detail, logs[1].status), /confirmed zone apex/);
+
+    context.buildSummary([...logs, {
+        status: 'SUCCESS',
+        server: '9.9.9.9',
+        soaMatch: { zone: 'example.com', ownerMatch: true, record: null, authoritative: false }
+    }]);
+    assert.doesNotMatch(
+        getElementText(elements.get('summary-panel')),
+        /CNAME coexists with an SOA record/
+    );
 });
 
 test('最終的なゾーン頂点を確定できなくても探索途中の頂点 CNAME 違反を表示する', () => {
