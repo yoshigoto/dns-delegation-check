@@ -897,19 +897,27 @@ test('POST /api/trace は NS・SOA 照会に失敗した子サーバーも CNAME
         if (args[1] === childIP && args[0] === 'example.com') {
             if (['NS', 'SOA'].includes(args[3])) return { error: 'TIMEOUT' };
             if (args[3] === 'CNAME') {
-                return authoritative([{ type: 'CNAME', name: 'example.com', data: 'alias.example.net' }]);
+                return {
+                    ...authoritative([
+                        { type: 'CNAME', name: 'example.com', data: 'alias.example.net' },
+                        { type: 'NS', name: 'example.com', data: 'ns.example.com' }
+                    ]),
+                    authorities: [{ type: 'SOA', name: 'example.com', data: {} }]
+                };
             }
         }
         return query(...args);
     };
     await withServer(t, fixture.dependencies, async baseUrl => {
         const body = await requestTrace(baseUrl);
+        const apexCname = body.zoneApexLog.find(log => log.status === 'APEX_CNAME_FOUND');
         assert.ok(body.traceLog.some(log =>
             log.server === childIP && log.status === 'LAME_DELEGATION_TIMEOUT'
         ));
-        assert.ok(body.zoneApexLog.some(log =>
-            log.status === 'APEX_CNAME_FOUND' && log.cnameTarget === 'alias.example.net'
-        ));
+        assert.ok(apexCname);
+        assert.equal(apexCname.cnameTarget, 'alias.example.net');
+        assert.equal(apexCname.cnameWithNs, true);
+        assert.equal(apexCname.cnameWithSoa, true);
     });
 });
 

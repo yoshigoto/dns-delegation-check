@@ -518,6 +518,12 @@ test('ゾーン頂点確定後に検出した CNAME を RFC 違反として表�
         getElementText(elements.get('summary-panel')),
         /CNAME coexists with an SOA record/
     );
+
+    context.buildSummary([logs[0], { ...logs[1], cnameWithSoa: true }]);
+    assert.match(
+        getElementText(elements.get('summary-panel')),
+        /CNAME coexists with an SOA record.*CNAME coexists with an NS record/s
+    );
 });
 
 test('最終的なゾーン頂点を確定できなくても探索途中の頂点 CNAME 違反を表示する', () => {
