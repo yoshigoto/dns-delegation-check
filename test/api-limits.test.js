@@ -92,6 +92,9 @@ function createDnsFixture(phase = 'query') {
                     if (name === 'example.com' && type === 'SOA') {
                         return { flags: 1024, answers: [{ type, name, data: {} }] };
                     }
+                    if (name === 'example.com' && type === 'CNAME') {
+                        return { flags: 1024, answers: [] };
+                    }
                     if (name === 'ns.example.com' && ['A', 'AAAA'].includes(type)) {
                         return {
                             flags: 1024,

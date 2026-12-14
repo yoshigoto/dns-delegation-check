@@ -852,6 +852,12 @@ function translateDetail(detail, status = '') {
             ? `Detected a CNAME (${match[1]}). Continuing discovery without following the CNAME target. (${match[2]})`
             : 'Detected a CNAME. Continuing discovery without following the CNAME target.';
     }
+    if (status === 'APEX_CNAME_FOUND') {
+        const match = detail.match(/CNAME \(([^ ]+) -> ([^)]+)\)/);
+        return match
+            ? `Detected a CNAME at the confirmed zone apex (${match[1]} -> ${match[2]}).`
+            : 'Detected a CNAME at the confirmed zone apex.';
+    }
     if (status === 'DELEGATED_CNAME_FOUND') {
         const match = detail.match(/入力名の CNAME \(([^ ]+) -> ([^)]+)\)/);
         const server = detail.match(/\(([^()]*)\)$/);
@@ -1260,7 +1266,9 @@ function findApexCnames(logData) {
     const apexNames = new Set(logData
         .filter(item => item.qname && ['FOLLOW_DELEGATION', 'COLOCATED_DELEGATION', 'ZONE_APEX_FOUND'].includes(item.status))
         .map(item => item.qname));
-    return logData.filter(item => item.status === 'CNAME_OBSERVED' && apexNames.has(item.cnameOwner));
+    return logData.filter(item =>
+        ['CNAME_OBSERVED', 'APEX_CNAME_FOUND'].includes(item.status) && apexNames.has(item.cnameOwner)
+    );
 }
 
 function buildSummary(
@@ -1302,7 +1310,8 @@ function buildSummary(
             cname.serverIp && item.server === cname.serverIp &&
             item.soaMatch?.record &&
             item.soaMatch.ownerMatch === true &&
-            normalizeUserDomain(item.soaMatch.zone || '') === normalizeUserDomain(cname.cnameOwner || '')
+            normalizeUserDomain(item.soaMatch.zone || '') === normalizeUserDomain(cname.cnameOwner || '') &&
+            normalizeUserDomain(item.soaMatch.record.owner || '') === normalizeUserDomain(cname.cnameOwner || '')
         )
     );
     const rfcViolations = [];
@@ -1921,7 +1930,7 @@ function logStatusTypeKey(status, isZoneApexLog) {
     return typeKey;
 }
 
-function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison = null) {
+function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison = null, apexCnameServers = new Set()) {
     let childNsMatchShown = false;
     const shownSoaKeys = new Set();
     const nodes = logData.map((item, index) => ({
@@ -2004,7 +2013,13 @@ function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison
 
             const serverDetail = document.createElement('span');
             serverDetail.className = 'server-detail';
-            serverDetail.textContent = translateDetail(node.detail, node.status);
+            const detail = translateDetail(node.detail, node.status);
+            const apexCnameNote = node.status === 'SUCCESS' && apexCnameServers.has(node.server)
+                ? (isEnglish
+                    ? ' Delegation checks passed, but a zone-apex CNAME violation was detected.'
+                    : ' 委任照合は正常ですが、ゾーン頂点に CNAME 違反があります。')
+                : '';
+            serverDetail.textContent = `${detail}${apexCnameNote}`;
 
             rowDiv.appendChild(serverIp);
             rowDiv.appendChild(serverStatus);
@@ -3453,10 +3468,11 @@ function renderZoneApexPath(zoneApexLog, apexName, target) {
     const stepsByName = new Map();
     const problemStatuses = new Set([
         'ERROR', 'NETWORK_ERROR', 'UNEXPECTED_RESPONSE', 'QUERY_LIMIT_EXCEEDED', 'ZONE_APEX_LOOKUP_TIMEOUT',
-        'DELEGATED_CNAME_FOUND'
+        'DELEGATED_CNAME_FOUND', 'APEX_CNAME_FOUND'
     ]);
     const specialLabels = {
         CNAME_FOUND: 'CNAME',
+        APEX_CNAME_FOUND: isEnglish ? 'CNAME at zone apex' : 'ゾーン頂点で CNAME',
         DELEGATED_CNAME_FOUND: isEnglish ? 'CNAME at delegated name' : '委任先で CNAME',
         DNAME_FOUND: 'DNAME',
         ADDRESS_RECORD_FOUND: 'A/AAAA'
@@ -3580,7 +3596,10 @@ function buildDualLogView(
     const traceBody = document.createElement('div');
     traceBody.className = 'log-panel-body';
     if (traceLog.length > 0) {
-        renderLogTree(traceLog, traceBody, false, childNsComparison);
+        const apexCnameServers = new Set(zoneApexLog
+            .filter(item => item.status === 'APEX_CNAME_FOUND' && item.serverIp)
+            .map(item => item.serverIp));
+        renderLogTree(traceLog, traceBody, false, childNsComparison, apexCnameServers);
     } else {
         traceBody.innerHTML = `<div class="empty-log">${isEnglish ? 'No logs to display.' : '表示するログがありません'}</div>`;
     }

@@ -71,7 +71,8 @@ function createDnsFixture({
             [`${server.ip}|${server.name}|A`, authoritative([
                 { type: 'A', name: server.name, data: server.ip }
             ])],
-            [`${server.ip}|${server.name}|AAAA`, timeoutChildAaaa ? { error: 'TIMEOUT' } : authoritative([])]
+            [`${server.ip}|${server.name}|AAAA`, timeoutChildAaaa ? { error: 'TIMEOUT' } : authoritative([])],
+            [`${server.ip}|example.com|CNAME`, authoritative([])]
         ];
     });
     const childOnlyResponses = childOnlyServers.flatMap(server => [
@@ -82,13 +83,15 @@ function createDnsFixture({
                 mname: 'ns1.example.com', rname: 'hostmaster.example.com', serial: server.serial,
                 refresh: 3600, retry: 600, expire: 1209600, minimum: 300
             }
-        }])]
+        }])],
+        [`${server.ip}|example.com|CNAME`, authoritative([])]
     ]);
     const responses = new Map([
         [`${rootIP}|com|NS`, referral('com', 'ns.com', parentIP)],
         [`${parentIP}|example.com|NS`, parentResponse],
         ...(colocated ? [
             [`${parentIP}|example.com|SOA`, colocatedSoaResponse ?? childResponses[1][1]],
+            [`${parentIP}|example.com|CNAME`, authoritative([])],
             [`${parentIP}|example.com|DS`, colocatedDsResponse ?? authoritative([{ type: 'DS', name: 'example.com', data: {} }])]
         ] : []),
         ...childResponses,
@@ -339,7 +342,8 @@ test('POST /api/trace は正常な委任を HTTP 200 と所定の JSON で返す
             ['example.com', childIP, 'NS'],
             ['example.com', childIP, 'SOA'],
             ['ns.example.com', childIP, 'A'],
-            ['ns.example.com', childIP, 'AAAA']
+            ['ns.example.com', childIP, 'AAAA'],
+            ['example.com', childIP, 'CNAME']
         ]);
 
         const repeated = await requestTrace(baseUrl);
@@ -365,6 +369,7 @@ test('POST /api/trace はアンダースコアを含むゾーンへの委任を�
             mname: nsName, rname: 'hostmaster.example.com', serial: 1,
             refresh: 3600, retry: 600, expire: 1209600, minimum: 300
         } }])],
+        [`${apexIP}|${apex}|CNAME`, authoritative([])],
         [`${apexIP}|${nsName}|A`, authoritative([{ type: 'A', name: nsName, data: apexIP }])],
         [`${apexIP}|${nsName}|AAAA`, authoritative([])]
     ]);
@@ -777,6 +782,7 @@ test('親子同居では到達済みサーバー内の不一致と実際の応�
                 if (serverIP === thirdIP && name === 'example.com' && ['NS', 'SOA'].includes(type)) {
                     return { error: 'TIMEOUT' };
                 }
+                if (type === 'CNAME') return authoritative([]);
                 if (serverIP === secondIP && name === 'example.com' && ['NS', 'SOA'].includes(type)) {
                     if (expected === 'INCOMPLETE') return { error: 'TIMEOUT' };
                     const response = await query(name, parentIP, cache, type, options);
@@ -856,6 +862,177 @@ test('POST /api/trace は委任先の CNAME を記録し、親の委任を使っ
         assert.match(body.zoneApexLog.find(log => log.status === 'CNAME_OBSERVED').detail, /example\.com -> alias\.example\.net/);
         assert.ok(body.traceLog.length > 0);
         assert.ok(fixture.queries.some(query => query.serverIP === childIP && query.type === 'SOA'));
+    });
+});
+
+test('POST /api/trace はゾーン頂点確定後に CNAME を直接照会して検出する', async t => {
+    const fixture = createDnsFixture();
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) => {
+        const response = await query(...args);
+        if (args[1] === childIP && args[3] === 'CNAME') {
+            return authoritative([{ type: 'CNAME', name: 'example.com', data: 'alias.example.net' }]);
+        }
+        return response;
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        const apexCname = body.zoneApexLog.find(log => log.status === 'APEX_CNAME_FOUND');
+        assert.ok(apexCname);
+        assert.equal(apexCname.qname, 'example.com');
+        assert.equal(apexCname.cnameOwner, 'example.com');
+        assert.equal(apexCname.cnameTarget, 'alias.example.net');
+        assert.equal(apexCname.cnameWithNs, true);
+        assert.equal(apexCname.cnameWithSoa, true);
+        assert.ok(fixture.queries.some(query =>
+            query.name === 'example.com' && query.serverIP === childIP && query.type === 'CNAME'
+        ));
+    });
+});
+
+test('POST /api/trace は CNAME 照会失敗を記録し、頂点と委任の結果を保持する', async t => {
+    const fixture = createDnsFixture();
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) => {
+        if (args[1] === childIP && args[3] === 'CNAME') {
+            return { error: 'TIMEOUT', detail: 'no response' };
+        }
+        return query(...args);
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.ok(body.zoneApexLog.some(log =>
+            log.status === 'ZONE_APEX_FOUND' && log.qname === 'example.com'
+        ));
+        assert.ok(body.zoneApexLog.some(log =>
+            log.status === 'NETWORK_ERROR' &&
+            log.detail.includes('qtype: CNAME') &&
+            log.detail.includes('TIMEOUT')
+        ));
+        assert.ok(body.traceLog.some(log =>
+            log.server === childIP && log.status === 'SUCCESS'
+        ));
+    });
+});
+
+test('POST /api/trace は NS・SOA 照会に失敗した子サーバーも CNAME を確認する', async t => {
+    const fixture = createDnsFixture();
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) => {
+        if (args[1] === childIP && args[0] === 'example.com') {
+            if (['NS', 'SOA'].includes(args[3])) return { error: 'TIMEOUT' };
+            if (args[3] === 'CNAME') {
+                return {
+                    ...authoritative([
+                        { type: 'CNAME', name: 'example.com', data: 'alias.example.net' },
+                        { type: 'NS', name: 'example.com', data: 'ns.example.com' }
+                    ]),
+                    authorities: [{ type: 'SOA', name: 'example.com', data: {} }]
+                };
+            }
+        }
+        return query(...args);
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        const apexCname = body.zoneApexLog.find(log => log.status === 'APEX_CNAME_FOUND');
+        assert.ok(body.traceLog.some(log =>
+            log.server === childIP && log.status === 'LAME_DELEGATION_TIMEOUT'
+        ));
+        assert.ok(apexCname);
+        assert.equal(apexCname.cnameTarget, 'alias.example.net');
+        assert.equal(apexCname.cnameWithNs, true);
+        assert.equal(apexCname.cnameWithSoa, true);
+    });
+});
+
+test('POST /api/trace は DNAME で合成された CNAME をゾーン頂点違反として扱わない', async t => {
+    const fixture = createDnsFixture();
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) => {
+        const response = await query(...args);
+        if (args[1] === childIP && args[3] === 'CNAME') {
+            return authoritative([
+                { type: 'DNAME', name: 'com', data: 'other.net' },
+                { type: 'CNAME', name: 'example.com', data: 'example.other.net' }
+            ]);
+        }
+        return response;
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.ok(!body.zoneApexLog.some(log => log.status === 'APEX_CNAME_FOUND'));
+    });
+});
+
+test('POST /api/trace は同じ所有者または無関係な DNAME で頂点 CNAME 判定を抑止しない', async t => {
+    const fixture = createDnsFixture();
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) => {
+        const response = await query(...args);
+        if (args[1] === childIP && args[3] === 'CNAME') {
+            return authoritative([
+                { type: 'DNAME', name: 'example.com', data: 'other.net' },
+                { type: 'DNAME', name: 'unrelated.org', data: 'other.net' },
+                { type: 'CNAME', name: 'example.com', data: 'alias.example.net' }
+            ]);
+        }
+        return response;
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.ok(body.zoneApexLog.some(log =>
+            log.status === 'APEX_CNAME_FOUND' &&
+            log.cnameOwner === 'example.com' &&
+            log.cnameTarget === 'alias.example.net'
+        ));
+    });
+});
+
+test('POST /api/trace は合成 CNAME と実 CNAME が同じ応答にあっても実 CNAME を検出する', async t => {
+    const fixture = createDnsFixture();
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) => {
+        const response = await query(...args);
+        if (args[1] === childIP && args[3] === 'CNAME') {
+            return authoritative([
+                { type: 'DNAME', name: 'com', data: 'other.net' },
+                { type: 'CNAME', name: 'example.com', data: 'example.other.net' },
+                { type: 'CNAME', name: 'example.com', data: 'alias.example.net' }
+            ]);
+        }
+        return response;
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.ok(body.zoneApexLog.some(log =>
+            log.status === 'APEX_CNAME_FOUND' &&
+            log.cnameOwner === 'example.com' &&
+            log.cnameTarget === 'alias.example.net'
+        ));
+    });
+});
+
+test('POST /api/trace は非権威の SOA を CNAME 共存の根拠にしない', async t => {
+    const fixture = createDnsFixture();
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) => {
+        const response = await query(...args);
+        if (args[1] !== childIP) return response;
+        if (args[3] === 'SOA') return { ...response, flags: 0 };
+        if (args[3] === 'CNAME') {
+            return authoritative([{ type: 'CNAME', name: 'example.com', data: 'alias.example.net' }]);
+        }
+        return response;
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        const apexCname = body.zoneApexLog.find(log => log.status === 'APEX_CNAME_FOUND');
+        const childLog = body.traceLog.find(log => log.server === childIP);
+        assert.ok(apexCname);
+        assert.equal(childLog.soaMatch.ownerMatch, true);
+        assert.equal(childLog.soaMatch.record, null);
+        assert.equal(apexCname.cnameWithSoa, false);
     });
 });
 
