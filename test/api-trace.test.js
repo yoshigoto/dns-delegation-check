@@ -890,6 +890,31 @@ test('POST /api/trace はゾーン頂点確定後に CNAME を直接照会して
     });
 });
 
+test('POST /api/trace は CNAME 照会失敗を記録し、頂点と委任の結果を保持する', async t => {
+    const fixture = createDnsFixture();
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) => {
+        if (args[1] === childIP && args[3] === 'CNAME') {
+            return { error: 'TIMEOUT', detail: 'no response' };
+        }
+        return query(...args);
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.ok(body.zoneApexLog.some(log =>
+            log.status === 'ZONE_APEX_FOUND' && log.qname === 'example.com'
+        ));
+        assert.ok(body.zoneApexLog.some(log =>
+            log.status === 'NETWORK_ERROR' &&
+            log.detail.includes('qtype: CNAME') &&
+            log.detail.includes('TIMEOUT')
+        ));
+        assert.ok(body.traceLog.some(log =>
+            log.server === childIP && log.status === 'SUCCESS'
+        ));
+    });
+});
+
 test('POST /api/trace は NS・SOA 照会に失敗した子サーバーも CNAME を確認する', async t => {
     const fixture = createDnsFixture();
     const query = fixture.dependencies.queryDirectlyUDP;
