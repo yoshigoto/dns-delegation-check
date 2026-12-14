@@ -890,6 +890,29 @@ test('POST /api/trace はゾーン頂点確定後に CNAME を直接照会して
     });
 });
 
+test('POST /api/trace は NS・SOA 照会に失敗した子サーバーも CNAME を確認する', async t => {
+    const fixture = createDnsFixture();
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) => {
+        if (args[1] === childIP && args[0] === 'example.com') {
+            if (['NS', 'SOA'].includes(args[3])) return { error: 'TIMEOUT' };
+            if (args[3] === 'CNAME') {
+                return authoritative([{ type: 'CNAME', name: 'example.com', data: 'alias.example.net' }]);
+            }
+        }
+        return query(...args);
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.ok(body.traceLog.some(log =>
+            log.server === childIP && log.status === 'LAME_DELEGATION_TIMEOUT'
+        ));
+        assert.ok(body.zoneApexLog.some(log =>
+            log.status === 'APEX_CNAME_FOUND' && log.cnameTarget === 'alias.example.net'
+        ));
+    });
+});
+
 test('POST /api/trace は DNAME で合成された CNAME をゾーン頂点違反として扱わない', async t => {
     const fixture = createDnsFixture();
     const query = fixture.dependencies.queryDirectlyUDP;
@@ -918,6 +941,30 @@ test('POST /api/trace は同じ所有者または無関係な DNAME で頂点 CN
             return authoritative([
                 { type: 'DNAME', name: 'example.com', data: 'other.net' },
                 { type: 'DNAME', name: 'unrelated.org', data: 'other.net' },
+                { type: 'CNAME', name: 'example.com', data: 'alias.example.net' }
+            ]);
+        }
+        return response;
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.ok(body.zoneApexLog.some(log =>
+            log.status === 'APEX_CNAME_FOUND' &&
+            log.cnameOwner === 'example.com' &&
+            log.cnameTarget === 'alias.example.net'
+        ));
+    });
+});
+
+test('POST /api/trace は合成 CNAME と実 CNAME が同じ応答にあっても実 CNAME を検出する', async t => {
+    const fixture = createDnsFixture();
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) => {
+        const response = await query(...args);
+        if (args[1] === childIP && args[3] === 'CNAME') {
+            return authoritative([
+                { type: 'DNAME', name: 'com', data: 'other.net' },
+                { type: 'CNAME', name: 'example.com', data: 'example.other.net' },
                 { type: 'CNAME', name: 'example.com', data: 'alias.example.net' }
             ]);
         }

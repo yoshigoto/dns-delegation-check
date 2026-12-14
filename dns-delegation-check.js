@@ -272,10 +272,16 @@ async function checkZoneApexCnames(zoneApex, traceLog, dnsResponseCache, depende
             return target === synthesizedTarget;
         });
     };
-    const eligibleServers = getChildServerLogs(traceLog).filter(log =>
-        Array.isArray(log.childNsRrset) || log.soaMatch?.ownerMatch === true
+    const skippedStatuses = new Set([
+        'ADDRESS_LIMIT_EXCEEDED',
+        'LAME_DELEGATION_NO_NS_IP_ADDRESS',
+        'LAME_DELEGATION_NON_PUBLIC_ADDRESS'
+    ]);
+    const childServers = getChildServerLogs(traceLog).filter(log =>
+        !skippedStatuses.has(log.status) &&
+        !(log.status === 'QUERY_LIMIT_EXCEEDED' && log.childNsRrset === null)
     );
-    const checks = await Promise.all(eligibleServers.map(async log => ({
+    const checks = await Promise.all(childServers.map(async log => ({
         log,
         response: await queryUDP(zoneApex, log.server, dnsResponseCache, 'CNAME')
     })));
@@ -306,20 +312,22 @@ async function checkZoneApexCnames(zoneApex, traceLog, dnsResponseCache, depende
         }
 
         const answers = response.answers || [];
-        const cname = answers.find(record =>
+        const cnames = answers.filter(record =>
             record.type === 'CNAME' && normalizeDnsName(record.name) === zoneApex
         );
-        if (cname && isDnameSynthesizedCname(cname, answers)) return [];
-        return cname ? [{
-            ...base,
-            status: 'APEX_CNAME_FOUND',
-            serverIp: log.server,
-            cnameOwner: normalizeDnsName(cname.name),
-            cnameTarget: normalizeDnsName(cname.data),
-            cnameWithNs: Array.isArray(log.childNsRrset) && log.childNsRrset.length > 0,
-            cnameWithSoa: !!log.soaMatch?.record && log.soaMatch.ownerMatch === true,
-            detail: `ゾーン頂点 ${zoneApex} の CNAME (${normalizeDnsName(cname.name)} -> ${normalizeDnsName(cname.data)}) を追加確認で検出しました。 (${log.server})`
-        }] : [];
+        return cnames.flatMap(cname => {
+            if (isDnameSynthesizedCname(cname, answers)) return [];
+            return [{
+                ...base,
+                status: 'APEX_CNAME_FOUND',
+                serverIp: log.server,
+                cnameOwner: normalizeDnsName(cname.name),
+                cnameTarget: normalizeDnsName(cname.data),
+                cnameWithNs: Array.isArray(log.childNsRrset) && log.childNsRrset.length > 0,
+                cnameWithSoa: !!log.soaMatch?.record && log.soaMatch.ownerMatch === true,
+                detail: `ゾーン頂点 ${zoneApex} の CNAME (${normalizeDnsName(cname.name)} -> ${normalizeDnsName(cname.data)}) を追加確認で検出しました。 (${log.server})`
+            }];
+        });
     });
 }
 
