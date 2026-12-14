@@ -1310,7 +1310,8 @@ function buildSummary(
             cname.serverIp && item.server === cname.serverIp &&
             item.soaMatch?.record &&
             item.soaMatch.ownerMatch === true &&
-            normalizeUserDomain(item.soaMatch.zone || '') === normalizeUserDomain(cname.cnameOwner || '')
+            normalizeUserDomain(item.soaMatch.zone || '') === normalizeUserDomain(cname.cnameOwner || '') &&
+            normalizeUserDomain(item.soaMatch.record.owner || '') === normalizeUserDomain(cname.cnameOwner || '')
         )
     );
     const rfcViolations = [];

@@ -519,6 +519,16 @@ test('ゾーン頂点確定後に検出した CNAME を RFC 違反として表�
         /CNAME coexists with an SOA record/
     );
 
+    context.buildSummary([...logs, {
+        status: 'SUCCESS',
+        server: '9.9.9.9',
+        soaMatch: { zone: 'example.com', ownerMatch: true, record: { owner: 'com' }, authoritative: true }
+    }]);
+    assert.doesNotMatch(
+        getElementText(elements.get('summary-panel')),
+        /CNAME coexists with an SOA record/
+    );
+
     context.buildSummary([logs[0], { ...logs[1], cnameWithSoa: true }]);
     assert.match(
         getElementText(elements.get('summary-panel')),
