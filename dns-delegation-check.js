@@ -520,7 +520,7 @@ function getSoaRecordData(record) {
     return {
         owner: normalizeDnsName(record.name),
         mname: normalizeDnsName(data.mname),
-        rname: normalizeDnsName(data.rname),
+        rname: data.rname !== '.' ? normalizeDnsName(data.rname) : data.rname,
         serial: data.serial ?? null,
         refresh: data.refresh ?? null,
         retry: data.retry ?? null,
