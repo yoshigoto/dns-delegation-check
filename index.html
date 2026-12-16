@@ -835,16 +835,11 @@ function translateDetail(detail, status = '') {
         if (match) return `${match[3]} referred ${match[1]} to ${match[2]}.`;
     }
     if (detail.startsWith('エラー: ')) return `Error: ${detail.slice('エラー: '.length)}`;
-    const queryLimitMessage = 'The DNS transmission limit was reached. The results may be incomplete.';
-    if (status === 'NETWORK_ERROR' || status === 'QUERY_LIMIT_EXCEEDED') {
-        const error = detail.match(/^(ゾーン頂点探索中のエラー|ゾーン頂点の CNAME 追加確認中のエラー) (.*)$/s);
-        if (error) {
-            const prefix = error[1] === 'ゾーン頂点探索中のエラー'
-                ? 'Zone apex discovery error' : 'Zone apex CNAME follow-up error';
-            const reason = status === 'QUERY_LIMIT_EXCEEDED'
-                ? error[2].replace(/: QUERY_LIMIT_EXCEEDED.*/s, `: ${queryLimitMessage}`) : error[2];
-            return `${prefix} ${reason}`;
-        }
+    if (status === 'NETWORK_ERROR' && detail.startsWith('ゾーン頂点探索中のエラー ')) {
+        return `Zone apex discovery error ${detail.slice('ゾーン頂点探索中のエラー '.length)}`;
+    }
+    if (status === 'NETWORK_ERROR' && detail.startsWith('ゾーン頂点の CNAME 追加確認中のエラー ')) {
+        return `Zone apex CNAME follow-up error ${detail.slice('ゾーン頂点の CNAME 追加確認中のエラー '.length)}`;
     }
     if (status === 'UNEXPECTED_RESPONSE') {
         const responseDetails = detail.match(/\(([^()]*)\)/);
@@ -888,7 +883,7 @@ function translateDetail(detail, status = '') {
 
     const statusTranslations = {
         ZONE_APEX_LOOKUP_TIMEOUT: 'Zone apex discovery timed out. Check whether DNS servers are responding.',
-        QUERY_LIMIT_EXCEEDED: queryLimitMessage,
+        QUERY_LIMIT_EXCEEDED: 'The DNS transmission limit was reached. The results may be incomplete.',
         LAME_DELEGATION_MAX_DEPTH: 'The maximum delegation depth was reached; further tracing was stopped.',
         LAME_DELEGATION_NO_ZONE: 'The server did not provide an authoritative response for the zone.',
         LAME_DELEGATION_NO_APEX_NS: 'The NS query for the zone received an authoritative response (AA=1), but the Answer section was empty.',
