@@ -867,6 +867,16 @@ test('英語表示は切替 URL にドメインを引き継ぎ、概要と詳細
         context.translateDetail('ゾーン頂点の CNAME 追加確認中のエラー (192.0.2.1, qname: example.com, qtype: CNAME): TIMEOUT', 'NETWORK_ERROR'),
         'Zone apex CNAME follow-up error (192.0.2.1, qname: example.com, qtype: CNAME): TIMEOUT'
     );
+    for (const [type, prefix, translated] of [
+        ['NS', 'ゾーン頂点探索中のエラー', 'Zone apex discovery error'],
+        ['CNAME', 'ゾーン頂点の CNAME 追加確認中のエラー', 'Zone apex CNAME follow-up error']
+    ]) {
+        const query = `(192.0.2.1, qname: example.com, qtype: ${type})`;
+        assert.equal(
+            context.translateDetail(`${prefix} ${query}: QUERY_LIMIT_EXCEEDED - 1 回の検査で送信できる DNS メッセージ数の上限 (1000) に達しました。`, 'QUERY_LIMIT_EXCEEDED'),
+            `${translated} ${query}: The DNS transmission limit was reached. The results may be incomplete.`
+        );
+    }
     assert.equal(
         context.translateDetail('SOA Owner is incorrect.', 'LAME_DELEGATION_SOA_OWNER_MISMATCH'),
         'The SOA record owner name does not match the zone name.'
