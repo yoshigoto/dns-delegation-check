@@ -838,6 +838,9 @@ function translateDetail(detail, status = '') {
     if (status === 'NETWORK_ERROR' && detail.startsWith('ゾーン頂点探索中のエラー ')) {
         return `Zone apex discovery error ${detail.slice('ゾーン頂点探索中のエラー '.length)}`;
     }
+    if (status === 'NETWORK_ERROR' && detail.startsWith('ゾーン頂点の CNAME 追加確認中のエラー ')) {
+        return `Zone apex CNAME follow-up error ${detail.slice('ゾーン頂点の CNAME 追加確認中のエラー '.length)}`;
+    }
     if (status === 'UNEXPECTED_RESPONSE') {
         const responseDetails = detail.match(/\(([^()]*)\)/);
         return `Unexpected DNS response.${responseDetails ? ` (${responseDetails[1]})` : ''}`;

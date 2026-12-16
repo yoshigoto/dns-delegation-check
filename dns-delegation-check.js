@@ -258,7 +258,7 @@ function getChildServerLogs(traceLog) {
     return [...new Map(childServerLogs.map(log => [log.server, log])).values()];
 }
 
-async function checkZoneApexCnames(zoneApex, traceLog, dnsResponseCache, dependencies) {
+async function checkZoneApexCnames(zoneApex, traceLog, dnsResponseCache, dependencies, parentLogId) {
     const queryUDP = createQueryFunction(dependencies);
     const isDnameSynthesizedCname = (cname, answers) => {
         const owner = normalizeDnsName(cname.name);
@@ -290,6 +290,7 @@ async function checkZoneApexCnames(zoneApex, traceLog, dnsResponseCache, depende
         const base = {
             server: log.server,
             parent: null,
+            parentLogId,
             qname: zoneApex,
             nsMatch: null,
             glueMatches: null
@@ -299,7 +300,7 @@ async function checkZoneApexCnames(zoneApex, traceLog, dnsResponseCache, depende
             return [{
                 ...base,
                 status,
-                detail: `ゾーン頂点探索中のエラー (${log.server}, qname: ${zoneApex}, qtype: CNAME): ${response.error}${response.detail ? ` - ${response.detail}` : ''}`
+                detail: `ゾーン頂点の CNAME 追加確認中のエラー (${log.server}, qname: ${zoneApex}, qtype: CNAME): ${response.error}${response.detail ? ` - ${response.detail}` : ''}`
             }];
         }
         const isAuthoritative = (response.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0;
@@ -807,6 +808,7 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
     let lastDelegatedOrder = -1;
     let lastColocatedDelegation = null;
     let colocatedParentLogId = null;
+    let apexCheckParentLogId = null;
     // 探索中の名前。各ログに qname として付け、画面で探索の流れを示すのに使う。
     let currentQname = null;
 
@@ -1002,6 +1004,9 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
             }
 
             if (childNsResponse || dsConfirmsDelegation || hasSoa) {
+                apexCheckParentLogId = currentParentLogId || (currentParent
+                    ? [...explorationLogs].reverse().find(log => log.server === currentParent)?.id || null
+                    : null);
                 parentNs = currentNs;
                 parentServerIPs = currentServerIPs;
                 lastColocatedDelegation = {
@@ -1176,6 +1181,7 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
         currentZone = delegation.nextZone;
         lastDelegatedZone = delegation.nextZone;
         lastDelegatedOrder = qnameIndex;
+        apexCheckParentLogId = delegationLog.id;
         qnameIndex++;
 
         // 最終入力名への委任がある場合は、委任先で CNAME/DNAME か確認する。
@@ -1238,6 +1244,7 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
         hasNoDelegationForQname,
         hasZoneApexLookupFailure,
         parentDelegationUnavailable: parentDelegationUnavailable,
+        apexCheckParentLogId,
         colocatedDelegation: lastColocatedDelegation,
         explorationLogs: explorationLogs,
         errorLogs: explorationLogs
@@ -1761,7 +1768,8 @@ async function handleTrace(req, res, dnsDependencies) {
             invalidNsNames = childOnly.invalidNsNames;
             traceLog.push(...childOnly.logs);
             explorationLog.push(...await checkZoneApexCnames(
-                zoneApexInfo.zoneApex, traceLog, dnsResponseCache, traceDependencies
+                zoneApexInfo.zoneApex, traceLog, dnsResponseCache, traceDependencies,
+                zoneApexInfo.apexCheckParentLogId
             ));
         }
         // 親サーバーごとに委任先が異なる場合、traceDomain は一部のサーバーだけで SOA を比較するため、全体で比較し直す

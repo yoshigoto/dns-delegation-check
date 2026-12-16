@@ -864,6 +864,10 @@ test('英語表示は切替 URL にドメインを引き継ぎ、概要と詳細
         'Zone apex discovery error (192.0.2.1, qname: example.com, qtype: NS): TIMEOUT'
     );
     assert.equal(
+        context.translateDetail('ゾーン頂点の CNAME 追加確認中のエラー (192.0.2.1, qname: example.com, qtype: CNAME): TIMEOUT', 'NETWORK_ERROR'),
+        'Zone apex CNAME follow-up error (192.0.2.1, qname: example.com, qtype: CNAME): TIMEOUT'
+    );
+    assert.equal(
         context.translateDetail('SOA Owner is incorrect.', 'LAME_DELEGATION_SOA_OWNER_MISMATCH'),
         'The SOA record owner name does not match the zone name.'
     );
@@ -1693,6 +1697,24 @@ test('ログツリーは親子関係を保ち、入力ログを変更しない',
     assert.deepEqual(rootItems[0].children[1].children.map(getStatus), ['EXPLICIT_CHILD']);
     assert.deepEqual(rootItems[1].children[1].children.map(getStatus), ['FALLBACK_CHILD']);
     assert.deepEqual(logs, originalLogs);
+});
+
+test('ゾーン頂点の追加 CNAME 照会ログは NS 照会と同じ階層に表示する', () => {
+    const { renderLogTree } = loadPageWithSearch();
+    const target = createElement();
+    renderLogTree([
+        { id: 'referral', server: 'ns.com', parent: null, status: 'FOLLOW_DELEGATION' },
+        { id: 'ns-timeout', server: 'ns.example.com', parentLogId: 'referral', status: 'NETWORK_ERROR', detail: 'qtype: NS: TIMEOUT' },
+        { id: 'apex', server: 'ns.example.com', parentLogId: 'referral', status: 'ZONE_APEX_FOUND' },
+        { server: '9.9.9.9', parent: null, parentLogId: 'referral', status: 'NETWORK_ERROR', detail: 'qtype: CNAME: TIMEOUT' }
+    ], target, true);
+
+    const rootItems = target.children[0].children[0].children;
+    const getStatus = item => item.children[0].children[0].children[1].textContent;
+    assert.deepEqual(rootItems.map(getStatus), ['FOLLOW_DELEGATION']);
+    const children = rootItems[0].children[1].children;
+    assert.deepEqual(children.map(getStatus), ['NETWORK_ERROR', 'ZONE_APEX_FOUND', 'NETWORK_ERROR']);
+    assert.equal(children[1].children.length, 1);
 });
 
 test('委任追跡ログに空の権威 NS 応答と確認済み SOA を日英で表示する', () => {

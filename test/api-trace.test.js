@@ -884,6 +884,8 @@ test('POST /api/trace はゾーン頂点確定後に CNAME を直接照会して
         assert.equal(apexCname.cnameTarget, 'alias.example.net');
         assert.equal(apexCname.cnameWithNs, true);
         assert.equal(apexCname.cnameWithSoa, true);
+        assert.equal(apexCname.parentLogId, body.zoneApexLog.find(log =>
+            log.status === 'FOLLOW_DELEGATION' && log.qname === 'example.com').id);
         assert.ok(fixture.queries.some(query =>
             query.name === 'example.com' && query.serverIP === childIP && query.type === 'CNAME'
         ));
@@ -912,6 +914,51 @@ test('POST /api/trace は CNAME 照会失敗を記録し、頂点と委任の結
         assert.ok(body.traceLog.some(log =>
             log.server === childIP && log.status === 'SUCCESS'
         ));
+    });
+});
+
+test('NS と CNAME の両方がタイムアウトしても追加確認を同じ階層に記録する', async t => {
+    const fixture = createDnsFixture({ timeoutChildIPs: [childIP] });
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) => {
+        if (args[1] === childIP && args[3] === 'CNAME') return { error: 'TIMEOUT' };
+        return query(...args);
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        const errors = body.zoneApexLog.filter(log => log.status === 'NETWORK_ERROR' && log.detail.includes('TIMEOUT'));
+        const nsError = errors.find(log => log.detail.includes('qtype: NS'));
+        const cnameError = errors.find(log => log.detail.includes('qtype: CNAME'));
+        assert.equal(errors.length, 2);
+        assert.ok(nsError.parentLogId);
+        assert.equal(cnameError.parentLogId, nsError.parentLogId);
+        assert.match(cnameError.detail, /CNAME 追加確認中のエラー/);
+    });
+});
+
+test('親子同居で NS と CNAME がタイムアウトした場合も同じ階層に記録する', async t => {
+    const fixture = createDnsFixture({ colocated: true });
+    const query = fixture.dependencies.queryDirectlyUDP;
+    const secondIP = '8.8.4.4';
+    fixture.dependencies.queryDirectlyUDP = async (...args) => {
+        const [name, serverIP, , type] = args;
+        if (name === 'com' && serverIP === rootIP && type === 'NS') {
+            const response = referral('com', 'ns.com', parentIP);
+            response.authorities.push({ type: 'NS', name: 'com', data: 'ns2.com' });
+            response.additionals.push({ type: 'A', name: 'ns2.com', data: secondIP });
+            return response;
+        }
+        if (name === 'example.com' && serverIP === secondIP) return { error: 'TIMEOUT' };
+        return query(...args);
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        const nsError = body.zoneApexLog.find(log => log.status === 'NETWORK_ERROR' && log.detail.includes(`(${secondIP}, qname: example.com, qtype: NS)`));
+        const cnameError = body.zoneApexLog.find(log => log.status === 'NETWORK_ERROR' && log.detail.includes(`(${secondIP}, qname: example.com, qtype: CNAME)`));
+        const parent = body.zoneApexLog.find(log => log.server === nsError.parent);
+        assert.equal(body.parentDelegationUnavailable, true);
+        assert.ok(parent);
+        assert.equal(cnameError.parentLogId, parent.id);
     });
 });
 
