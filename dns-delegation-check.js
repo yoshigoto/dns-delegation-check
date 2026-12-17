@@ -259,7 +259,7 @@ function getChildServerLogs(traceLog) {
 }
 
 function findAuthoritativeCname(response, name) {
-    if (response.error || (response.rcode !== undefined && response.rcode !== 'NOERROR') ||
+    if (response.error || (response.rcode !== undefined && !['NOERROR', 'NXDOMAIN'].includes(response.rcode)) ||
         !(response.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024))) return null;
     const answers = response.answers || [];
     return answers.find(cname => {
@@ -1797,7 +1797,7 @@ async function handleTrace(req, res, dnsDependencies) {
                 const observed = explorationLog.find(item =>
                     item.status === 'CNAME_OBSERVED' && item.authoritative === true &&
                     item.qname === zoneApexInfo.zoneApex && item.cnameOwner === zoneApexInfo.zoneApex &&
-                    item.serverIp === log.server && item.parentLogId === zoneApexInfo.apexCheckParentLogId
+                    item.serverIp === log.server
                 );
                 if (!log.apexCname && observed) {
                     log.apexCname = { name: observed.cnameOwner, data: observed.cnameTarget };

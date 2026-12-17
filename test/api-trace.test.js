@@ -708,6 +708,63 @@ test('親子同居の NS 検査が不完全でも SOA を確認し、NS 欠落�
     }
 });
 
+test('親子同居の探索で観測した権威 CNAME は後続照会が失敗しても保持する', async t => {
+    const fixture = createDnsFixture({ colocated: true });
+    const query = fixture.dependencies.queryDirectlyUDP;
+    const secondIP = '8.8.4.4';
+    let firstServerNsQueries = 0;
+    fixture.dependencies.queryDirectlyUDP = async (...args) => {
+        const [name, serverIP, , type] = args;
+        if (name === 'com' && serverIP === rootIP && type === 'NS') {
+            const response = referral('com', 'ns.com', parentIP);
+            response.authorities.push({ type: 'NS', name: 'com', data: 'ns2.com' });
+            response.additionals.push({ type: 'A', name: 'ns2.com', data: secondIP });
+            return response;
+        }
+        if (name === 'example.com' && serverIP === parentIP) {
+            if (type === 'NS' && ++firstServerNsQueries === 1) {
+                return authoritative([{ type: 'CNAME', name, data: 'alias.example.net' }]);
+            }
+            return { error: 'TIMEOUT' };
+        }
+        return query(name, serverIP === secondIP ? parentIP : serverIP, ...args.slice(2));
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        const observed = body.zoneApexLog.find(log => log.status === 'CNAME_OBSERVED' && log.serverIp === parentIP);
+        const candidate = body.zoneApexLog.find(log => log.status === 'ZONE_CANDIDATE_FOUND');
+        assert.equal(body.parentDelegationUnavailable, true);
+        assert.equal(observed.parentLogId, null);
+        assert.notEqual(candidate.parentLogId, observed.parentLogId);
+        assert.equal(body.apexAssessment.servers.find(server => server.server === parentIP).status, 'CNAME');
+        assert.equal(body.apexAssessment.servers.find(server => server.server === parentIP).cnameTarget, 'alias.example.net');
+        assert.equal(body.apexAssessment.servers.find(server => server.server === secondIP).status, 'CONFIRMED');
+        assert.ok(body.zoneApexLog.some(log => log.status === 'APEX_CNAME_FOUND' && log.serverIp === parentIP));
+        assert.ok(body.zoneApexLog.some(log => log.status === 'NETWORK_ERROR' && log.detail.includes(`(${parentIP}, qname: example.com, qtype: CNAME)`)));
+    });
+});
+
+test('親子同居の SOA 照会で NXDOMAIN と共に返った権威 CNAME を保持する', async t => {
+    const fixture = createDnsFixture({ colocated: true });
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) => {
+        if (args[0] === 'example.com' && args[1] === parentIP) {
+            if (args[3] === 'SOA') {
+                return { ...authoritative([{ type: 'CNAME', name: 'example.com', data: 'missing.example.net' }]), rcode: 'NXDOMAIN' };
+            }
+            if (args[3] === 'CNAME') return { error: 'TIMEOUT' };
+        }
+        return query(...args);
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.equal(body.parentDelegationUnavailable, true);
+        assert.equal(body.apexAssessment.servers[0].status, 'CNAME');
+        assert.equal(body.apexAssessment.servers[0].cnameTarget, 'missing.example.net');
+        assert.ok(body.zoneApexLog.some(log => log.status === 'APEX_CNAME_FOUND' && log.serverIp === parentIP));
+    });
+});
+
 test('親子同居では別のサーバーの SOA を NS 欠落の根拠にしない', async t => {
     const fixture = createDnsFixture({
         colocated: true, colocatedNsResponse: authoritative([]), colocatedSoaResponse: { error: 'TIMEOUT' }
@@ -920,6 +977,35 @@ test('SOA 照会の権威 CNAME は追加照会が失敗してもサーバー別
     });
 });
 
+test('NXDOMAIN 応答中の対象名の権威 CNAME を各問い合わせから保持する', async t => {
+    for (const type of ['NS', 'SOA', 'CNAME']) {
+        await t.test(type, async t => {
+            const fixture = createDnsFixture();
+            const query = fixture.dependencies.queryDirectlyUDP;
+            let nsQueries = 0;
+            fixture.dependencies.queryDirectlyUDP = async (...args) => {
+                if (args[1] === childIP && args[0] === 'example.com') {
+                    if (args[3] === 'NS') nsQueries++;
+                    if (args[3] === type && (type !== 'NS' || nsQueries > 1)) {
+                        return { ...authoritative([{ type: 'CNAME', name: 'example.com', data: 'missing.example.net' }]), rcode: 'NXDOMAIN' };
+                    }
+                    if (args[3] === 'CNAME') return { error: 'TIMEOUT' };
+                }
+                return query(...args);
+            };
+            await withServer(t, fixture.dependencies, async baseUrl => {
+                const body = await requestTrace(baseUrl);
+                assert.equal(body.apexAssessment.servers[0].status, 'CNAME');
+                assert.equal(body.apexAssessment.servers[0].cnameTarget, 'missing.example.net');
+                assert.ok(body.zoneApexLog.some(log => log.status === 'APEX_CNAME_FOUND' && log.serverIp === childIP));
+                if (type !== 'CNAME') {
+                    assert.ok(body.zoneApexLog.some(log => log.status === 'NETWORK_ERROR' && log.detail.includes('qtype: CNAME')));
+                }
+            });
+        });
+    }
+});
+
 test('探索中の権威 CNAME は同じ委任先への後続の照会が失敗しても保持する', async t => {
     const fixture = createDnsFixture({ cname: true });
     const query = fixture.dependencies.queryDirectlyUDP;
@@ -944,6 +1030,13 @@ test('CNAME の非権威・不適切な応答や追加照会のタイムアウ�
     for (const [title, response] of [
         ['AA=0', { flags: 0, answers: [{ type: 'CNAME', name: 'example.com', data: 'alias.example.net' }] }],
         ['timeout', { error: 'TIMEOUT' }],
+        ['empty NXDOMAIN', { ...authoritative([]), rcode: 'NXDOMAIN' }],
+        ['non-authoritative NXDOMAIN CNAME', { flags: 0, rcode: 'NXDOMAIN', answers: [{ type: 'CNAME', name: 'example.com', data: 'alias.example.net' }] }],
+        ['SERVFAIL CNAME', { ...authoritative([{ type: 'CNAME', name: 'example.com', data: 'alias.example.net' }]), rcode: 'SERVFAIL' }],
+        ['NXDOMAIN synthesized DNAME', { ...authoritative([
+            { type: 'DNAME', name: 'com', data: 'other.net' },
+            { type: 'CNAME', name: 'example.com', data: 'example.other.net' }
+        ]), rcode: 'NXDOMAIN' }],
         ['unrelated answer', authoritative([{ type: 'CNAME', name: 'other.example.com', data: 'alias.example.net' }])],
         ['parent SOA', { ...authoritative([]), authorities: [{ type: 'SOA', name: 'com', data: {} }] }]
     ]) {
