@@ -887,9 +887,10 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
             })));
             for (const { serverIp, res } of soaResponses) {
                 if (logExplorationError(res, qname, 'SOA', serverIp, parent, parentLogId)) continue;
+                const result = results.find(item => item.serverIp === serverIp);
+                if (result) result.soaCname = findAuthoritativeCname(res, qname);
                 if (isApexSoa(res, res.answers || [])) {
                     hasSoa = true;
-                    const result = results.find(item => item.serverIp === serverIp);
                     if (result) result.hasApexSoa = true;
                 }
             }
@@ -929,10 +930,16 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
         const { serverResponses, results, hasNs, hasSoa } = await queryExplorationNs(qname, currentParent, currentParentLogId);
         const canContinueCname = hasNs || hasSoa || !!lastDelegatedZone || !!lastColocatedDelegation ||
             qnameIndex < minimizedQnames.length - 1;
-        for (const { serverIp, res, answers, isAuthoritative, validNsRecords, hasApexNs, hasApexSoa, cnameRecord, dnameRecord } of results) {
+        for (const { serverIp, res, answers, isAuthoritative, validNsRecords, hasApexNs, hasApexSoa, cnameRecord, dnameRecord, soaCname } of results) {
             const continueWithCname = cnameRecord && !dnameRecord && canContinueCname;
             if (continueWithCname) {
                 logContinuingCname(cnameRecord, serverIp, currentParent, currentParentLogId, hasApexNs, hasApexSoa, isAuthoritative);
+            }
+            if (soaCname && canContinueCname &&
+                !(continueWithCname && isAuthoritative &&
+                    normalizeDnsName(cnameRecord.name) === normalizeDnsName(soaCname.name) &&
+                    normalizeDnsName(cnameRecord.data) === normalizeDnsName(soaCname.data))) {
+                logContinuingCname(soaCname, serverIp, currentParent, currentParentLogId, hasApexNs, hasApexSoa, true);
             }
             if (!continueWithCname && (cnameRecord || dnameRecord)) {
                 if (decisiveResponse) continue;

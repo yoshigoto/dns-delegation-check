@@ -929,6 +929,33 @@ test('CNAME に加え問い合わせ名の権威 SOA があれば、その名前
     }
 });
 
+test('探索中の SOA 照会の権威 CNAME は NS の観測と重複させず保持する', async t => {
+    for (const [label, nsFlags, nsTarget, expectedCount] of [
+        ['同じ権威 CNAME', 1024, 'alias.example.net', 1],
+        ['同じ非権威 CNAME', 0, 'alias.example.net', 2],
+        ['異なる権威 CNAME', 1024, 'other.example.net', 2]
+    ]) {
+        await t.test(label, async () => {
+            const result = await getZoneApex('example.com', new Map(), createZoneApexTestDependencies([
+                { qname: 'com', serverIp: '192.0.2.1', qType: 'NS', value: referralResponse('com', 'ns.com', '192.0.2.2') },
+                { qname: 'example.com', serverIp: '192.0.2.2', qType: 'NS', value: {
+                    flags: nsFlags, answers: [{ type: 'CNAME', name: 'example.com', data: nsTarget }]
+                } },
+                { qname: 'example.com', serverIp: '192.0.2.2', qType: 'SOA', value: {
+                    flags: 1024, answers: [
+                        { type: 'CNAME', name: 'example.com', data: 'alias.example.net' },
+                        { type: 'SOA', name: 'example.com', data: {} }
+                    ]
+                } }
+            ]));
+            const observations = result.explorationLogs.filter(log => log.status === 'CNAME_OBSERVED');
+            assert.equal(observations.length, expectedCount);
+            assert.ok(observations.some(log => log.authoritative === true &&
+                log.cnameTarget === 'alias.example.net' && log.cnameWithSoa === true));
+        });
+    }
+});
+
 test('SOA の所有者・権威性・回答セクションが適切でなければ上位ゾーンを使う', async t => {
     const soa = { type: 'SOA', name: 'example.com', data: {} };
     const cases = [

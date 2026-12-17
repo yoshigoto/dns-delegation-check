@@ -744,6 +744,64 @@ test('親子同居の探索で観測した権威 CNAME は後続照会が失敗�
     });
 });
 
+test('親子同居の探索中の SOA 応答で観測した CNAME を後続照会の失敗後も保持する', async t => {
+    for (const [label, response, expectedStatus] of [
+        ['NOERROR', authoritative([{ type: 'CNAME', name: 'example.com', data: 'alias.example.net' }]), 'CNAME'],
+        ['NXDOMAIN', { ...authoritative([{ type: 'CNAME', name: 'example.com', data: 'alias.example.net' }]), rcode: 'NXDOMAIN' }, 'CNAME'],
+        ['非権威応答', { flags: 0, answers: [{ type: 'CNAME', name: 'example.com', data: 'alias.example.net' }] }, 'UNCONFIRMED'],
+        ['DNAME 合成', authoritative([
+            { type: 'DNAME', name: 'com', data: 'other.net' },
+            { type: 'CNAME', name: 'example.com', data: 'example.other.net' }
+        ]), 'UNCONFIRMED']
+    ]) {
+        await t.test(label, async t => {
+            const fixture = createDnsFixture({ colocated: true });
+            const query = fixture.dependencies.queryDirectlyUDP;
+            const secondIP = '8.8.4.4';
+            const counts = new Map();
+            fixture.dependencies.queryDirectlyUDP = async (...args) => {
+                const [name, serverIP, , type] = args;
+                if (name === 'com' && serverIP === rootIP && type === 'NS') {
+                    const referralResponse = referral('com', 'ns.com', parentIP);
+                    referralResponse.authorities.push({ type: 'NS', name: 'com', data: 'ns2.com' });
+                    referralResponse.additionals.push({ type: 'A', name: 'ns2.com', data: secondIP });
+                    return referralResponse;
+                }
+                if (name === 'example.com') {
+                    const key = `${serverIP}|${type}`;
+                    const count = (counts.get(key) || 0) + 1;
+                    counts.set(key, count);
+                    if (serverIP === parentIP && type === 'NS' && count === 1) {
+                        return authoritative([{ type: 'CNAME', name, data: 'first.example.net' }]);
+                    }
+                    if (serverIP === secondIP) {
+                        if (type === 'NS' && count === 1) return authoritative([]);
+                        if (type === 'SOA' && count === 1) return response;
+                        return { error: 'TIMEOUT' };
+                    }
+                }
+                return query(...args);
+            };
+            await withServer(t, fixture.dependencies, async baseUrl => {
+                const body = await requestTrace(baseUrl);
+                assert.equal(body.parentDelegationUnavailable, true);
+                const second = body.apexAssessment.servers.find(server => server.server === secondIP);
+                assert.equal(second.status, expectedStatus);
+                const observed = body.zoneApexLog.find(log => log.status === 'CNAME_OBSERVED' && log.serverIp === secondIP);
+                if (expectedStatus === 'CNAME') {
+                    assert.equal(second.cnameTarget, 'alias.example.net');
+                    assert.equal(observed.cnameOwner, 'example.com');
+                    assert.equal(observed.authoritative, true);
+                    assert.ok(body.zoneApexLog.some(log => log.status === 'APEX_CNAME_FOUND' && log.serverIp === secondIP));
+                } else {
+                    assert.equal(observed, undefined);
+                    assert.equal(second.cnameTarget, undefined);
+                }
+            });
+        });
+    }
+});
+
 test('親子同居の SOA 照会で NXDOMAIN と共に返った権威 CNAME を保持する', async t => {
     const fixture = createDnsFixture({ colocated: true });
     const query = fixture.dependencies.queryDirectlyUDP;
