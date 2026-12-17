@@ -258,20 +258,26 @@ function getChildServerLogs(traceLog) {
     return [...new Map(childServerLogs.map(log => [log.server, log])).values()];
 }
 
-async function checkZoneApexCnames(zoneApex, traceLog, dnsResponseCache, dependencies, parentLogId) {
-    const queryUDP = createQueryFunction(dependencies);
-    const isDnameSynthesizedCname = (cname, answers) => {
+function findAuthoritativeCname(response, name) {
+    if (response.error || (response.rcode !== undefined && response.rcode !== 'NOERROR') ||
+        !(response.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024))) return null;
+    const answers = response.answers || [];
+    return answers.find(cname => {
+        if (cname.type !== 'CNAME' || normalizeDnsName(cname.name) !== name) return false;
         const owner = normalizeDnsName(cname.name);
         const target = normalizeDnsName(cname.data);
-        return answers.some(record => {
+        return !answers.some(record => {
             if (record.type !== 'DNAME') return false;
             const dnameOwner = normalizeDnsName(record.name);
             if (owner === dnameOwner || !isSubdomainOrEqual(owner, dnameOwner)) return false;
             const ownerPrefix = owner.slice(0, -(dnameOwner.length + 1));
-            const synthesizedTarget = normalizeDnsName(`${ownerPrefix}.${normalizeDnsName(record.data)}`);
-            return target === synthesizedTarget;
+            return target === normalizeDnsName(`${ownerPrefix}.${normalizeDnsName(record.data)}`);
         });
-    };
+    }) || null;
+}
+
+async function checkZoneApexCnames(zoneApex, traceLog, dnsResponseCache, dependencies, parentLogId) {
+    const queryUDP = createQueryFunction(dependencies);
     const skippedStatuses = new Set([
         'ADDRESS_LIMIT_EXCEEDED',
         'LAME_DELEGATION_NO_NS_IP_ADDRESS',
@@ -286,7 +292,16 @@ async function checkZoneApexCnames(zoneApex, traceLog, dnsResponseCache, depende
         response: await queryUDP(zoneApex, log.server, dnsResponseCache, 'CNAME')
     })));
 
-    return checks.flatMap(({ log, response }) => {
+    const logs = [];
+    for (const { log, response } of checks) {
+        const cname = findAuthoritativeCname(response, zoneApex) || log.apexCname;
+        log.apexCname = cname || null;
+        log.apexCnameCheckComplete = !response.error &&
+            (response.rcode === undefined || response.rcode === 'NOERROR') &&
+            (response.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0 &&
+            (response.answers || []).length === 0 &&
+            !(response.authorities || []).some(record =>
+                record.type === 'SOA' && normalizeDnsName(record.name) !== zoneApex);
         const base = {
             server: log.server,
             parent: null,
@@ -295,53 +310,45 @@ async function checkZoneApexCnames(zoneApex, traceLog, dnsResponseCache, depende
             nsMatch: null,
             glueMatches: null
         };
-        if (response.error) {
-            const status = response.error === 'QUERY_LIMIT_EXCEEDED' ? 'QUERY_LIMIT_EXCEEDED' : 'NETWORK_ERROR';
-            return [{
-                ...base,
-                status,
-                detail: `ゾーン頂点の CNAME 追加確認中のエラー (${log.server}, qname: ${zoneApex}, qtype: CNAME): ${response.error}${response.detail ? ` - ${response.detail}` : ''}`
-            }];
-        }
         const isAuthoritative = (response.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0;
-        if ((response.rcode !== undefined && response.rcode !== 'NOERROR') || !isAuthoritative) {
-            return [{
-                ...base,
-                status: 'UNEXPECTED_RESPONSE',
-                detail: `予期しない DNS 応答です (${log.server}, qname: ${zoneApex}, qtype: CNAME, rcode: ${response.rcode || 'NOERROR'}, AA: ${isAuthoritative})。`
-            }];
-        }
-
-        const answers = response.answers || [];
-        const cnames = answers.filter(record =>
-            record.type === 'CNAME' && normalizeDnsName(record.name) === zoneApex
-        );
-        const coexistenceRecords = [...answers, ...(response.authorities || [])];
-        const responseHasApexNs = coexistenceRecords.some(record =>
-            record.type === 'NS' && normalizeDnsName(record.name) === zoneApex
-        );
-        const responseHasApexSoa = coexistenceRecords.some(record =>
-            record.type === 'SOA' && normalizeDnsName(record.name) === zoneApex
-        );
-        const soaMatch = log.soaMatch;
-        const logHasApexSoa = !!soaMatch?.record &&
-            soaMatch.ownerMatch === true &&
-            normalizeDnsName(soaMatch.zone || '') === zoneApex &&
-            normalizeDnsName(soaMatch.record.owner || '') === zoneApex;
-        return cnames.flatMap(cname => {
-            if (isDnameSynthesizedCname(cname, answers)) return [];
-            return [{
+        const usableResponse = !response.error && (response.rcode === undefined || response.rcode === 'NOERROR') && isAuthoritative;
+        if (cname) {
+            const records = usableResponse ? [...(response.answers || []), ...(response.authorities || [])] : [];
+            const soaMatch = log.soaMatch;
+            const logHasApexSoa = !!soaMatch?.record &&
+                soaMatch.ownerMatch === true &&
+                normalizeDnsName(soaMatch.zone || '') === zoneApex &&
+                normalizeDnsName(soaMatch.record.owner || '') === zoneApex;
+            logs.push({
                 ...base,
                 status: 'APEX_CNAME_FOUND',
                 serverIp: log.server,
                 cnameOwner: normalizeDnsName(cname.name),
                 cnameTarget: normalizeDnsName(cname.data),
-                cnameWithNs: responseHasApexNs || (Array.isArray(log.childNsRrset) && log.childNsRrset.length > 0),
-                cnameWithSoa: responseHasApexSoa || logHasApexSoa,
-                detail: `ゾーン頂点 ${zoneApex} の CNAME (${normalizeDnsName(cname.name)} -> ${normalizeDnsName(cname.data)}) を追加確認で検出しました。 (${log.server})`
-            }];
-        });
-    });
+                cnameWithNs: records.some(record => record.type === 'NS' && normalizeDnsName(record.name) === zoneApex) ||
+                    (Array.isArray(log.childNsRrset) && log.childNsRrset.length > 0),
+                cnameWithSoa: records.some(record => record.type === 'SOA' && normalizeDnsName(record.name) === zoneApex) || logHasApexSoa,
+                detail: `検査対象 ${zoneApex} の CNAME (${normalizeDnsName(cname.name)} -> ${normalizeDnsName(cname.data)}) を権威応答で検出しました。 (${log.server})`
+            });
+        }
+        if (response.error) {
+            const status = response.error === 'QUERY_LIMIT_EXCEEDED' ? 'QUERY_LIMIT_EXCEEDED' : 'NETWORK_ERROR';
+            logs.push({
+                ...base,
+                status,
+                detail: `ゾーン頂点の CNAME 追加確認中のエラー (${log.server}, qname: ${zoneApex}, qtype: CNAME): ${response.error}${response.detail ? ` - ${response.detail}` : ''}`
+            });
+            continue;
+        }
+        if ((response.rcode !== undefined && response.rcode !== 'NOERROR') || !isAuthoritative) {
+            logs.push({
+                ...base,
+                status: 'UNEXPECTED_RESPONSE',
+                detail: `予期しない DNS 応答です (${log.server}, qname: ${zoneApex}, qtype: CNAME, rcode: ${response.rcode || 'NOERROR'}, AA: ${isAuthoritative})。`
+            });
+        }
+    }
+    return logs;
 }
 
 function summarizeChildNsRrsets(traceLog, childOnlyNs = [], invalidNsNames = []) {
@@ -890,14 +897,14 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
         return { serverResponses: responses, results, hasNs, hasSoa };
     };
 
-    const logContinuingCname = (cnameRecord, serverIp, parent, parentLogId, hasApexNs, hasApexSoa) => {
+    const logContinuingCname = (cnameRecord, serverIp, parent, parentLogId, hasApexNs, hasApexSoa, isAuthoritative) => {
         const cnameOwner = normalizeDnsName(cnameRecord.name);
         const cnameTarget = normalizeDnsName(cnameRecord.data);
         pushExplorationLog(
             'CNAME_OBSERVED',
             `CNAME (${cnameOwner} -> ${cnameTarget}) を検出しました。参照先は追跡せず、探索を続けます。 (${serverIp})`,
             currentNs, parent, {
-                parentLogId, cnameOwner, cnameTarget, serverIp,
+                parentLogId, cnameOwner, cnameTarget, serverIp, authoritative: isAuthoritative,
                 cnameWithNs: cnameOwner === currentQname && hasApexNs,
                 cnameWithSoa: cnameOwner === currentQname && hasApexSoa
             }
@@ -925,7 +932,7 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
         for (const { serverIp, res, answers, isAuthoritative, validNsRecords, hasApexNs, hasApexSoa, cnameRecord, dnameRecord } of results) {
             const continueWithCname = cnameRecord && !dnameRecord && canContinueCname;
             if (continueWithCname) {
-                logContinuingCname(cnameRecord, serverIp, currentParent, currentParentLogId, hasApexNs, hasApexSoa);
+                logContinuingCname(cnameRecord, serverIp, currentParent, currentParentLogId, hasApexNs, hasApexSoa, isAuthoritative);
             }
             if (!continueWithCname && (cnameRecord || dnameRecord)) {
                 if (decisiveResponse) continue;
@@ -1188,11 +1195,11 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
         if (qnameIndex >= minimizedQnames.length) {
             const childResponses = await queryExplorationNs(qname, currentNs, delegationLog.id, false);
             for (const {
-                serverIp, hasApexNs, hasApexSoa, cnameRecord: childCnameRecord, dnameRecord: childDnameRecord
+                serverIp, hasApexNs, hasApexSoa, isAuthoritative, cnameRecord: childCnameRecord, dnameRecord: childDnameRecord
             } of childResponses.results) {
                 if (hasCnameOrDname) continue;
                 if (childCnameRecord && !childDnameRecord) {
-                    logContinuingCname(childCnameRecord, serverIp, currentNs, delegationLog.id, hasApexNs, hasApexSoa);
+                    logContinuingCname(childCnameRecord, serverIp, currentNs, delegationLog.id, hasApexNs, hasApexSoa, isAuthoritative);
                     continue;
                 }
                 const delegatedCnameRecord = childCnameRecord && normalizeDnsName(childCnameRecord.name) === qname;
@@ -1222,10 +1229,10 @@ async function getZoneApex(domainName, dnsResponseCache, dependencies = {}) {
     if (!hasCnameOrDname && !hasZoneApexLookupFailure && lastColocatedDelegation && lastColocatedDelegation.order > lastDelegatedOrder) {
         zoneApex = lastColocatedDelegation.zoneApex;
         parentDelegationUnavailable = true;
-        pushExplorationLog('ZONE_APEX_FOUND', `ゾーン頂点を確定: ${zoneApex}。親ゾーンと同じ権威サーバーで提供されているため、親側の委任情報は使用できません。`, currentNs, parentNs || null, { parentLogId: colocatedParentLogId, qname: zoneApex });
+        pushExplorationLog('ZONE_CANDIDATE_FOUND', `検査対象の名前: ${zoneApex}。親ゾーンと同じ権威サーバーで提供されているため、親側の委任情報は使用できません。`, currentNs, parentNs || null, { parentLogId: colocatedParentLogId, qname: zoneApex });
     } else if (!hasCnameOrDname && !hasZoneApexLookupFailure && lastDelegatedZone) {
         zoneApex = lastDelegatedZone;
-        pushExplorationLog('ZONE_APEX_FOUND', `ゾーン頂点を確定: ${zoneApex}。親ゾーンの委任情報を使用して検査します。`, currentNs, parentNs || null, { qname: zoneApex });
+        pushExplorationLog('ZONE_CANDIDATE_FOUND', `検査対象の名前: ${zoneApex}。親ゾーンの委任情報を使用して検査します。`, currentNs, parentNs || null, { qname: zoneApex });
     }
 
     return {
@@ -1310,6 +1317,7 @@ async function checkColocatedServers(zone, serverIPs, serverNameMap, dnsResponse
             status: incomplete ? 'COLOCATED_ZONE_INCOMPLETE' : 'COLOCATED_ZONE_CHECK',
             detail: `親子同居の到達済みサーバーで子ゾーンの検査${incomplete ? 'は不完全です。' : 'を行いました。'} NS: ${responseDescription(nsResponse)}; SOA: ${responseDescription(soaResponse)}`,
             nsMatch: null, glueMatches: null, childNsRrset: nsRrset, soaMatch,
+            apexCname: findAuthoritativeCname(nsResponse, zone) || findAuthoritativeCname(soaResponse, zone),
             ...(nsResponse.retryWithoutEdns || soaResponse.retryWithoutEdns ? { ednsFallback: true } : {})
         };
     }));
@@ -1378,6 +1386,7 @@ async function traceDomain(zoneName, servers, dnsResponseCache, parentIP = null,
         }
 
         const res = await queryInTrace(zoneName, serverIp, dnsResponseCache, 'NS');
+        if (isChildServer) logEntry.apexCname = findAuthoritativeCname(res, normalizeDnsName(zoneName));
         // EDNS 付きの問い合わせに FORMERR を返し、EDNS なしで再試行したサーバーは EDNS 非対応として示す。
         if (res.retryWithoutEdns && !comparisonOnly) logEntry.ednsFallback = true;
 
@@ -1423,6 +1432,7 @@ async function traceDomain(zoneName, servers, dnsResponseCache, parentIP = null,
         if (currentDepth > 1 && !comparisonOnly) {
             const soaName = normalizeDnsName(currentZone || zoneName);
             const soaRes = await queryUDP(soaName, serverIp, dnsResponseCache, 'SOA');
+            if (isChildServer) logEntry.apexCname ||= findAuthoritativeCname(soaRes, soaName);
             if (soaRes.retryWithoutEdns) logEntry.ednsFallback = true;
             const soaCacheNote = soaRes.isCached ? ' (キャッシュ再利用)' : '';
             if (soaRes.error) {
@@ -1476,7 +1486,8 @@ async function traceDomain(zoneName, servers, dnsResponseCache, parentIP = null,
                         success: false, zone: soaName, record: null,
                         owner: soaOwner,
                         ownerMatch: soaRecord ? soaOwner === soaName : null,
-                        authoritative: soaIsAuthoritative, soaPresent: !!soaRecord
+                        authoritative: soaIsAuthoritative, soaPresent: !!soaRecord,
+                        ...(findAuthoritativeCname(soaRes, soaName) ? { cname: true } : {})
                     };
                 }
             }
@@ -1511,8 +1522,18 @@ async function traceDomain(zoneName, servers, dnsResponseCache, parentIP = null,
 
         const cacheNote = res.isCached ? ' (キャッシュ再利用)' : '';
 
+        if (isChildServer && logEntry.apexCname && !answers.some(record =>
+            record.type === 'NS' && normalizeDnsName(record.name) === normalizeDnsName(zoneName)
+        )) {
+            logEntry.status = 'LAME_DELEGATION_CNAME';
+            logEntry.detail = `委任先が検査対象 ${zoneName} の CNAME (${normalizeDnsName(logEntry.apexCname.name)} -> ${normalizeDnsName(logEntry.apexCname.data)}) を権威応答しました。正常なゾーン頂点として確認できません。`;
+            return pushLogEntry();
+        }
+
         if (isAuthoritative && answers.length === 0) {
-            if (isChildServer) logEntry.childNsRrset = [];
+            if (isChildServer && logEntry.soaMatch?.record && logEntry.soaMatch.ownerMatch === true) {
+                logEntry.childNsRrset = [];
+            }
             logEntry.status = 'LAME_DELEGATION_NO_APEX_NS';
             logEntry.detail = `対象ゾーンの NS 問い合わせには権威応答 (AA=1) がありましたが、Answer セクションは空でした。${cacheNote}`;
             return pushLogEntry();
@@ -1524,6 +1545,11 @@ async function traceDomain(zoneName, servers, dnsResponseCache, parentIP = null,
             const childNsRrset = [...new Set(answers
                 .filter(record => record.type === 'NS' && normalizeDnsName(record.name) === apex)
                 .map(record => normalizeDnsName(record.data)))].sort();
+            if (isChildServer && childNsRrset.length === 0) {
+                logEntry.status = 'LAME_DELEGATION_NO_AUTHORITY_NS';
+                logEntry.detail = `対象名 ${zoneName} の権威 NS 応答を確認できませんでした。${cacheNote}`;
+                return pushLogEntry();
+            }
             if (isChildServer) logEntry.childNsRrset = childNsRrset;
 
             const parentNsRrset = [...new Set(expectedNSList.map(ns => normalizeDnsName(ns)))].sort();
@@ -1767,6 +1793,16 @@ async function handleTrace(req, res, dnsDependencies) {
             childOnlyNs = childOnly.childOnlyNs;
             invalidNsNames = childOnly.invalidNsNames;
             traceLog.push(...childOnly.logs);
+            for (const log of getChildServerLogs(traceLog)) {
+                const observed = explorationLog.find(item =>
+                    item.status === 'CNAME_OBSERVED' && item.authoritative === true &&
+                    item.qname === zoneApexInfo.zoneApex && item.cnameOwner === zoneApexInfo.zoneApex &&
+                    item.serverIp === log.server && item.parentLogId === zoneApexInfo.apexCheckParentLogId
+                );
+                if (!log.apexCname && observed) {
+                    log.apexCname = { name: observed.cnameOwner, data: observed.cnameTarget };
+                }
+            }
             explorationLog.push(...await checkZoneApexCnames(
                 zoneApexInfo.zoneApex, traceLog, dnsResponseCache, traceDependencies,
                 zoneApexInfo.apexCheckParentLogId
@@ -1787,6 +1823,26 @@ async function handleTrace(req, res, dnsDependencies) {
         }
         const childNsComparison = summarizeChildNsRrsets(traceLog, childOnlyNs, invalidNsNames);
         const childSoaComparison = summarizeChildSoa(traceLog);
+        const failedReferral = [...explorationLog].reverse().find(log =>
+            ['LAME_DELEGATION_NO_NS_IP_ADDRESS', 'LAME_DELEGATION_NON_PUBLIC_ADDRESS'].includes(log.status) &&
+            explorationLog.some(referral => referral.status === 'FOLLOW_DELEGATION' && referral.qname === log.qname)
+        );
+        const assessmentName = zoneApexInfo.zoneApex || failedReferral?.qname;
+        const apexAssessment = assessmentName ? {
+            name: assessmentName,
+            source: zoneApexInfo.parentDelegationUnavailable ? 'COLOCATED' : 'DELEGATION',
+            servers: getChildServerLogs(traceLog).map(log => ({
+                server: log.server,
+                serverName: log.serverName || '',
+                ...(log.childOnly ? { childOnly: true } : {}),
+                status: log.apexCname ? 'CNAME'
+                    : log.apexCnameCheckComplete && log.childNsRrset?.length > 0 &&
+                        log.soaMatch?.ownerMatch === true && isSoaMatchComplete(log.soaMatch) &&
+                        normalizeDnsName(log.soaMatch.zone || '') === assessmentName
+                        ? 'CONFIRMED' : 'UNCONFIRMED',
+                ...(log.apexCname ? { cnameTarget: normalizeDnsName(log.apexCname.data) } : {})
+            }))
+        } : null;
         if (zoneApexInfo.parentDelegationUnavailable) {
             for (const comparison of [childNsComparison, childSoaComparison]) {
                 if (!comparison) continue;
@@ -1797,7 +1853,11 @@ async function handleTrace(req, res, dnsDependencies) {
                 if (log.soaMatch) log.soaMatch.reachedServersOnly = true;
             }
         }
-        for (const log of traceLog) delete log.childNsRrset;
+        for (const log of traceLog) {
+            delete log.childNsRrset;
+            delete log.apexCname;
+            delete log.apexCnameCheckComplete;
+        }
 
         res.json({
             success: true,
@@ -1806,6 +1866,7 @@ async function handleTrace(req, res, dnsDependencies) {
             parentNsComparison: zoneApexInfo.parentNsComparison || null,
             childNsComparison,
             childSoaComparison,
+            apexAssessment,
             zoneApexLog: [...explorationLog],
             traceLog: [...traceLog]
         });

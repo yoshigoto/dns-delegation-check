@@ -119,7 +119,7 @@ test('TLD のゾーン頂点をルートからの委任で特定する', async (
     assert.deepEqual(result.parentServerIPs, [rootIP]);
     assert.deepEqual(result.explorationLogs.map(log => log.status), [
         'FOLLOW_DELEGATION',
-        'ZONE_APEX_FOUND'
+        'ZONE_CANDIDATE_FOUND'
     ]);
     assert.deepEqual(queries, [['com', rootIP], ['com', tldServerIP]]);
     assert.deepEqual(resolvedNames, ['a.root-servers.net', 'a.gtld-servers.net']);
@@ -530,7 +530,7 @@ test('CNAME は上位ゾーンで検査を続け、DNAME は探索を終了す�
             assert.deepEqual(result.explorationLogs.map(log => log.status), [
                 'FOLLOW_DELEGATION',
                 'FOLLOW_DELEGATION',
-                ...(record.type === 'CNAME' ? ['CNAME_OBSERVED', 'ZONE_APEX_FOUND'] : [record.status])
+                ...(record.type === 'CNAME' ? ['CNAME_OBSERVED', 'ZONE_CANDIDATE_FOUND'] : [record.status])
             ]);
         });
     }
@@ -580,7 +580,7 @@ test('A レコード応答では直前に委任されたゾーンを頂点とし
         'FOLLOW_DELEGATION',
         'FOLLOW_DELEGATION',
         'ADDRESS_RECORD_FOUND',
-        'ZONE_APEX_FOUND'
+        'ZONE_CANDIDATE_FOUND'
     ]);
 });
 
@@ -611,7 +611,7 @@ test('委任のない権威応答でゾーン頂点探索を終了する', async
         'FOLLOW_DELEGATION',
         'AUTHORITATIVE_NO_DELEGATION',
         'NO_DELEGATION_FOR_QNAME',
-        'ZONE_APEX_FOUND'
+        'ZONE_CANDIDATE_FOUND'
     ]);
 });
 
@@ -806,7 +806,7 @@ test('中間ラベルに委任がない場合でも下位ラベルの委任を�
         'FOLLOW_DELEGATION',
         'AUTHORITATIVE_NO_DELEGATION',
         'FOLLOW_DELEGATION',
-        'ZONE_APEX_FOUND'
+        'ZONE_CANDIDATE_FOUND'
     ]);
 });
 
@@ -833,7 +833,7 @@ test('ホスト名入力（例: www.on-link.jp）でホストへの委任がな�
         'FOLLOW_DELEGATION',
         'AUTHORITATIVE_NO_DELEGATION',
         'NO_DELEGATION_FOR_QNAME',
-        'ZONE_APEX_FOUND'
+        'ZONE_CANDIDATE_FOUND'
     ]);
 });
 
@@ -861,7 +861,7 @@ test('CNAME と同時に返された委任 NS をたどり、委任先でも頂�
     assert.equal(warnings[1].serverIp, '192.0.2.3');
     assert.equal(warnings[1].parentLogId, result.explorationLogs.find(log =>
         log.status === 'FOLLOW_DELEGATION' && log.qname === 'example.com').id);
-    assert.equal(result.explorationLogs.at(-1).status, 'ZONE_APEX_FOUND');
+    assert.equal(result.explorationLogs.at(-1).status, 'ZONE_CANDIDATE_FOUND');
 });
 
 test('親子同居の頂点 NS を優先し、参照先の NS や SOA なら上位ゾーンを使う', async () => {
@@ -1135,7 +1135,7 @@ test('親子同居のゾーン頂点探索ログを親子階層で保持する',
     const result = await getZoneApex('www.example.com', new Map(), dependencies);
     const logs = result.explorationLogs;
     const colocated = logs.find(log => log.status === 'COLOCATED_DELEGATION');
-    const apex = logs.find(log => log.status === 'ZONE_APEX_FOUND');
+    const apex = logs.find(log => log.status === 'ZONE_CANDIDATE_FOUND');
 
     assert.equal(result.zoneApex, 'example.com');
     assert.equal(result.parentDelegationUnavailable, true);
@@ -1172,7 +1172,7 @@ test('親子同居の後に正規の委任が続く場合、より深いゾー�
     assert.equal(result.zoneApex, 'sub.example.com');
     assert.equal(result.parentDelegationUnavailable, false);
     assert.ok(statuses.includes('COLOCATED_DELEGATION'));
-    assert.equal(statuses.at(-1), 'ZONE_APEX_FOUND');
+    assert.equal(statuses.at(-1), 'ZONE_CANDIDATE_FOUND');
 });
 
 test('委任追跡の基本ステータスを判定する', async () => {
@@ -1248,6 +1248,11 @@ test('親子の NS 照合は apex のレコードだけを重複のない集合�
                 zone, [server], new Map(), '192.0.2.10', 2, parent, {},
                 createTraceTestDependencies({ [server]: { flags: 1024, answers, authorities: [] } }), {}, zone
             );
+            if (expectedChild.length === 0) {
+                assert.equal(log.status, 'LAME_DELEGATION_NO_AUTHORITY_NS');
+                assert.equal(log.nsMatch, null);
+                return;
+            }
             assert.equal(log.status, success ? 'SUCCESS' : 'LAME_DELEGATION_NOT_MATCH');
             assert.equal(log.nsMatch.success, success);
             assert.deepEqual(log.nsMatch.parentNs, expectedParent);

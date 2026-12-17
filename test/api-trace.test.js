@@ -141,7 +141,7 @@ async function requestTrace(baseUrl, domain = 'example.com') {
     assert.match(response.headers.get('content-type'), /^application\/json\b/);
     const body = await response.json();
     assert.deepEqual(Object.keys(body).sort(), [
-        'childNsComparison', 'childSoaComparison', 'parentDelegationUnavailable', 'parentGlueInfos', 'parentNsComparison', 'success', 'traceLog', 'zoneApexLog'
+        'apexAssessment', 'childNsComparison', 'childSoaComparison', 'parentDelegationUnavailable', 'parentGlueInfos', 'parentNsComparison', 'success', 'traceLog', 'zoneApexLog'
     ]);
     assert.equal(body.success, true);
     assert.equal(typeof body.parentDelegationUnavailable, 'boolean');
@@ -261,7 +261,7 @@ test('POST /api/trace は正常な委任を HTTP 200 と所定の JSON で返す
 
         assert.equal(body.parentDelegationUnavailable, false);
         assert.deepEqual(body.zoneApexLog.map(log => log.status), [
-            'FOLLOW_DELEGATION', 'FOLLOW_DELEGATION', 'ZONE_APEX_FOUND'
+            'FOLLOW_DELEGATION', 'FOLLOW_DELEGATION', 'ZONE_CANDIDATE_FOUND'
         ]);
         assert.deepEqual(body.zoneApexLog.map(log => log.qname), ['com', 'example.com', 'example.com']);
         assert.deepEqual(body.traceLog.map(log => log.status), ['DELEGATED', 'SUCCESS']);
@@ -386,7 +386,7 @@ test('POST /api/trace はアンダースコアを含むゾーンへの委任を�
     }, async baseUrl => {
         const body = await requestTrace(baseUrl, '_ACME-Challenge.Example.COM.');
 
-        assert.equal(body.zoneApexLog.at(-1).status, 'ZONE_APEX_FOUND');
+        assert.equal(body.zoneApexLog.at(-1).status, 'ZONE_CANDIDATE_FOUND');
         assert.equal(body.zoneApexLog.at(-1).qname, apex);
         assert.deepEqual(body.traceLog.map(log => log.status), ['DELEGATED', 'SUCCESS']);
         assert.equal(body.traceLog[0].delegatedZone, apex);
@@ -604,7 +604,7 @@ test('POST /api/trace は親子同居でも到達済みサーバーの子ゾー�
         assert.equal(body.parentDelegationUnavailable, true);
         assert.deepEqual(body.parentGlueInfos, []);
         assert.deepEqual(body.traceLog.map(log => log.status), ['COLOCATED_DELEGATION', 'COLOCATED_ZONE_CHECK']);
-        assert.equal(body.zoneApexLog.at(-1).status, 'ZONE_APEX_FOUND');
+        assert.equal(body.zoneApexLog.at(-1).status, 'ZONE_CANDIDATE_FOUND');
         assert.equal(body.parentNsComparison, null);
         assert.equal(body.childNsComparison.reachedServersOnly, true);
         assert.deepEqual(body.childNsComparison.missingServers, []);
@@ -827,7 +827,7 @@ test('POST /api/trace は先頭の委任先が CNAME でも別の委任先に頂
     await withServer(t, fixture.dependencies, async baseUrl => {
         const body = await requestTrace(baseUrl);
         assert.ok(body.zoneApexLog.some(log => log.status === 'CNAME_OBSERVED' && log.cnameOwner === 'example.com'));
-        assert.equal(body.zoneApexLog.at(-1).status, 'ZONE_APEX_FOUND');
+        assert.ok(body.zoneApexLog.some(log => log.status === 'ZONE_CANDIDATE_FOUND'));
         assert.ok(body.traceLog.length > 0);
         assert.ok(fixture.queries.some(query => query.name === 'example.com' && query.type === 'SOA'));
     });
@@ -858,10 +858,148 @@ test('POST /api/trace は委任先の CNAME を記録し、親の委任を使っ
     await withServer(t, fixture.dependencies, async baseUrl => {
         const body = await requestTrace(baseUrl);
         assert.equal(body.parentDelegationUnavailable, false);
-        assert.equal(body.zoneApexLog.at(-1).status, 'ZONE_APEX_FOUND');
+        assert.ok(body.zoneApexLog.some(log => log.status === 'ZONE_CANDIDATE_FOUND'));
         assert.match(body.zoneApexLog.find(log => log.status === 'CNAME_OBSERVED').detail, /example\.com -> alias\.example\.net/);
         assert.ok(body.traceLog.length > 0);
         assert.ok(fixture.queries.some(query => query.serverIP === childIP && query.type === 'SOA'));
+    });
+});
+
+test('委任された名前の頂点確認はサーバー別に CNAME・正常な応答・確認不能を区別する', async t => {
+    const fixture = createDnsFixture({
+        cname: true, childRrsets: [[], ['ns1.example.com', 'ns2.example.com']]
+    });
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) => {
+        if (args[1] === childIP && args[0] === 'example.com') {
+            if (args[3] === 'SOA') {
+                return authoritative([{ type: 'CNAME', name: 'example.com', data: 'alias.example.net' }]);
+            }
+            if (args[3] === 'CNAME') return { error: 'TIMEOUT' };
+        }
+        return query(...args);
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.equal(body.apexAssessment.name, 'example.com');
+        assert.equal(body.apexAssessment.source, 'DELEGATION');
+        assert.deepEqual(body.apexAssessment.servers.map(({ server, status, cnameTarget }) =>
+            [server, status, cnameTarget || null]), [
+            [childIP, 'CNAME', 'alias.example.net'],
+            ['8.8.4.4', 'CONFIRMED', null]
+        ]);
+        assert.ok(body.zoneApexLog.some(log => log.status === 'ZONE_CANDIDATE_FOUND'));
+        assert.ok(!body.zoneApexLog.some(log => log.status === 'ZONE_APEX_FOUND'));
+        const cnameServer = body.traceLog.find(log => log.server === childIP);
+        assert.equal(cnameServer.status, 'LAME_DELEGATION_CNAME');
+        assert.equal(cnameServer.nsMatch, null);
+        assert.equal(cnameServer.soaMatch.cname, true);
+        assert.ok(body.zoneApexLog.some(log =>
+            log.status === 'APEX_CNAME_FOUND' && log.serverIp === childIP
+        ));
+        assert.ok(!body.childNsComparison.missingServers.some(server => server.server === childIP));
+    });
+});
+
+test('SOA 照会の権威 CNAME は追加照会が失敗してもサーバー別の異常として残す', async t => {
+    const fixture = createDnsFixture();
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) => {
+        if (args[1] === childIP && args[0] === 'example.com') {
+            if (args[3] === 'SOA') return authoritative([{ type: 'CNAME', name: 'example.com', data: 'alias.example.net' }]);
+            if (args[3] === 'CNAME') return { error: 'TIMEOUT' };
+        }
+        return query(...args);
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.equal(body.apexAssessment.servers[0].status, 'CNAME');
+        const observed = body.zoneApexLog.find(log => log.status === 'APEX_CNAME_FOUND');
+        assert.equal(observed.cnameWithNs, true);
+        assert.ok(body.zoneApexLog.some(log => log.status === 'NETWORK_ERROR' && log.detail.includes('qtype: CNAME')));
+    });
+});
+
+test('探索中の権威 CNAME は同じ委任先への後続の照会が失敗しても保持する', async t => {
+    const fixture = createDnsFixture({ cname: true });
+    const query = fixture.dependencies.queryDirectlyUDP;
+    let nsQueries = 0;
+    fixture.dependencies.queryDirectlyUDP = async (...args) => {
+        if (args[1] === childIP && args[0] === 'example.com') {
+            if (args[3] === 'NS' && ++nsQueries > 1) return { error: 'TIMEOUT' };
+            if (args[3] === 'CNAME') return { error: 'TIMEOUT' };
+        }
+        return query(...args);
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.equal(body.apexAssessment.servers[0].status, 'CNAME');
+        assert.equal(body.apexAssessment.servers[0].cnameTarget, 'alias.example.net');
+        assert.ok(body.traceLog.some(log => log.server === childIP && log.status === 'LAME_DELEGATION_TIMEOUT'));
+        assert.ok(body.zoneApexLog.some(log => log.status === 'APEX_CNAME_FOUND'));
+    });
+});
+
+test('CNAME の非権威・不適切な応答や追加照会のタイムアウトは頂点の確認不能として扱う', async t => {
+    for (const [title, response] of [
+        ['AA=0', { flags: 0, answers: [{ type: 'CNAME', name: 'example.com', data: 'alias.example.net' }] }],
+        ['timeout', { error: 'TIMEOUT' }],
+        ['unrelated answer', authoritative([{ type: 'CNAME', name: 'other.example.com', data: 'alias.example.net' }])],
+        ['parent SOA', { ...authoritative([]), authorities: [{ type: 'SOA', name: 'com', data: {} }] }]
+    ]) {
+        await t.test(title, async t => {
+            const fixture = createDnsFixture();
+            const query = fixture.dependencies.queryDirectlyUDP;
+            fixture.dependencies.queryDirectlyUDP = async (...args) =>
+                args[1] === childIP && args[3] === 'CNAME' ? response : query(...args);
+            await withServer(t, fixture.dependencies, async baseUrl => {
+                const body = await requestTrace(baseUrl);
+                assert.equal(body.apexAssessment.servers[0].status, 'UNCONFIRMED');
+                assert.ok(!body.apexAssessment.servers[0].cnameTarget);
+            });
+        });
+    }
+});
+
+test('対象ゾーンの証拠がない権威否定応答を頂点 NS の欠落と断定しない', async t => {
+    const fixture = createDnsFixture();
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) =>
+        args[1] === childIP && args[0] === 'example.com' && ['NS', 'SOA'].includes(args[3])
+            ? authoritative([]) : query(...args);
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.equal(body.apexAssessment.servers[0].status, 'UNCONFIRMED');
+        assert.equal(body.childNsComparison.missingServers.length, 0);
+        assert.equal(body.childNsComparison.unavailableServers[0].server, childIP);
+    });
+});
+
+test('SOA の項目が不足している場合は頂点の確認を完了としない', async t => {
+    const fixture = createDnsFixture();
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) =>
+        args[1] === childIP && args[3] === 'SOA'
+            ? authoritative([{ type: 'SOA', name: 'example.com', data: {} }])
+            : query(...args);
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.equal(body.apexAssessment.servers[0].status, 'UNCONFIRMED');
+    });
+});
+
+test('委任先に問い合わせられない場合も親が委任した名前を保持する', async t => {
+    const fixture = createDnsFixture();
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) =>
+        args[0] === 'example.com' && args[1] === parentIP && args[3] === 'NS'
+            ? referral('example.com', 'ns.example.com', '192.0.2.1')
+            : query(...args);
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const body = await requestTrace(baseUrl);
+        assert.deepEqual(body.apexAssessment, { name: 'example.com', source: 'DELEGATION', servers: [] });
+        assert.ok(body.zoneApexLog.some(log => log.status === 'LAME_DELEGATION_NON_PUBLIC_ADDRESS'));
+        assert.deepEqual(body.traceLog, []);
     });
 });
 
@@ -904,7 +1042,7 @@ test('POST /api/trace は CNAME 照会失敗を記録し、頂点と委任の結
     await withServer(t, fixture.dependencies, async baseUrl => {
         const body = await requestTrace(baseUrl);
         assert.ok(body.zoneApexLog.some(log =>
-            log.status === 'ZONE_APEX_FOUND' && log.qname === 'example.com'
+            log.status === 'ZONE_CANDIDATE_FOUND' && log.qname === 'example.com'
         ));
         assert.ok(body.zoneApexLog.some(log =>
             log.status === 'NETWORK_ERROR' &&
