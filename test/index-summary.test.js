@@ -741,7 +741,7 @@ function getElementText(element) {
     return [element.textContent, ...element.children.map(getElementText)].join('\n');
 }
 
-test('委任名と各サーバーの頂点確認結果を日本語・英語で区別する', () => {
+test('頂点確認は概要で集約し、サーバーごとの結果は子の応答詳細に表示する', () => {
     const logs = [
         { status: 'FOLLOW_DELEGATION', qname: 'example.com', server: 'ns.com' },
         { status: 'ZONE_CANDIDATE_FOUND', qname: 'example.com', detail: '検査対象の名前: example.com。親ゾーンの委任情報を使用して検査します。' }
@@ -755,17 +755,26 @@ test('委任名と各サーバーの頂点確認結果を日本語・英語で�
         ]
     };
     for (const [language, expected] of [
-        ['ja', ['検査対象の名前', 'CNAME 応答・正常な頂点ではない', '頂点を確認', '確認不能', '異常検出']],
-        ['en', ['Name being checked', 'CNAME response; not a normal apex', 'apex confirmed', 'unconfirmed', 'Issues found']]
+        ['ja', ['検査対象の名前', '頂点確認', '確認済み 1/3 台（CNAME 1 台、確認不能 1 台）', '異常検出']],
+        ['en', ['Name being checked', 'Apex confirmation', 'Confirmed: 1/3 (CNAME: 1, unconfirmed: 1)', 'Issues found']]
     ]) {
         const { context, elements } = loadPage(language);
         const target = createElement();
         context.buildDualLogView(logs, [], target, false, [], null, null, null, null, assessment);
-        const text = `${getElementText(elements.get('summary-panel'))}\n${getElementText(target)}`;
-        for (const value of [...expected, '9.9.9.9', '8.8.4.4', '1.1.1.1', 'alias.example.net']) {
-            assert.ok(text.includes(value), `${language}: ${value}`);
+        const summaryText = getElementText(elements.get('summary-panel'));
+        const childPanel = target.children[0].children[3];
+        const childText = getElementText(childPanel);
+        for (const value of expected) {
+            assert.ok(summaryText.includes(value), `${language} summary: ${value}`);
         }
-        assert.doesNotMatch(text, /ゾーン頂点を確定|Zone apex identified|example\.com.*\(ゾーン頂点\)|example\.com.*\(zone apex\)/);
+        for (const value of ['9.9.9.9', '8.8.4.4', '1.1.1.1']) {
+            assert.doesNotMatch(summaryText, new RegExp(value.replaceAll('.', '\\.')));
+            assert.ok(childText.includes(value), `${language} child response: ${value}`);
+        }
+        assert.doesNotMatch(summaryText, /alias\.example\.net/);
+        assert.ok(childText.includes('alias.example.net'));
+        assert.ok(childText.includes(language === 'ja' ? 'サーバー別の頂点確認' : 'Apex confirmation by server'));
+        assert.doesNotMatch(`${summaryText}\n${childText}`, /ゾーン頂点を確定|Zone apex identified|example\.com.*\(ゾーン頂点\)|example\.com.*\(zone apex\)/);
     }
 });
 
@@ -851,7 +860,7 @@ test('委任先の CNAME 応答を SOA 欠落や単独の RFC 違反と断定し
         servers: [{ server: '9.9.9.9', status: 'CNAME', cnameTarget: 'alias.example.net' }]
     });
     const text = getElementText(elements.get('summary-panel'));
-    assert.match(text, /CNAME 応答・正常な頂点ではない/);
+    assert.match(text, /CNAME 1 台/);
     assert.doesNotMatch(text, /頂点に必須の SOA がありません|RFC 違反/);
 });
 

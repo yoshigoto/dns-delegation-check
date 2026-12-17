@@ -1582,16 +1582,18 @@ function buildSummary(
         }
     ];
     if (apexAssessment) {
-        const labels = isEnglish
-            ? { CONFIRMED: 'apex confirmed', CNAME: 'CNAME response; not a normal apex', UNCONFIRMED: 'unconfirmed' }
-            : { CONFIRMED: '頂点を確認', CNAME: 'CNAME 応答・正常な頂点ではない', UNCONFIRMED: '確認不能' };
+        const confirmedCount = apexAssessment.servers.filter(server => server.status === 'CONFIRMED').length;
+        const cnameCount = apexAssessment.servers.filter(server => server.status === 'CNAME').length;
+        const unconfirmedCount = apexAssessment.servers.length - confirmedCount - cnameCount;
         summaryItems.splice(1, 0, {
-            label: isEnglish ? 'Apex checks by server' : 'サーバー別の頂点確認',
+            label: isEnglish ? 'Apex confirmation' : '頂点確認',
             value: apexAssessment.servers.length
-                ? apexAssessment.servers.map(server => `${server.server}${server.serverName ? ` (${server.serverName})` : ''}: ${labels[server.status]}${server.cnameTarget ? ` → ${server.cnameTarget}` : ''}`).join(isEnglish ? '; ' : '、')
+                ? (isEnglish
+                    ? `Confirmed: ${confirmedCount}/${apexAssessment.servers.length} (CNAME: ${cnameCount}, unconfirmed: ${unconfirmedCount})`
+                    : `確認済み ${confirmedCount}/${apexAssessment.servers.length} 台（CNAME ${cnameCount} 台、確認不能 ${unconfirmedCount} 台）`)
                 : (isEnglish ? 'No servers checked' : '確認できたサーバーなし'),
             tone: apexAssessment.servers.length && apexAssessment.servers.every(server => server.status === 'CONFIRMED') ? 'success' : 'warning',
-            target: 'panel-trace'
+            target: 'panel-child-response'
         });
     }
 
@@ -1605,12 +1607,19 @@ function buildSummary(
         if (!item.status || !(item.status.startsWith('LAME_DELEGATION') || findingStatuses.has(item.status))) {
             return false;
         }
+        if (item.status === 'LAME_DELEGATION_CNAME' && apexAssessment?.servers.some(server =>
+            server.server === item.server && server.status === 'CNAME')) {
+            return false;
+        }
         const key = `${item.status}|${item.server || ''}`;
         if (seenFindings.has(key)) return false;
         seenFindings.add(key);
         return true;
     });
-    findings.unshift(...new Map(apexCnames.map(item => [`${item.cnameOwner}|${item.cnameTarget}`, item])).values());
+    findings.unshift(...new Map(apexCnames
+        .filter(item => !apexAssessment?.servers.some(server =>
+            server.server === item.serverIp && server.status === 'CNAME'))
+        .map(item => [`${item.cnameOwner}|${item.cnameTarget}`, item])).values());
     // EDNS なしで再試行したサーバーは、ステータスとは別に所見として示す
     new Map(logData.filter(item => item.ednsFallback).map(item => [item.server, item])).forEach(item => findings.push({
         status: 'EDNS_NOT_SUPPORTED', server: item.server, serverName: item.serverName,
@@ -2681,7 +2690,34 @@ function renderChildSoaComparison(comparison, target) {
     target.appendChild(box);
 }
 
-function renderChildComparison(childNsComparison, childSoaComparison, target, traceLog = []) {
+function renderApexAssessment(apexAssessment, target) {
+    if (!apexAssessment?.servers?.length) return;
+
+    const title = document.createElement('h3');
+    title.className = 'response-subsection-title';
+    title.textContent = isEnglish ? 'Apex confirmation by server' : 'サーバー別の頂点確認';
+    target.appendChild(title);
+
+    const labels = isEnglish
+        ? { CONFIRMED: 'Apex confirmed', CNAME: 'Authoritative CNAME; not a normal apex', UNCONFIRMED: 'Unconfirmed' }
+        : { CONFIRMED: '頂点を確認', CNAME: '権威 CNAME 応答・正常な頂点ではない', UNCONFIRMED: '確認不能' };
+    apexAssessment.servers.forEach(server => {
+        const section = document.createElement('div');
+        section.className = 'server-diagnostic';
+        const heading = document.createElement('h4');
+        heading.className = 'response-subsection-title';
+        heading.textContent = server.serverName ? `${server.server} (${server.serverName})` : server.server;
+        section.appendChild(heading);
+
+        const result = document.createElement('p');
+        result.className = 'comparison-detail-item';
+        result.textContent = `${labels[server.status] || labels.UNCONFIRMED}${server.cnameTarget ? `: ${apexAssessment.name} → ${server.cnameTarget}` : ''}`;
+        section.appendChild(result);
+        target.appendChild(section);
+    });
+}
+
+function renderChildComparison(childNsComparison, childSoaComparison, target, traceLog = [], apexAssessment = null) {
     const title = document.createElement('h3');
     title.className = 'response-subsection-title';
     title.id = 'child-ns-soa-comparison';
@@ -2698,6 +2734,7 @@ function renderChildComparison(childNsComparison, childSoaComparison, target, tr
             ? 'Compares the set of NS names (NS RRset) and the SOA record that each child authoritative server returns for the zone. NS names that appear only in the child (not in the parent delegation) are resolved and queried as well. NS names are compared ignoring order, case and trailing dots; SOA is compared by all fields including the serial number and TTL.'
             : '子の各権威サーバーが対象ゾーンについて返した NS 名の集合（NS RRset）と SOA を比較します。親の委任にはなく子のサーバーだけが返す NS 名も、名前解決して問い合わせ対象に加えます。NS 名は順序・大文字小文字・末尾のドットを区別せず、SOA はシリアル番号と TTL を含む全項目を比較します。');
     target.appendChild(note);
+    renderApexAssessment(apexAssessment, target);
 
     if (!childNsComparison && !childSoaComparison) {
         const message = document.createElement('div');
@@ -3685,7 +3722,7 @@ function buildDualLogView(
     childPanel.appendChild(childHeader);
     const childBody = document.createElement('div');
     childBody.className = 'log-panel-body';
-    renderChildComparison(childNsComparison, childSoaComparison, childBody, traceLog);
+    renderChildComparison(childNsComparison, childSoaComparison, childBody, traceLog, apexAssessment);
     childPanel.appendChild(childBody);
 
     wrapper.appendChild(zonePanel);
