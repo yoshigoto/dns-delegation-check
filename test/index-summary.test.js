@@ -507,7 +507,7 @@ test('ゾーン頂点確定後に検出した CNAME を RFC 違反として表�
     const summary = getElementText(elements.get('summary-panel'));
     assert.match(summary, /RFC violations.*A CNAME is configured at a zone apex \(RFC 2181 §10\.1\)/s);
     assert.match(summary, /example\.com -> alias\.example\.net/);
-    assert.match(context.translateDetail(logs[1].detail, logs[1].status), /confirmed zone apex/);
+    assert.match(context.translateDetail(logs[1].detail, logs[1].status), /authoritative CNAME.*name being checked/);
 
     context.buildSummary([...logs, {
         status: 'SUCCESS',
@@ -549,8 +549,8 @@ test('ゾーン頂点 CNAME があるサーバーの正常な委任ログに注�
         }
     ];
     for (const [language, note] of [
-        ['ja', '委任照合は正常ですが、ゾーン頂点に CNAME 違反があります。'],
-        ['en', 'Delegation checks passed, but a zone-apex CNAME violation was detected.']
+        ['ja', '委任照合は正常ですが、権威 CNAME 応答は正常なゾーン頂点と両立しません。'],
+        ['en', 'Delegation checks passed, but an authoritative CNAME response is incompatible with a normal zone apex.']
     ]) {
         const { context } = loadPage(language);
         const target = createElement();
@@ -740,6 +740,120 @@ function loadPage(lang) {
 function getElementText(element) {
     return [element.textContent, ...element.children.map(getElementText)].join('\n');
 }
+
+test('委任名と各サーバーの頂点確認結果を日本語・英語で区別する', () => {
+    const logs = [
+        { status: 'FOLLOW_DELEGATION', qname: 'example.com', server: 'ns.com' },
+        { status: 'ZONE_CANDIDATE_FOUND', qname: 'example.com', detail: '検査対象の名前: example.com。親ゾーンの委任情報を使用して検査します。' }
+    ];
+    const assessment = {
+        name: 'example.com', source: 'DELEGATION',
+        servers: [
+            { server: '9.9.9.9', serverName: 'ns1.example.com', status: 'CNAME', cnameTarget: 'alias.example.net' },
+            { server: '8.8.4.4', serverName: 'ns2.example.com', status: 'CONFIRMED' },
+            { server: '1.1.1.1', serverName: 'ns3.example.com', status: 'UNCONFIRMED' }
+        ]
+    };
+    for (const [language, expected] of [
+        ['ja', ['検査対象の名前', 'CNAME 応答・正常な頂点ではない', '頂点を確認', '確認不能', '異常検出']],
+        ['en', ['Name being checked', 'CNAME response; not a normal apex', 'apex confirmed', 'unconfirmed', 'Issues found']]
+    ]) {
+        const { context, elements } = loadPage(language);
+        const target = createElement();
+        context.buildDualLogView(logs, [], target, false, [], null, null, null, null, assessment);
+        const text = `${getElementText(elements.get('summary-panel'))}\n${getElementText(target)}`;
+        for (const value of [...expected, '9.9.9.9', '8.8.4.4', '1.1.1.1', 'alias.example.net']) {
+            assert.ok(text.includes(value), `${language}: ${value}`);
+        }
+        assert.doesNotMatch(text, /ゾーン頂点を確定|Zone apex identified|example\.com.*\(ゾーン頂点\)|example\.com.*\(zone apex\)/);
+    }
+});
+
+test('頂点を確認できない場合は正常と表示しない', () => {
+    const { context, elements } = loadPage('ja');
+    context.buildSummary(
+        [{ status: 'ZONE_CANDIDATE_FOUND', qname: 'example.com' }],
+        false, null, null, [], null,
+        { name: 'example.com', source: 'DELEGATION', servers: [{ server: '9.9.9.9', status: 'UNCONFIRMED' }] }
+    );
+    assert.match(elements.get('summary-panel').children[0].textContent, /頂点を確認できません/);
+});
+
+test('サーバー別の頂点確認がない権威 CNAME も探索の所見として表示する', async t => {
+    const observed = {
+        status: 'CNAME_OBSERVED', qname: 'example.com', cnameOwner: 'example.com',
+        cnameTarget: 'alias.example.net', server: 'ns.example.com', serverIp: '9.9.9.9',
+        authoritative: true,
+        detail: 'CNAME (example.com -> alias.example.net) を検出しました。参照先は追跡せず、探索を続けます。 (9.9.9.9)'
+    };
+    const logs = [
+        { status: 'FOLLOW_DELEGATION', qname: 'example.com' },
+        observed,
+        { status: 'ZONE_CANDIDATE_FOUND', qname: 'example.com' }
+    ];
+    for (const [label, servers] of [
+        ['確認対象のサーバーなし', []],
+        ['別のサーバーのみ確認', [{ server: '8.8.4.4', status: 'CONFIRMED' }]]
+    ]) {
+        await t.test(label, () => {
+            for (const [lang, heading, verdict] of [
+                ['ja', '検出された所見', '探索中に委任された名前の権威 CNAME'],
+                ['en', 'Findings', 'An authoritative CNAME was detected for a delegated name']
+            ]) {
+                const { context, elements } = loadPage(lang);
+                context.buildSummary(logs, false, null, null, [], null, {
+                    name: 'example.com', source: 'DELEGATION', servers
+                });
+                const text = getElementText(elements.get('summary-panel'));
+                assert.ok(text.includes(heading), lang);
+                assert.ok(text.includes(verdict), lang);
+                assert.ok(text.includes('example.com -> alias.example.net'), lang);
+            }
+        });
+    }
+
+    await t.test('非権威応答は所見に含めない', () => {
+        const { context, elements } = loadPage('ja');
+        context.buildSummary([logs[0], { ...observed, authoritative: false }, logs[2]],
+            false, null, null, [], null, { name: 'example.com', source: 'DELEGATION', servers: [] });
+        assert.doesNotMatch(getElementText(elements.get('summary-panel')), /alias\.example\.net/);
+    });
+
+    await t.test('委任追跡が循環しても所見を保持する', () => {
+        const { context, elements } = loadPage('ja');
+        context.buildSummary([...logs, {
+            status: 'LAME_DELEGATION_NO_ZONE', server: '9.9.9.9', detail: '追跡済みのサーバーです。'
+        }], false, null, null, [], null, { name: 'example.com', source: 'DELEGATION', servers: [] });
+        const text = getElementText(elements.get('summary-panel'));
+        assert.match(text, /検出された所見/);
+        assert.match(text, /example\.com -> alias\.example\.net/);
+        assert.match(text, /LAME_DELEGATION_NO_ZONE/);
+    });
+
+    await t.test('同じサーバーの確認結果があれば従来どおり判定する', () => {
+        const { context, elements } = loadPage('ja');
+        context.buildSummary(logs, false, null, null, [], null, {
+            name: 'example.com', source: 'DELEGATION',
+            servers: [{ server: '9.9.9.9', status: 'CONFIRMED' }]
+        });
+        assert.doesNotMatch(getElementText(elements.get('summary-panel')), /alias\.example\.net/);
+    });
+});
+
+test('委任先の CNAME 応答を SOA 欠落や単独の RFC 違反と断定しない', () => {
+    const { context, elements } = loadPage('ja');
+    context.buildSummary([
+        { status: 'ZONE_CANDIDATE_FOUND', qname: 'example.com' },
+        { status: 'LAME_DELEGATION_CNAME', server: '9.9.9.9',
+            soaMatch: { zone: 'example.com', authoritative: true, soaPresent: false } }
+    ], false, null, null, [], null, {
+        name: 'example.com', source: 'DELEGATION',
+        servers: [{ server: '9.9.9.9', status: 'CNAME', cnameTarget: 'alias.example.net' }]
+    });
+    const text = getElementText(elements.get('summary-panel'));
+    assert.match(text, /CNAME 応答・正常な頂点ではない/);
+    assert.doesNotMatch(text, /頂点に必須の SOA がありません|RFC 違反/);
+});
 
 test('親権威サーバー間の NS RRset 不一致と比較不足を要点に反映する', () => {
     const logs = [

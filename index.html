@@ -792,7 +792,7 @@ async function startTrace() {
         buildDualLogView(
             zoneApexLog, traceLog, container, parentDelegationUnavailable,
             data.parentGlueInfos, data.parentNsComparison, data.childNsComparison, data.childSoaComparison,
-            cnameRetryInfo
+            cnameRetryInfo, data.apexAssessment
         );
 
     } catch (e) {
@@ -824,6 +824,10 @@ function translateDetail(detail, status = '') {
     ]);
     if (fixedTranslations.has(detail)) return fixedTranslations.get(detail);
 
+    if (status === 'ZONE_CANDIDATE_FOUND') {
+        const match = detail.match(/検査対象の名前:\s*([^\s。]+)/);
+        return `Name being checked: ${match ? match[1] : ''}. ${detail.includes('使用できません') ? 'Parent-zone delegation data is unavailable.' : 'Checking with the parent-zone delegation data.'}`;
+    }
     if (detail.includes('ゾーン頂点を確定:')) {
         const match = detail.match(/ゾーン頂点を確定:\s*([^\s。]+)/);
         return match
@@ -858,8 +862,8 @@ function translateDetail(detail, status = '') {
     if (status === 'APEX_CNAME_FOUND') {
         const match = detail.match(/CNAME \(([^ ]+) -> ([^)]+)\)/);
         return match
-            ? `Detected a CNAME at the confirmed zone apex (${match[1]} -> ${match[2]}).`
-            : 'Detected a CNAME at the confirmed zone apex.';
+            ? `Detected an authoritative CNAME for the name being checked (${match[1]} -> ${match[2]}).`
+            : 'Detected an authoritative CNAME for the name being checked.';
     }
     if (status === 'DELEGATED_CNAME_FOUND') {
         const match = detail.match(/入力名の CNAME \(([^ ]+) -> ([^)]+)\)/);
@@ -871,6 +875,9 @@ function translateDetail(detail, status = '') {
         return match
             ? `A CNAME was detected for ${match[1]} pointing to ${match[2]}. The target was not followed.`
             : 'The input name is a CNAME and is not eligible for delegation checks.';
+    }
+    if (status === 'LAME_DELEGATION_NO_AUTHORITY_NS' && detail.startsWith('対象名 ')) {
+        return 'The server did not provide an authoritative NS answer for the name being checked.';
     }
     if (status === 'LAME_DELEGATION_TIMEOUT') {
         const queryTimeout = detail.match(/(?:UDP 応答が切り詰められ、TCP に切り替えた |UDP での |TCP での )?(?:NS|SOA) 問い合わせがタイムアウトしました。(?: \(UDP 送信: \d+ 回\))?(?: \(キャッシュした結果を再利用\))?/);
@@ -886,6 +893,7 @@ function translateDetail(detail, status = '') {
         QUERY_LIMIT_EXCEEDED: 'The DNS transmission limit was reached. The results may be incomplete.',
         LAME_DELEGATION_MAX_DEPTH: 'The maximum delegation depth was reached; further tracing was stopped.',
         LAME_DELEGATION_NO_ZONE: 'The server did not provide an authoritative response for the zone.',
+        LAME_DELEGATION_CNAME: 'The delegated server returned an authoritative CNAME for the name being checked; it cannot be confirmed as a normal zone apex on this server.',
         LAME_DELEGATION_NO_APEX_NS: 'The NS query for the zone received an authoritative response (AA=1), but the Answer section was empty.',
         LAME_DELEGATION_NO_AUTHORITY_SOA: 'The delegated server did not return the zone SOA with the authoritative-answer flag.',
         LAME_DELEGATION_NO_AUTHORITY_NS: 'The response has no delegation NS records in its AUTHORITY section. Delegation information may be missing.',
@@ -1259,6 +1267,8 @@ function hasPartialNsResolutionWarning(item) {
 }
 
 function findZoneApexName(logData) {
+    const candidate = logData.find(item => item.status === 'ZONE_CANDIDATE_FOUND' && item.qname);
+    if (candidate) return candidate.qname;
     const rootInfo = logData.find(item => item.status === 'INFO') || logData.find(item => item.detail && item.detail.includes('ゾーン頂点を確定')) || logData[0];
     const apexMatch = rootInfo?.detail?.match(/ゾーン頂点を確定:\s*([a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?)*)/i) ||
         rootInfo?.detail?.match(/ゾーン頂点は\s*([a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?)*)/i);
@@ -1267,16 +1277,17 @@ function findZoneApexName(logData) {
 
 function findApexCnames(logData) {
     const apexNames = new Set(logData
-        .filter(item => item.qname && ['FOLLOW_DELEGATION', 'COLOCATED_DELEGATION', 'ZONE_APEX_FOUND'].includes(item.status))
+        .filter(item => item.qname && ['FOLLOW_DELEGATION', 'COLOCATED_DELEGATION', 'ZONE_APEX_FOUND', 'ZONE_CANDIDATE_FOUND'].includes(item.status))
         .map(item => item.qname));
     return logData.filter(item =>
-        ['CNAME_OBSERVED', 'APEX_CNAME_FOUND'].includes(item.status) && apexNames.has(item.cnameOwner)
+        ['CNAME_OBSERVED', 'APEX_CNAME_FOUND'].includes(item.status) &&
+        item.authoritative !== false && apexNames.has(item.cnameOwner)
     );
 }
 
 function buildSummary(
     logData, parentDelegationUnavailable = false, parentNsComparison = null, childNsComparison = null,
-    nsAddressRows = [], cnameRetryInfo = null
+    nsAddressRows = [], cnameRetryInfo = null, apexAssessment = null
 ) {
     const summaryPanel = document.getElementById('summary-panel');
     summaryPanel.innerHTML = '';
@@ -1284,7 +1295,7 @@ function buildSummary(
 
     if (!logData || logData.length === 0) return;
 
-    const apexName = findZoneApexName(logData) || (isEnglish ? 'Undetermined' : '未判定');
+    const apexName = apexAssessment?.name || findZoneApexName(logData) || (isEnglish ? 'Undetermined' : '未判定');
     const failureEntries = logData.filter(item => item.status && item.status.startsWith('LAME_DELEGATION'));
     const networkErrors = logData.filter(item => item.status === 'NETWORK_ERROR');
     const delegationTimeouts = logData.filter(item =>
@@ -1296,7 +1307,21 @@ function buildSummary(
     const maxDepthCount = logData.filter(item => item.status === 'LAME_DELEGATION_MAX_DEPTH').length;
     const cnameFound = logData.some(item => item.status === 'CNAME_FOUND');
     const delegatedCnameFound = logData.some(item => item.status === 'DELEGATED_CNAME_FOUND');
-    const apexCnames = findApexCnames(logData);
+    const apexCnames = findApexCnames(logData).filter(item => {
+        if (!apexAssessment || item.cnameOwner !== apexAssessment.name) return true;
+        const server = apexAssessment.servers.find(server => server.server === item.serverIp);
+        return !server || server.status === 'CNAME';
+    });
+    for (const server of apexAssessment?.servers || []) {
+        if (server.status === 'CNAME' && !apexCnames.some(item =>
+            item.serverIp === server.server && item.cnameOwner === apexAssessment.name)) {
+            apexCnames.push({
+                status: 'APEX_CNAME_FOUND', server: server.server, serverIp: server.server,
+                cnameOwner: apexAssessment.name, cnameTarget: server.cnameTarget,
+                detail: `検査対象 ${apexAssessment.name} の CNAME (${apexAssessment.name} -> ${server.cnameTarget}) を権威応答で検出しました。 (${server.server})`
+            });
+        }
+    }
     const dnameFound = logData.some(item => item.status === 'DNAME_FOUND');
     const addressRecordFound = logData.some(item => item.status === 'ADDRESS_RECORD_FOUND');
     const noDelegationForQname = logData.some(item => item.status === 'NO_DELEGATION_FOR_QNAME');
@@ -1319,9 +1344,11 @@ function buildSummary(
     );
     const rfcViolations = [];
     if (apexCnames.length > 0) {
-        rfcViolations.push(isEnglish
-            ? 'A CNAME is configured at a zone apex (RFC 2181 §10.1).'
-            : 'ゾーン頂点に CNAME が設定されています（RFC 2181 §10.1）。');
+        if (!apexAssessment) {
+            rfcViolations.push(isEnglish
+                ? 'A CNAME is configured at a zone apex (RFC 2181 §10.1).'
+                : 'ゾーン頂点に CNAME が設定されています（RFC 2181 §10.1）。');
+        }
         if (cnameCoexistsWithSoa) {
             rfcViolations.push(isEnglish
                 ? 'A CNAME coexists with an SOA record (RFC 2181 §10.1).'
@@ -1334,7 +1361,9 @@ function buildSummary(
         }
     }
     if (isApexDetermined) {
-        if (apexSoaChecks.some(item => item.soaMatch.authoritative === true && item.soaMatch.soaPresent === false)) {
+        if (apexSoaChecks.some(item => item.soaMatch.authoritative === true && item.soaMatch.soaPresent === false &&
+            !item.soaMatch.cname && (!apexAssessment || item.childNsInfo?.nsRrset?.length > 0) &&
+            !apexAssessment?.servers.some(server => server.server === item.server && server.status === 'CNAME'))) {
             rfcViolations.push(isEnglish
                 ? 'The required SOA record is missing at the zone apex (RFC 1034 §4.2.1).'
                 : 'ゾーン頂点に必須の SOA がありません（RFC 1034 §4.2.1）。');
@@ -1461,7 +1490,7 @@ function buildSummary(
 
     const summaryItems = [
         {
-            label: isEnglish ? 'Zone apex' : 'ゾーン頂点',
+            label: apexAssessment ? (isEnglish ? 'Name being checked' : '検査対象の名前') : (isEnglish ? 'Zone apex' : 'ゾーン頂点'),
             value: apexName,
             tone: 'info',
             target: 'panel-zone-apex'
@@ -1552,6 +1581,19 @@ function buildSummary(
             tone: completenessIssues.length > 0 ? 'warning' : 'success'
         }
     ];
+    if (apexAssessment) {
+        const labels = isEnglish
+            ? { CONFIRMED: 'apex confirmed', CNAME: 'CNAME response; not a normal apex', UNCONFIRMED: 'unconfirmed' }
+            : { CONFIRMED: '頂点を確認', CNAME: 'CNAME 応答・正常な頂点ではない', UNCONFIRMED: '確認不能' };
+        summaryItems.splice(1, 0, {
+            label: isEnglish ? 'Apex checks by server' : 'サーバー別の頂点確認',
+            value: apexAssessment.servers.length
+                ? apexAssessment.servers.map(server => `${server.server}${server.serverName ? ` (${server.serverName})` : ''}: ${labels[server.status]}${server.cnameTarget ? ` → ${server.cnameTarget}` : ''}`).join(isEnglish ? '; ' : '、')
+                : (isEnglish ? 'No servers checked' : '確認できたサーバーなし'),
+            tone: apexAssessment.servers.length && apexAssessment.servers.every(server => server.status === 'CONFIRMED') ? 'success' : 'warning',
+            target: 'panel-trace'
+        });
+    }
 
     const findingStatuses = new Set([
         'NETWORK_ERROR', 'UNEXPECTED_RESPONSE', 'QUERY_LIMIT_EXCEEDED',
@@ -1632,6 +1674,11 @@ function buildSummary(
             when: queryLimitExceeded,
             ja: '⚠️  要確認: DNS メッセージ送信数が上限に達したため、検査結果は不完全です',
             en: '⚠️ Review needed: The DNS transmission limit was reached; results are incomplete.'
+        },
+        {
+            when: apexAssessment?.servers.some(server => server.status === 'CNAME'),
+            ja: '⚠️  異常検出: 委任先が対象名の CNAME を権威応答しました。このサーバーでは正常なゾーン頂点として成立していません',
+            en: '⚠️ Issues found: A delegated server returned an authoritative CNAME for the name; it is not serving a normal zone apex.'
         },
         {
             when: !isApexDetermined && delegatedCnameFound,
@@ -1727,8 +1774,13 @@ function buildSummary(
         },
         {
             when: apexCnames.length > 0,
-            ja: '⚠️  要確認: ゾーン頂点で CNAME を検出しました',
-            en: '⚠️ Review needed: A CNAME was detected at a zone apex.',
+            ja: apexAssessment ? '⚠️  要確認: 探索中に委任された名前の権威 CNAME を検出しました' : '⚠️  要確認: ゾーン頂点で CNAME を検出しました',
+            en: apexAssessment ? '⚠️ Review needed: An authoritative CNAME was detected for a delegated name during discovery.' : '⚠️ Review needed: A CNAME was detected at a zone apex.',
+        },
+        {
+            when: apexAssessment && (!apexAssessment.servers.length || apexAssessment.servers.some(server => server.status === 'UNCONFIRMED')),
+            ja: '⚠️  要確認: 一部またはすべてのサーバーでゾーン頂点を確認できませんでした',
+            en: '⚠️ Review needed: The zone apex could not be confirmed on one or more servers.'
         },
         {
             when: networkErrors.length > 0,
@@ -2019,8 +2071,8 @@ function renderLogTree(logData, target, isZoneApexLog = false, childNsComparison
             const detail = translateDetail(node.detail, node.status);
             const apexCnameNote = node.status === 'SUCCESS' && apexCnameServers.has(node.server)
                 ? (isEnglish
-                    ? ' Delegation checks passed, but a zone-apex CNAME violation was detected.'
-                    : ' 委任照合は正常ですが、ゾーン頂点に CNAME 違反があります。')
+                    ? ' Delegation checks passed, but an authoritative CNAME response is incompatible with a normal zone apex.'
+                    : ' 委任照合は正常ですが、権威 CNAME 応答は正常なゾーン頂点と両立しません。')
                 : '';
             serverDetail.textContent = `${detail}${apexCnameNote}`;
 
@@ -3466,7 +3518,7 @@ function renderGlueServerInfo(info, target, { servers = [info], showNsRrset = tr
 
 // ゾーン頂点探索で調べた名前を順に並べ、各名前が委任されていたかを 1 行で示す。
 // 名前ごとにサーバー別の行が複数あるため、qname でまとめる。
-function renderZoneApexPath(zoneApexLog, apexName, target) {
+function renderZoneApexPath(zoneApexLog, apexName, target, apexAssessment = null) {
     const steps = [];
     const stepsByName = new Map();
     const problemStatuses = new Set([
@@ -3475,13 +3527,13 @@ function renderZoneApexPath(zoneApexLog, apexName, target) {
     ]);
     const specialLabels = {
         CNAME_FOUND: 'CNAME',
-        APEX_CNAME_FOUND: isEnglish ? 'CNAME at zone apex' : 'ゾーン頂点で CNAME',
+        APEX_CNAME_FOUND: isEnglish ? 'CNAME at checked name' : '検査対象で CNAME',
         DELEGATED_CNAME_FOUND: isEnglish ? 'CNAME at delegated name' : '委任先で CNAME',
         DNAME_FOUND: 'DNAME',
         ADDRESS_RECORD_FOUND: 'A/AAAA'
     };
     zoneApexLog.forEach(item => {
-        if (!item.qname || item.status === 'ZONE_APEX_FOUND') return;
+        if (!item.qname || ['ZONE_APEX_FOUND', 'ZONE_CANDIDATE_FOUND'].includes(item.status)) return;
         if (!stepsByName.has(item.qname)) {
             const step = { name: item.qname, delegated: false, colocated: false, noDelegation: false, problem: false, special: '' };
             stepsByName.set(item.qname, step);
@@ -3519,7 +3571,7 @@ function renderZoneApexPath(zoneApexLog, apexName, target) {
         const element = document.createElement('span');
         const kind = step.delegated || step.colocated ? 'delegated' : 'plain';
         element.className = `path-step ${kind}${isApex ? ' apex' : ''}${step.problem ? ' problem' : ''}`;
-        element.textContent = `${step.name} ${state}${step.problem ? ' ⚠️' : ''}${isApex ? (isEnglish ? ' (zone apex)' : ' (ゾーン頂点)') : ''}`;
+        element.textContent = `${step.name} ${state}${step.problem ? ' ⚠️' : ''}${isApex ? (apexAssessment ? (isEnglish ? ' (checked name)' : ' (検査対象)') : (isEnglish ? ' (zone apex)' : ' (ゾーン頂点)')) : ''}`;
         path.appendChild(element);
     });
     target.appendChild(path);
@@ -3527,7 +3579,7 @@ function renderZoneApexPath(zoneApexLog, apexName, target) {
 
 function buildDualLogView(
     zoneApexLog, traceLog, container, parentDelegationUnavailable = false,
-    parentGlueInfos, parentNsComparison, childNsComparison, childSoaComparison, cnameRetryInfo = null
+    parentGlueInfos, parentNsComparison, childNsComparison, childSoaComparison, cnameRetryInfo = null, apexAssessment = null
 ) {
     container.innerHTML = '';
     const nsAddressRows = buildNsAddressRows(
@@ -3536,7 +3588,7 @@ function buildDualLogView(
     );
     buildSummary(
         [...zoneApexLog, ...traceLog], parentDelegationUnavailable, parentNsComparison, childNsComparison,
-        nsAddressRows, cnameRetryInfo
+        nsAddressRows, cnameRetryInfo, apexAssessment
     );
 
     const wrapper = document.createElement('div');
@@ -3561,7 +3613,7 @@ function buildDualLogView(
         ]);
         const problemCount = findApexCnames(zoneApexLog).length + zoneApexLog.filter(item =>
             item.status && (item.status.startsWith('LAME_DELEGATION') || problemStatuses.has(item.status))).length;
-        const apexName = findZoneApexName(zoneApexLog);
+        const apexName = apexAssessment?.name || findZoneApexName(zoneApexLog);
         const zoneDetails = document.createElement('details');
         zoneDetails.className = 'log-collapsible';
         const zoneSummary = document.createElement('summary');
@@ -3569,9 +3621,9 @@ function buildDualLogView(
         const problemText = problemCount > 0
             ? (isEnglish ? `, ${problemCount} warning(s)/error(s)` : `、警告・エラー ${problemCount} 件`)
             : '';
-        zoneSummary.textContent = `${isEnglish ? 'Zone apex' : 'ゾーン頂点'}: ${apexName || (isEnglish ? 'Undetermined' : '未判定')} (${logCountText}${problemText})`;
+        zoneSummary.textContent = `${apexAssessment ? (isEnglish ? 'Name being checked' : '検査対象の名前') : (isEnglish ? 'Zone apex' : 'ゾーン頂点')}: ${apexName || (isEnglish ? 'Undetermined' : '未判定')} (${logCountText}${problemText})`;
         zoneDetails.appendChild(zoneSummary);
-        renderZoneApexPath(zoneApexLog, apexName, zoneDetails);
+        renderZoneApexPath(zoneApexLog, apexName, zoneDetails, apexAssessment);
         const serverDetails = document.createElement('details');
         serverDetails.className = 'log-collapsible nested';
         const serverSummary = document.createElement('summary');
@@ -3599,9 +3651,10 @@ function buildDualLogView(
     const traceBody = document.createElement('div');
     traceBody.className = 'log-panel-body';
     if (traceLog.length > 0) {
-        const apexCnameServers = new Set(zoneApexLog
-            .filter(item => item.status === 'APEX_CNAME_FOUND' && item.serverIp)
-            .map(item => item.serverIp));
+        const apexCnameServers = new Set([
+            ...zoneApexLog.filter(item => item.status === 'APEX_CNAME_FOUND' && item.serverIp).map(item => item.serverIp),
+            ...(apexAssessment?.servers || []).filter(server => server.status === 'CNAME').map(server => server.server)
+        ]);
         renderLogTree(traceLog, traceBody, false, childNsComparison, apexCnameServers);
     } else {
         traceBody.innerHTML = `<div class="empty-log">${isEnglish ? 'No logs to display.' : '表示するログがありません'}</div>`;

@@ -23,6 +23,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 ## 主な機能
 
 - 指定したドメイン名を起点に DNS 委任状態を調査し、親ゾーンと子ゾーンの NS 情報を照合
+- 親から委任された名前と、各委任先でのゾーン頂点の確認結果を区別して表示。権威 NS・SOA と CNAME の追加確認ができたサーバーは「頂点を確認」、対象名の権威 CNAME 応答があるサーバーは正常な頂点として成立していない状態、応答不足や非権威応答の場合は「確認不能」とします。これはサーバーごとの観測であり、未調査のサーバーを含むゾーン全体の状態を断定するものではありません。
 - 委任先ごとに対象ゾーンの SOA を問い合わせ、AA フラグと SOA Owner が対象ゾーン名に一致することを確認し、権威サーバー間で SOA 内容（シリアル番号と TTL を含む）を比較
 - 採用した in-domain Glue は、委任先から直接取得した権威応答（AA=1）と A・AAAA 別に比較します。同じアドレスを複数の NS 名が Glue に持つ場合も、NS 名ごとに比較します。タイムアウトや非権威応答は比較不能とし、その理由と、もう一方で確認できた不一致を別々に表示します。権威 NODATA・NXDOMAIN はレコードなしとして比較し、名前解決結果で権威応答を代用しません。
 - 親の権威サーバー間で委任 NS RRset を比較し、各サーバーの RRset と、不在・未応答をサーバー別に表示。委任の内容（NS 名と in-domain glue）が親サーバー間で異なる場合は、どの親サーバーが返した委任先にも問い合わせ、親サーバーごとの委任（NS 名と Glue）との照合結果を委任追跡ログに表示
@@ -60,6 +61,8 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 | `COLOCATED_DELEGATION` | 親子ゾーンが同じ権威サーバーで提供され、親側の委任情報を比較できない |
 | `COLOCATED_ZONE_CHECK` | 親子同居の探索で到達したサーバーに子ゾーンの NS・SOA を問い合わせた |
 | `COLOCATED_ZONE_INCOMPLETE` | 親子同居の到達済みサーバーで NS または SOA を判定できなかった。応答内容はログに表示する |
+| `ZONE_CANDIDATE_FOUND` | 親の委任などを根拠に検査対象の名前を選択した。正常な頂点の確認を意味しない |
+| `LAME_DELEGATION_CNAME` | 委任先が対象名の権威 CNAME を返し、同じ NS 応答に対象名の NS がなかった |
 | `LAME_DELEGATION_NOT_MATCH` | 親子間で NS 情報または IP アドレスが一致しない |
 | `GLUE_COMPARISON_INCOMPLETE` | A・AAAA の一部または全部で権威応答が得られず、確認できた Glue の差分もない。SOA の不一致が確認された場合はそちらを主ステータスにし、Glue の比較結果は別に表示する |
 | `LAME_DELEGATION_NO_APEX_NS` | 対象ゾーンの NS 問い合わせに権威応答はあったが Answer セクションは空だった（SOA の結果は別に表示） |
@@ -68,7 +71,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 | `LAME_DELEGATION_SOA_OWNER_MISMATCH` | SOA Owner が対象ゾーン名と一致しない。対象ゾーンの登録状態や存在そのものを判定するものではない |
 | `LAME_DELEGATION_SOA_MISMATCH` | 権威サーバー間で SOA 内容（シリアル番号と TTL を含む）が一致しない |
 | `SOA_COMPARISON_INCOMPLETE` | SOA データが不足しており、権威サーバー間で比較できない |
-| `LAME_DELEGATION_NO_AUTHORITY_NS` | 委任応答の AUTHORITY セクションに NS レコードがない |
+| `LAME_DELEGATION_NO_AUTHORITY_NS` | 委任応答の AUTHORITY セクションに NS レコードがない、または委任先の Answer セクションに対象名の NS がない |
 | `LAME_DELEGATION_NO_NS_IP_ADDRESS` | 委任先 NS の IP アドレスを取得できず、ゾーン頂点探索や委任追跡を続けられない。子の権威サーバーだけが返す NS 名のアドレスを取得できず、問い合わせできない場合も含む |
 | `LAME_DELEGATION_NON_PUBLIC_ADDRESS` | 委任先にグローバルユニキャストではないアドレスが含まれているため、問い合わせを行わない |
 | `LAME_DELEGATION_TIMEOUT` | 委任追跡の NS または SOA 問い合わせがタイムアウトした（詳細は下記）。別途実施する TCP 応答確認だけの失敗では、このステータスにならない |
@@ -90,8 +93,8 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 - 問い合わせ名に一致する委任 NS（Authority）または権威応答の頂点 NS（Answer）があれば、その NS を使って探索を続けます。委任先で CNAME が返った場合も、親の委任を使って検査を続けます。
 - NS が得られない場合、問い合わせ名と所有者が一致する権威 SOA を確認します。NS 応答に該当する SOA がなければ SOA を問い合わせ、その Answer に該当する権威 SOA があれば頂点の根拠にします。親からの委任が確認できない場合、親子の NS 比較はできません。参照先や上位ゾーンの SOA、非権威応答は頂点の根拠にしません。
 - 該当する NS・SOA がなくても、上位ゾーンを特定できていればその委任を検査します。中間ラベルの CNAME で探索を止めず、入力名まで調べます。これらの場合、CNAME は `CNAME_OBSERVED` として探索ログに記録します。CNAME の参照先は追跡せず、先頭ラベルを削る再試行も行いません。
-- CNAME の所有者名が探索中に確認したゾーン頂点と一致する場合は、頂点に必須の SOA・NS と CNAME は共存できないため（RFC 2181 §10.1）、警告を表示します。通常のホスト名の CNAME は探索ログにのみ表示します。
-- ゾーン頂点確定後の CNAME 追加照会の結果は、探索ログの NS 照会と同じ階層に表示します。NS 照会と CNAME 照会は別々の問い合わせのため、それぞれ失敗した場合は両方の結果を記録します。
+- 委任先が対象名自身の CNAME を権威応答した場合は、そのサーバーでは正常なゾーン頂点として成立していないことを表示します。頂点に必須の SOA・NS と CNAME は共存できません（RFC 2181 §10.1）。NS・SOA・CNAME のいずれの照会で得られた権威 CNAME も使用し、応答コードが NXDOMAIN の場合も観測を保持します。DNAME による合成 CNAME は除外します。通常のホスト名の CNAME は探索ログにのみ表示します。
+- 検査対象の選択後、CNAME を追加照会します。追加照会のエラーは探索ログの NS 照会と同じ階層に表示し、探索中の SOA 照会を含む別の問い合わせで権威 CNAME が確認できた場合はその所見も保持します。委任追跡でそのサーバーを再確認できなかった場合も、探索中の所見を表示します。
 - 探索を続ける根拠がない場合は `CNAME_FOUND` で終了します。入力名自身の CNAME で親ゾーンが確認できる場合、ブラウザーは従来どおり先頭ラベルを一つ削って一度だけ再調査します。CNAME の参照先を追跡する動作ではありません。
 - 再試行した場合、「検出された所見」に元の入力名で CNAME が見つかったことと、削除したラベル・再試行先を表示します。再試行結果を表示する場合、初回調査の各ログのステータスと詳細は「初回調査ログ」に別途表示し、通信エラーや委任先 NS の名前解決の失敗・詳細も確認できます。再試行が通信エラーなどで失敗した場合は初回結果と失敗理由を表示します。入力欄に表示される名前は元の入力名のままです。
 
@@ -216,7 +219,7 @@ Content-Type: application/json
 {"domain":"example.com"}
 ```
 
-成功時は、ゾーン頂点探索ログ `zoneApexLog`、委任追跡ログ `traceLog`、親サーバーごとの応答 `parentGlueInfos`、親サーバー間の委任 NS RRset 比較 `parentNsComparison`、子サーバー間の NS RRset 比較 `childNsComparison`、子サーバー間の SOA 比較 `childSoaComparison` を含む JSON を返します。親の委任にない子のみの NS は、`childNsComparison.childOnlyNs` と、各サーバーの `childOnly: true` で示します。
+成功時は、検査対象名とサーバー別の頂点確認 `apexAssessment`、ゾーン頂点探索ログ `zoneApexLog`、委任追跡ログ `traceLog`、親サーバーごとの応答 `parentGlueInfos`、親サーバー間の委任 NS RRset 比較 `parentNsComparison`、子サーバー間の NS RRset 比較 `childNsComparison`、子サーバー間の SOA 比較 `childSoaComparison` を含む JSON を返します。親の委任にない子のみの NS は、`childNsComparison.childOnlyNs` と、各サーバーの `childOnly: true` で示します。
 
 ```json
 {
@@ -226,10 +229,13 @@ Content-Type: application/json
   "parentNsComparison": null,
   "childNsComparison": null,
   "childSoaComparison": null,
+  "apexAssessment": null,
   "zoneApexLog": [],
   "traceLog": []
 }
 ```
+
+`apexAssessment` は検査対象を選べなかった場合は `null`、それ以外は `name`、根拠の `source`（`DELEGATION` または親子同居の `COLOCATED`）、`servers` を持ちます。親の委任が確認できても委任先に問い合わせられなかった場合は、委任された名前と空の `servers` を返します。各サーバーは `server`、`serverName`、`status` を持ち、子のみの NS なら `childOnly: true` も付きます。`status` は、対象名の権威 NS と必要な項目が揃った SOA があり、CNAME 追加照会に他ゾーンの SOA を含まない空の権威 Answer が返った `CONFIRMED`、対象名の権威 CNAME が観測された `CNAME`、それ以外の `UNCONFIRMED` です。`CNAME` には `cnameTarget` が付きます。`CONFIRMED` は取得した応答に基づく判定で、ゾーン全体が RFC に適合することの保証ではありません。
 
 ログの各項目に含まれる照合結果 `nsMatch`、`glueMatches` の各要素、`soaMatch` は、`success` と、画面表示に使う構造化フィールドで構成されます。画面は日本語・英語とも、これらのフィールドから表示文を組み立てます。
 
@@ -257,7 +263,7 @@ NS 名の解決で循環依存を観測した場合は、`nsAddressResolutions` 
 
 委任追跡ログでは、ほかの親サーバーの下で問い合わせ済みの委任先を、この親サーバーの委任との照合だけの項目として示し、`alreadyTracedUnder`（NS と SOA の応答を表示した親サーバーの `server`、`serverName`）を含めます。この項目の照合結果は `nsMatch` と `glueMatches` だけで、SOA の確認や子サーバー間の比較には含めません。
 
-ゾーン頂点探索ログ `zoneApexLog` の各項目には、そのとき調べていた名前 `qname` が含まれます（`ZONE_APEX_FOUND` では確定したゾーン頂点。探索全体のタイムアウトを示す `ZONE_APEX_LOOKUP_TIMEOUT` では `null`）。画面は、これを使って探索の流れを名前ごとにまとめます。CNAME を検出したログには、問い合わせ名（`qname`）とは別にレコード所有者 `cnameOwner` と参照先 `cnameTarget` も含まれます。自動再試行は `cnameOwner` が入力名と一致する場合に限ります。
+ゾーン頂点探索ログ `zoneApexLog` の各項目には、そのとき調べていた名前 `qname` が含まれます（`ZONE_CANDIDATE_FOUND` では検査対象の名前。探索全体のタイムアウトを示す `ZONE_APEX_LOOKUP_TIMEOUT` では `null`）。画面は、これを使って探索の流れを名前ごとにまとめます。CNAME を検出したログには、問い合わせ名（`qname`）とは別にレコード所有者 `cnameOwner` と参照先 `cnameTarget` も含まれます。自動再試行は `cnameOwner` が入力名と一致する場合に限ります。
 
 | HTTP ステータス | 発生条件 |
 | --- | --- |
