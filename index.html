@@ -1307,10 +1307,11 @@ function buildSummary(
     const maxDepthCount = logData.filter(item => item.status === 'LAME_DELEGATION_MAX_DEPTH').length;
     const cnameFound = logData.some(item => item.status === 'CNAME_FOUND');
     const delegatedCnameFound = logData.some(item => item.status === 'DELEGATED_CNAME_FOUND');
-    const apexCnames = findApexCnames(logData).filter(item =>
-        !apexAssessment || item.cnameOwner !== apexAssessment.name ||
-        apexAssessment.servers.some(server => server.server === item.serverIp && server.status === 'CNAME')
-    );
+    const apexCnames = findApexCnames(logData).filter(item => {
+        if (!apexAssessment || item.cnameOwner !== apexAssessment.name) return true;
+        const server = apexAssessment.servers.find(server => server.server === item.serverIp);
+        return !server || server.status === 'CNAME';
+    });
     for (const server of apexAssessment?.servers || []) {
         if (server.status === 'CNAME' && !apexCnames.some(item =>
             item.serverIp === server.server && item.cnameOwner === apexAssessment.name)) {

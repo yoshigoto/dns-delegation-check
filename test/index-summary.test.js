@@ -779,6 +779,67 @@ test('頂点を確認できない場合は正常と表示しない', () => {
     assert.match(elements.get('summary-panel').children[0].textContent, /頂点を確認できません/);
 });
 
+test('サーバー別の頂点確認がない権威 CNAME も探索の所見として表示する', async t => {
+    const observed = {
+        status: 'CNAME_OBSERVED', qname: 'example.com', cnameOwner: 'example.com',
+        cnameTarget: 'alias.example.net', server: 'ns.example.com', serverIp: '9.9.9.9',
+        authoritative: true,
+        detail: 'CNAME (example.com -> alias.example.net) を検出しました。参照先は追跡せず、探索を続けます。 (9.9.9.9)'
+    };
+    const logs = [
+        { status: 'FOLLOW_DELEGATION', qname: 'example.com' },
+        observed,
+        { status: 'ZONE_CANDIDATE_FOUND', qname: 'example.com' }
+    ];
+    for (const [label, servers] of [
+        ['確認対象のサーバーなし', []],
+        ['別のサーバーのみ確認', [{ server: '8.8.4.4', status: 'CONFIRMED' }]]
+    ]) {
+        await t.test(label, () => {
+            for (const [lang, heading, verdict] of [
+                ['ja', '検出された所見', '探索中に委任された名前の権威 CNAME'],
+                ['en', 'Findings', 'An authoritative CNAME was detected for a delegated name']
+            ]) {
+                const { context, elements } = loadPage(lang);
+                context.buildSummary(logs, false, null, null, [], null, {
+                    name: 'example.com', source: 'DELEGATION', servers
+                });
+                const text = getElementText(elements.get('summary-panel'));
+                assert.ok(text.includes(heading), lang);
+                assert.ok(text.includes(verdict), lang);
+                assert.ok(text.includes('example.com -> alias.example.net'), lang);
+            }
+        });
+    }
+
+    await t.test('非権威応答は所見に含めない', () => {
+        const { context, elements } = loadPage('ja');
+        context.buildSummary([logs[0], { ...observed, authoritative: false }, logs[2]],
+            false, null, null, [], null, { name: 'example.com', source: 'DELEGATION', servers: [] });
+        assert.doesNotMatch(getElementText(elements.get('summary-panel')), /alias\.example\.net/);
+    });
+
+    await t.test('委任追跡が循環しても所見を保持する', () => {
+        const { context, elements } = loadPage('ja');
+        context.buildSummary([...logs, {
+            status: 'LAME_DELEGATION_NO_ZONE', server: '9.9.9.9', detail: '追跡済みのサーバーです。'
+        }], false, null, null, [], null, { name: 'example.com', source: 'DELEGATION', servers: [] });
+        const text = getElementText(elements.get('summary-panel'));
+        assert.match(text, /検出された所見/);
+        assert.match(text, /example\.com -> alias\.example\.net/);
+        assert.match(text, /LAME_DELEGATION_NO_ZONE/);
+    });
+
+    await t.test('同じサーバーの確認結果があれば従来どおり判定する', () => {
+        const { context, elements } = loadPage('ja');
+        context.buildSummary(logs, false, null, null, [], null, {
+            name: 'example.com', source: 'DELEGATION',
+            servers: [{ server: '9.9.9.9', status: 'CONFIRMED' }]
+        });
+        assert.doesNotMatch(getElementText(elements.get('summary-panel')), /alias\.example\.net/);
+    });
+});
+
 test('委任先の CNAME 応答を SOA 欠落や単独の RFC 違反と断定しない', () => {
     const { context, elements } = loadPage('ja');
     context.buildSummary([
