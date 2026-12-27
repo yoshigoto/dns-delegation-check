@@ -93,7 +93,7 @@ test('DNSレコード確認は期待値との差と権威サーバー間の差�
     assert.equal(analysis.expectedComparisons[0].type, 'A');
     assert.equal(analysis.expectedComparisons[0].mismatchCount, 1);
     assert.deepEqual(Array.from(analysis.expectedComparisons[0].rows, row => row.state), ['match', 'mismatch']);
-    assert.ok(Array.from(analysis.priority, item => item.category).includes('DNSサーバーごとの違い'));
+    assert.ok(Array.from(analysis.priority, item => item.category).includes('権威DNSサーバーごとの違い'));
     assert.ok(Array.from(analysis.other, item => item.category).includes('ドメインの管理範囲'));
 });
 
@@ -125,7 +125,7 @@ test('CNAMEと他のRRsetの共存は同じ権威サーバーで観測した場�
     const expected = { A: [], AAAA: [], invalid: { A: [], AAAA: [] } };
 
     const splitConfig = analyzeRecords(recordCheck, expected);
-    assert.ok(splitConfig.priority.some(item => item.category === 'DNSサーバーごとの違い'));
+    assert.ok(splitConfig.priority.some(item => item.category === '権威DNSサーバーごとの違い'));
     assert.ok(!splitConfig.priority.some(item => item.category === 'DNSのルール'));
 
     recordCheck.servers[0] = {
@@ -179,8 +179,8 @@ test('期待値の不一致はレコード種別ごとのテーブルに集約�
     assert.equal(panels[0].children[0].textContent, 'A (IPv4)');
     assert.equal(panels[0].children[1].textContent, '変更後に設定したいアドレス: 203.0.113.10');
     assert.match(panels[0].children[2].textContent, /2 件で、指定した値と異なります/);
-    assert.equal(panels[0].children[3].children[0].children[0].children[0].children[0].textContent, 'DNSサーバー名 / 接続先IPアドレス');
-    assert.equal(panels[0].children[3].children[0].children[0].children[0].children[1].textContent, 'DNSサーバーの回答');
+    assert.equal(panels[0].children[3].children[0].children[0].children[0].children[0].textContent, '権威DNSサーバー名 / 接続先IPアドレス');
+    assert.equal(panels[0].children[3].children[0].children[0].children[0].children[1].textContent, '権威DNSサーバーの回答');
     const rows = panels[0].children[3].children[0].children[1].children;
     assert.equal(rows.length, 3);
     assert.equal(rows[0].children[0].textContent, 'ns1.example.com (192.0.2.1)');
@@ -215,7 +215,7 @@ test('期待値比較は接続先 IP ごとに判定し、権威サーバー名�
     const summary = elements.get('summary');
     const comparison = elements.get('expected-comparisons').children[0];
     const rows = comparison.children[3].children[0].children[1].children;
-    assert.match(summary.children[1].textContent, /確認した接続先IPアドレス: 6 件/);
+    assert.match(summary.children[1].textContent, /確認した権威DNSサーバーの接続先IPアドレス: 6 件/);
     assert.match(comparison.children[2].textContent, /確認した 6 件の接続先IPアドレスのうち 6 件で、指定した値と異なります/);
     assert.equal(rows.length, 6);
     assert.equal(rows[0].children[0].textContent, 'ns1.example.com (192.0.2.1)');
