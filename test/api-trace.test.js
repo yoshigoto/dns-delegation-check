@@ -25,7 +25,7 @@ function authoritative(answers) {
 function createDnsFixture({
     mismatch = false, colocated = false, cname = false, childRrsets = null,
     timeoutChildIPs = [], nonAuthoritativeChildIPs = [], childOnlyServers = [],
-    childSoaSerials = [], timeoutChildAaaa = false,
+    childSoaSerials = [], timeoutChildAaaa = false, recordAnswersByServer = {},
     colocatedNsResponse, colocatedSoaResponse, colocatedDsResponse
 } = {}) {
     const queries = [];
@@ -95,6 +95,10 @@ function createDnsFixture({
             [`${parentIP}|example.com|DS`, colocatedDsResponse ?? authoritative([{ type: 'DS', name: 'example.com', data: {} }])]
         ] : []),
         ...childResponses,
+        ...childServers.flatMap(server => ['A', 'AAAA'].map(type => [
+            `${server.ip}|example.com|${type}`,
+            authoritative(recordAnswersByServer[server.ip]?.[type] || [])
+        ])),
         ...childOnlyResponses
     ]);
 
@@ -165,6 +169,32 @@ async function requestTrace(baseUrl, domain = 'example.com') {
     }
     return body;
 }
+
+async function requestRecordCheck(baseUrl, domain = 'example.com', route = '/api/record-check') {
+    const response = await fetch(`${baseUrl}${route}`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'X-Forwarded-For': `192.0.2.${++traceClientId}`
+        },
+        body: JSON.stringify({ domain })
+    });
+    const body = await response.json();
+    return { response, body };
+}
+
+test('GET /dns-record-check/ は専用ページとその inline script 用 CSP を返す', async t => {
+    await withServer(t, {}, async baseUrl => {
+        const response = await fetch(`${baseUrl}/dns-record-check/`);
+        const html = await response.text();
+        const csp = response.headers.get('content-security-policy') || '';
+
+        assert.equal(response.status, 200);
+        assert.match(html, /<title>DNSレコード変更チェック<\/title>/);
+        assert.match(html, /id="expected-a"/);
+        assert.ok((csp.match(/sha256-/g) || []).length >= 2);
+    });
+});
 
 // 2 台の親サーバーが異なる委任を返す DNS の模擬応答。referrals は親サーバーごとの [NS 名, Glue] の一覧、
 // childAddresses は子の権威サーバーが返す NS 名ごとの A レコード。
@@ -308,6 +338,7 @@ test('POST /api/trace は正常な委任を HTTP 200 と所定の JSON で返す
             missingServers: [],
             unavailableServers: []
         });
+
         assert.deepEqual(body.childNsComparison, {
             status: 'SINGLE_SERVER',
             queriedServerCount: 1,
@@ -352,6 +383,35 @@ test('POST /api/trace は正常な委任を HTTP 200 と所定の JSON で返す
         const nextDependencies = fixture.resolutions[1].dependencies;
         assert.notEqual(nextDependencies.dnsResponseCache, dependencies.dnsResponseCache);
         assert.notEqual(nextDependencies.signal, dependencies.signal);
+    });
+});
+
+test('POST /api/record-check は入力名のレコードを各権威サーバーから取得する', async t => {
+    const fixture = createDnsFixture({
+        recordAnswersByServer: {
+            [childIP]: {
+                A: [{ type: 'A', name: 'example.com', data: '203.0.113.10', ttl: 300 }]
+            }
+        }
+    });
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const { response, body } = await requestRecordCheck(baseUrl, 'example.com', '/dns-record-check/api/record-check');
+
+        assert.equal(response.status, 200);
+        assert.equal(body.success, true);
+        assert.deepEqual(Object.keys(body).sort(), ['recordCheck', 'success']);
+        assert.equal(body.recordCheck.name, 'example.com');
+        assert.equal(body.recordCheck.zoneApex, 'example.com');
+        assert.deepEqual(body.recordCheck.queryTypes, ['A', 'AAAA', 'NS', 'SOA', 'CNAME']);
+        assert.deepEqual(body.recordCheck.servers.map(server => server.server), [childIP]);
+        assert.deepEqual(body.recordCheck.servers[0].records.find(record => record.type === 'A').answers, [
+            { type: 'A', name: 'example.com', data: '203.0.113.10', ttl: 300 }
+        ]);
+        assert.ok(fixture.queries.some(query =>
+            query.serverIP === childIP && query.name === 'example.com' && query.type === 'A'
+        ));
+        const apiResponse = await requestRecordCheck(baseUrl);
+        assert.deepEqual(apiResponse.body.recordCheck, body.recordCheck);
     });
 });
 
