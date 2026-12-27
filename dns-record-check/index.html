@@ -336,7 +336,7 @@
             <input id="expected-aaaa" type="text" placeholder="2001:db8::10" autocomplete="off">
             <p class="help">任意。期待値を入力してください。複数ある場合は、カンマまたは空白で区切ってください。</p>
         </div>
-        <button id="check-button" type="submit">DNS 設定を確認</button>
+        <button id="check-button" type="submit">調査を開始</button>
     </form>
 
     <div id="summary" class="summary" aria-live="polite"></div>
@@ -1010,7 +1010,7 @@ form.addEventListener('submit', async event => {
     } finally {
         clearTimeout(timeoutId);
         checkButton.disabled = false;
-        checkButton.textContent = 'DNS 設定を確認';
+        checkButton.textContent = '調査を開始';
     }
 });
 
