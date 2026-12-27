@@ -773,7 +773,7 @@ function appendFinding(list, finding) {
             const childOnly = group.childNs.filter(name => !parent.has(name));
             appendText(`確認した子サーバー: ${group.childServers.map(formatServerDestination).join(', ')}`);
             appendText(group.combinedParentDelegations
-                ? '比較した親の委任: 確認できた親の委任を合わせた情報'
+                ? '比較した親の委任: 取得できた親の委任 NS 名をまとめたもの'
                 : `比較した親サーバー: ${group.parentServers.map(formatServerDestination).join(', ') || '不明'}`);
             const list = document.createElement('ul');
             for (const [label, names] of [

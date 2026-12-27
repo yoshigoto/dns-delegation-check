@@ -430,7 +430,7 @@ test('親子 NS の不一致をゾーン頂点と比較元ごとの具体的な�
         '親のみにある: old.example.net',
         '子のみにある: new.example.net'
     ]);
-    assert.equal(details[5].textContent, '比較した親の委任: 確認できた親の委任を合わせた情報');
+    assert.equal(details[5].textContent, '比較した親の委任: 取得できた親の委任 NS 名をまとめたもの');
     assert.deepEqual(details[6].children.map(item => item.textContent), [
         '親と子の両方にある: ns1.example.com, new.example.net',
         '親のみにある: なし',
