@@ -179,7 +179,7 @@ test('期待値の不一致はレコード種別ごとのテーブルに集約�
     assert.equal(panels[0].children[0].textContent, 'A レコード');
     assert.equal(panels[0].children[1].textContent, '期待値: 203.0.113.10');
     assert.match(panels[0].children[2].textContent, /2 件で不一致/);
-    assert.equal(panels[0].children[3].children[0].children[0].children[0].children[0].textContent, '権威サーバー名 / 問い合わせ先 IP');
+    assert.equal(panels[0].children[3].children[0].children[0].children[0].children[0].textContent, '権威サーバー名 / 問い合わせ先 IP アドレス');
     assert.equal(panels[0].children[3].children[0].children[0].children[0].children[1].textContent, '得られた回答');
     const rows = panels[0].children[3].children[0].children[1].children;
     assert.equal(rows.length, 3);
