@@ -22,13 +22,16 @@ function createElement() {
         appendChild(child) {
             this.children.push(child);
         },
+        requestSubmit() {
+            this.submitPromise = this.listeners.submit({ preventDefault() {} });
+        },
         replaceChildren(...children) {
             this.children = children;
         }
     };
 }
 
-function loadAnalysis(fetchImpl = async () => {}) {
+function loadAnalysis(fetchImpl = async () => {}, search = '') {
     const elements = new Map();
     const context = {
         URL,
@@ -48,7 +51,7 @@ function loadAnalysis(fetchImpl = async () => {}) {
         },
         fetch: fetchImpl,
         setTimeout,
-        window: { location: { search: '' } }
+        window: { location: { search } }
     };
     const html = fs.readFileSync(new URL('../dns-record-check/index.html', import.meta.url), 'utf8');
     const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
@@ -59,6 +62,28 @@ function loadAnalysis(fetchImpl = async () => {}) {
         elements
     };
 }
+
+test('URLの a と aaaa パラメーターを変更後のアドレスとして使う', async () => {
+    const recordCheck = {
+        name: 'example.com',
+        zoneApex: 'example.com',
+        queryTypes: ['A', 'AAAA'],
+        queriedServerCount: 0,
+        incomplete: false,
+        servers: []
+    };
+    const { elements } = loadAnalysis(async () => ({
+        ok: true,
+        json: async () => ({ success: true, recordCheck })
+    }), '?domain=example.com&a=203.0.113.10,198.51.100.5&aaaa=2001:db8::10,2001:db8::20');
+
+    await elements.get('record-check-form').submitPromise;
+
+    const comparisons = elements.get('expected-comparisons').children;
+    assert.equal(comparisons.length, 2);
+    assert.equal(comparisons[0].children[1].textContent, '変更後に設定したいアドレス: 198.51.100.5, 203.0.113.10');
+    assert.equal(comparisons[1].children[1].textContent, '変更後に設定したいアドレス: 2001:db8::10, 2001:db8::20');
+});
 
 test('DNSレコード確認は期待値との差と権威サーバー間の差を優先所見にする', () => {
     const { analyzeRecords } = loadAnalysis();
