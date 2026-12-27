@@ -227,14 +227,14 @@ test('空の DNS 応答はステータスを保持し、NODATA と DNS エラー
     const { renderRecordCheck, elements } = loadAnalysis();
     const types = ['A', 'AAAA', 'NS', 'SOA', 'CNAME'];
     const statuses = {
-        A: { status: 'NO_DATA', rcode: 'NOERROR', authoritative: true, message: 'この種類のレコードはありません' },
+        A: { status: 'NO_DATA', rcode: 'NOERROR', authoritative: true },
         AAAA: {
             status: 'SERVFAIL', rcode: 'SERVFAIL', authoritative: true,
-            detail: '再帰処理に失敗しました', message: '再帰処理に失敗しました'
+            detail: '再帰処理に失敗しました'
         },
-        NS: { status: 'NXDOMAIN', rcode: 'NXDOMAIN', authoritative: true, message: '入力した名前が見つかりません (NXDOMAIN)' },
-        SOA: { status: 'TIMEOUT', rcode: null, authoritative: false, detail: '応答なし', message: '応答なし' },
-        CNAME: { status: 'NON_AUTHORITATIVE', rcode: 'NOERROR', authoritative: false, message: '設定元DNSサーバーからの回答か確認できません (NON_AUTHORITATIVE)' }
+        NS: { status: 'NXDOMAIN', rcode: 'NXDOMAIN', authoritative: true },
+        SOA: { status: 'TIMEOUT', rcode: null, authoritative: false, detail: '応答なし' },
+        CNAME: { status: 'NON_AUTHORITATIVE', rcode: 'NOERROR', authoritative: false }
     };
     renderRecordCheck({
         name: 'www.example.com',
@@ -255,10 +255,16 @@ test('空の DNS 応答はステータスを保持し、NODATA と DNS エラー
     for (const [index, type] of types.entries()) {
         const valueCell = rows[index].children[1];
         assert.match(valueCell.children[0].textContent, new RegExp(statuses[type].status));
-        assert.equal(valueCell.children[1].textContent, statuses[type].message);
+        if (statuses[type].detail) {
+            assert.equal(valueCell.children[1].textContent, statuses[type].detail);
+        } else {
+            assert.equal(valueCell.children.length, 1);
+        }
     }
+    assert.match(rows[0].children[1].children[0].textContent, /この種類のレコードはありません/);
+    assert.match(rows[2].children[1].children[0].textContent, /入力した名前が見つかりません/);
+    assert.equal(rows[0].children[1].children.length, 1);
     assert.match(rows[1].children[1].children[0].textContent, /SERVFAIL/);
-    assert.notEqual(rows[1].children[1].children[1].textContent, '該当レコードなし');
 });
 
 test('不正な期待 IP アドレスがあれば DNS 問い合わせを開始せず、成功表示を残さない', async () => {

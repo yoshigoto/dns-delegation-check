@@ -821,14 +821,10 @@ function renderRecordCheck(recordCheck, expected) {
                     value.textContent = `${formatRecordType(record.type)} ${record.name} → ${formatRecordData(record)}${record.ttl === undefined ? '' : ` (TTL: ${record.ttl}秒)`}`;
                     valueCell.appendChild(value);
                 }
-            } else {
+            } else if (result.detail) {
                 const empty = document.createElement('span');
                 empty.className = 'empty';
-                empty.textContent = result.authoritative && result.status === 'NXDOMAIN'
-                    ? '入力した名前が見つかりません (NXDOMAIN)'
-                    : result.authoritative && result.status === 'NO_DATA'
-                        ? 'この種類のレコードはありません'
-                        : result.detail || formatRecordStatus(result.status);
+                empty.textContent = result.detail;
                 valueCell.appendChild(empty);
             }
             row.append(typeCell, valueCell);
