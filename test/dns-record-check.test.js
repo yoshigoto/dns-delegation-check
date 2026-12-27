@@ -152,6 +152,30 @@ test('DNSレコード確認は期待値との差と権威サーバー間の差�
     assert.doesNotMatch(zoneApexNotice.detail, /該当レコードなし/);
 });
 
+test('確認不足は優先所見だけに表示し、その他の確認結果に重複させない', () => {
+    const { analyzeRecords } = loadAnalysis();
+    const analysis = analyzeRecords({
+        name: 'example.com',
+        zoneApex: 'example.com',
+        queryTypes: ['A'],
+        queriedServerCount: 1,
+        incomplete: true,
+        servers: [{
+            server: '192.0.2.1',
+            serverName: 'ns.example.com',
+            records: [{
+                type: 'A',
+                status: 'TIMEOUT',
+                authoritative: false,
+                answers: []
+            }]
+        }]
+    }, { A: [], AAAA: [], invalid: { A: [], AAAA: [] } });
+
+    assert.equal(analysis.priority.filter(item => item.category === '確認不足').length, 1);
+    assert.ok(!analysis.other.some(item => item.category === '確認範囲'));
+});
+
 test('CNAMEと他のRRsetの共存は同じ権威サーバーで観測した場合だけ警告する', () => {
     const { analyzeRecords } = loadAnalysis();
     const makeServer = (server, address, cname) => ({

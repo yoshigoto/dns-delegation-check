@@ -685,19 +685,6 @@ function analyzeRecords(recordCheck, expected) {
             detail: invalidExpected.map(item => `${item.type === 'A' ? 'IPv4' : 'IPv6'}アドレス: ${item.value}`).join(', ')
         });
     }
-    if (recordCheck?.incomplete || servers.length === 0 ||
-        servers.some(server => server.records.some(record => !record.authoritative))) {
-        other.push({
-            severity: 'notice',
-            category: '確認範囲',
-            title: '一部の応答を確認できていません',
-            detail: servers.length === 0
-                ? (recordCheck.unavailableServers || []).length > 0
-                    ? `確認できなかった接続先: ${recordCheck.unavailableServers.map(server => `${formatServerDestination(server)}: ${formatUnavailableReason(server.reason)}`).join(', ')}`
-                    : '入力した名前を管理する権威 DNS サーバーを特定できなかったか、接続先を確認できませんでした。'
-                    : '詳しい状況は、権威 DNS サーバーごとの一覧をご確認ください。'
-        });
-    }
     if (recordCheck?.zoneApex && recordCheck.zoneApex !== recordCheck.name) {
         other.push({
             severity: 'notice',
