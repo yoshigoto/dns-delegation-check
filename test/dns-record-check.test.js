@@ -322,12 +322,8 @@ test('親子 NS の不一致をその他の確認結果に表示し、委任チ�
         '[親子間の NS 名の不一致] 委任元 (親) と委任先 (子) とで情報が一致していません。'
     );
     assert.equal(finding.children[1].textContent, '192.0.2.1 (ns1.example.com), 192.0.2.2 (ns2.example.com)');
-    assert.equal(elements.get('delegation-check-link').hidden, false);
-    assert.equal(elements.get('delegation-check-link-anchor').textContent, '詳しい情報はこのチェッカーで調べてください');
-    assert.equal(
-        elements.get('delegation-check-link-anchor').href,
-        '/dns-delegation-check/?domain=example.com'
-    );
+    assert.equal(finding.children[2].textContent, '詳しい情報はこのチェッカーで調べてください');
+    assert.equal(finding.children[2].href, '/dns-delegation-check/?domain=example.com');
 });
 
 test('期待値比較は接続先 IP ごとに判定し、権威サーバー名と IP を併記する', () => {
