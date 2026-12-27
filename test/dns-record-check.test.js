@@ -31,7 +31,7 @@ function createElement() {
     };
 }
 
-function loadAnalysis(fetchImpl = async () => {}, search = '') {
+function loadAnalysis(fetchImpl = async () => {}, search = '', savedDomain = '') {
     const elements = new Map();
     const context = {
         URL,
@@ -46,7 +46,7 @@ function loadAnalysis(fetchImpl = async () => {}, search = '') {
             }
         },
         localStorage: {
-            getItem() { return null; },
+            getItem() { return savedDomain || null; },
             setItem() {}
         },
         fetch: fetchImpl,
@@ -83,6 +83,33 @@ test('URLの a と aaaa パラメーターを変更後のアドレスとして�
     assert.equal(comparisons.length, 2);
     assert.equal(comparisons[0].children[1].textContent, '変更後に設定したいアドレス: 198.51.100.5, 203.0.113.10');
     assert.equal(comparisons[1].children[1].textContent, '変更後に設定したいアドレス: 2001:db8::10, 2001:db8::20');
+});
+
+test('空の domain URL パラメーターは保存済みドメインを自動検査しない', async () => {
+    let fetchCalls = 0;
+    const { elements } = loadAnalysis(async () => {
+        fetchCalls++;
+        return { ok: true, json: async () => ({ success: true }) };
+    }, '?domain=', 'saved.example.com');
+
+    await elements.get('record-check-form').submitPromise;
+
+    assert.equal(elements.get('domain').value || '', '');
+    assert.equal(fetchCalls, 0);
+    assert.match(elements.get('error-message').textContent, /有効なホスト名/);
+});
+
+test('URLの A パラメーターで曖昧なゼロ埋め IPv4 アドレスを拒否する', async () => {
+    let fetchCalls = 0;
+    const { elements } = loadAnalysis(async () => {
+        fetchCalls++;
+        return { ok: true, json: async () => ({ success: true }) };
+    }, '?domain=example.com&a=001.002.003.004');
+
+    await elements.get('record-check-form').submitPromise;
+
+    assert.equal(fetchCalls, 0);
+    assert.match(elements.get('error-message').textContent, /001\.002\.003\.004/);
 });
 
 test('DNSレコード確認は期待値との差と権威サーバー間の差を優先所見にする', () => {
@@ -302,13 +329,14 @@ test('不正な期待 IP アドレスがあれば DNS 問い合わせを開始�
         return { ok: true, json: async () => ({ success: true }) };
     });
     elements.get('domain').value = 'example.com';
-    elements.get('expected-a').value = '203.0.113.10, 203.0.113.999';
+    elements.get('expected-a').value = '203.0.113.10, 203.0.113.999, 001.002.003.004';
     elements.get('summary').classList.add('visible');
 
     await elements.get('record-check-form').listeners.submit({ preventDefault() {} });
 
     assert.equal(fetchCalls, 0);
     assert.match(elements.get('error-message').textContent, /IPv4アドレス: 203\.0\.113\.999/);
+    assert.match(elements.get('error-message').textContent, /IPv4アドレス: 001\.002\.003\.004/);
     assert.equal(elements.get('summary').classList.contains('visible'), false);
 
     renderRecordCheck({

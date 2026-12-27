@@ -383,7 +383,7 @@ function normalizeAddress(value, type) {
     if (!candidate) return '';
     if (type === 'A') {
         const parts = candidate.split('.');
-        if (parts.length !== 4 || parts.some(part => !/^\d{1,3}$/.test(part) || Number(part) > 255)) return '';
+        if (parts.length !== 4 || parts.some(part => !/^(?:0|[1-9]\d{0,2})$/.test(part) || Number(part) > 255)) return '';
         return parts.map(Number).join('.');
     }
     if (!candidate.includes(':')) return '';
@@ -906,11 +906,15 @@ form.addEventListener('submit', async event => {
 const searchParams = new URLSearchParams(window.location.search);
 if (searchParams.has('a')) expectedAInput.value = searchParams.get('a');
 if (searchParams.has('aaaa')) expectedAaaaInput.value = searchParams.get('aaaa');
-const initialDomain = searchParams.get('domain') ||
-    localStorage.getItem('dns-record-check-domain') || '';
+const hasDomainParam = searchParams.has('domain');
+const initialDomain = hasDomainParam
+    ? searchParams.get('domain')
+    : localStorage.getItem('dns-record-check-domain') || '';
 if (initialDomain) {
     domainInput.value = initialDomain;
-    if (searchParams.has('domain')) form.requestSubmit();
+}
+if (hasDomainParam) {
+    form.requestSubmit();
 }
 </script>
 </body>

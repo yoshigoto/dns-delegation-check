@@ -55,6 +55,7 @@ function loadPageWithSearch(search = '', fetchImpl, savedDomain = '') {
     const summaryPanel = createElement();
     const resultContainer = createElement();
     const localStorageValues = new Map();
+    const alerts = [];
     if (savedDomain) localStorageValues.set('dns-delegation-check-domain', savedDomain);
     const context = {
         URL,
@@ -78,7 +79,9 @@ function loadPageWithSearch(search = '', fetchImpl, savedDomain = '') {
             })
         })),
         window: { location: { search } },
-        alert() {},
+        alert(message) {
+            alerts.push(message);
+        },
         document: {
             createElement,
             getElementById(id) {
@@ -97,6 +100,7 @@ function loadPageWithSearch(search = '', fetchImpl, savedDomain = '') {
         domainInput,
         summaryPanel,
         resultContainer,
+        alerts,
         localStorageValues,
         startTrace: context.startTrace,
         normalizeUserDomain: context.normalizeUserDomain,
@@ -1587,6 +1591,18 @@ test('domain クエリがあると自動で解析を開始する', async () => {
 
     await fetchPromise;
     assert.equal(fetchCalled, true);
+});
+
+test('不正な domain クエリは通知し、保存済みドメインを検査しない', async () => {
+    let fetchCalled = false;
+    const { domainInput, alerts } = loadPageWithSearch('?domain=invalid%20name', async () => {
+        fetchCalled = true;
+        return { json: async () => ({ success: true, zoneApexLog: [], traceLog: [] }) };
+    }, 'saved.example.com');
+
+    assert.equal(domainInput.value, 'invalid name');
+    assert.equal(alerts.length, 1);
+    assert.equal(fetchCalled, false);
 });
 
 test('domain クエリがなければ localStorage のドメインを復元し、解析時に保存する', async () => {

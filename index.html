@@ -660,9 +660,11 @@ const savedDomainName = hasDomainNameParam
 if (hasDomainNameParam) {
     const normalizedInitialDomainName = normalizeUserDomain(initialDomainName);
     if (normalizedInitialDomainName) {
-        document.getElementById('domain').value = normalizedInitialDomainName;
-        startTrace();
+        domainNameInput.value = normalizedInitialDomainName;
+    } else {
+        domainNameInput.value = initialDomainName || '';
     }
+    startTrace();
 } else if (savedDomainName) {
     document.getElementById('domain').value = savedDomainName;
 }
