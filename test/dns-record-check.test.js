@@ -300,20 +300,11 @@ test('親子 NS の不一致をその他の確認結果に表示し、委任チ�
         queriedServerCount: 1,
         incomplete: false,
         servers: [],
-        parentChildNsMismatches: [
-            {
-                server: '192.0.2.1',
-                serverName: 'ns1.example.com',
-                status: 'LAME_DELEGATION_NOT_MATCH',
-                detail: '委任元 (親) と委任先 (子) とで情報が一致していません。'
-            },
-            {
-                server: '192.0.2.2',
-                serverName: 'ns2.example.com',
-                status: 'LAME_DELEGATION_NOT_MATCH',
-                detail: '委任元 (親) と委任先 (子) とで情報が一致していません。'
-            }
-        ]
+        parentChildNsComparison: {
+            checkedServerCount: 2,
+            matchingServerCount: 0,
+            mismatchingServerCount: 2
+        }
     }, { A: [], AAAA: [], invalid: { A: [], AAAA: [] } });
 
     const finding = elements.get('other-findings').children[0];
@@ -321,9 +312,9 @@ test('親子 NS の不一致をその他の確認結果に表示し、委任チ�
         finding.children[0].textContent,
         '[親子間の NS 名の不一致] 委任元 (親) と委任先 (子) とで情報が一致していません。'
     );
-    assert.equal(finding.children[1].textContent, '192.0.2.1 (ns1.example.com), 192.0.2.2 (ns2.example.com)');
-    assert.equal(finding.children[2].textContent, '詳しい情報はこのチェッカーで調べてください');
-    assert.equal(finding.children[2].href, '/dns-delegation-check/?domain=example.com');
+    assert.equal(finding.children.length, 2);
+    assert.equal(finding.children[1].textContent, '詳しい情報はこのチェッカーで調べてください');
+    assert.equal(finding.children[1].href, '/dns-delegation-check/?domain=example.com');
 });
 
 test('期待値比較は接続先 IP ごとに判定し、権威サーバー名と IP を併記する', () => {

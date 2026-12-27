@@ -436,12 +436,6 @@ test('POST /api/record-check は親の委任 NS と子の権威 NS の不一致�
             matchingServerCount: 0,
             mismatchingServerCount: 1
         });
-        assert.deepEqual(body.recordCheck.parentChildNsMismatches, [{
-            server: childIP,
-            serverName: 'ns.example.com',
-            status: 'LAME_DELEGATION_NOT_MATCH',
-            detail: '委任元 (親) と委任先 (子) とで情報が一致していません。'
-        }]);
     });
 });
 
