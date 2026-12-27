@@ -154,6 +154,60 @@
             margin-bottom: 3px;
             color: #263746;
         }
+        .expected-comparison {
+            margin: 10px 0;
+            padding: 12px;
+            border: 1px solid #dfeaf7;
+            border-left: 5px solid #dc3545;
+            border-radius: 6px;
+            background: #fff8f8;
+        }
+        .expected-comparison.notice {
+            border-left-color: #e0a800;
+            background: #fffcf2;
+        }
+        .expected-comparison h3 {
+            margin: 0 0 5px;
+            color: #263746;
+            font-size: 1rem;
+        }
+        .expected-comparison p {
+            margin: 4px 0 8px;
+            line-height: 1.5;
+        }
+        .expected-table-scroll {
+            overflow-x: auto;
+        }
+        .expected-table {
+            width: 100%;
+            min-width: 420px;
+            border-collapse: collapse;
+            background: white;
+            font-size: 0.88rem;
+        }
+        .expected-table th, .expected-table td {
+            padding: 8px 10px;
+            border: 1px solid #e2e8f0;
+            text-align: left;
+            vertical-align: top;
+            overflow-wrap: anywhere;
+        }
+        .expected-table th {
+            background: #eef6ff;
+            color: #34495e;
+        }
+        .expected-table tr.mismatch td:last-child {
+            color: #b42318;
+            font-weight: bold;
+        }
+        .expected-table tr.match td:last-child {
+            color: #1f7a1f;
+            font-weight: bold;
+        }
+        .expected-table tr.unconfirmed td:last-child {
+            color: #856404;
+            font-weight: bold;
+        }
         .server-card {
             margin: 12px 0;
             border: 1px solid #dfeaf7;
@@ -270,6 +324,7 @@
     <div id="summary" class="summary" aria-live="polite"></div>
     <section id="priority-section" class="result-section" hidden>
         <h2>優先して確認する項目</h2>
+        <div id="expected-comparisons"></div>
         <ul id="priority-findings" class="finding-list"></ul>
     </section>
     <section id="record-section" class="result-section" hidden>
@@ -381,6 +436,7 @@ function recordSignature(records) {
 function analyzeRecords(recordCheck, expected) {
     const priority = [];
     const other = [];
+    const expectedComparisons = [];
     const servers = recordCheck?.servers || [];
     const authoritativeServers = servers.filter(server =>
         server.records.some(isUsableAuthoritativeResult)
@@ -412,33 +468,64 @@ function analyzeRecords(recordCheck, expected) {
     for (const type of ['A', 'AAAA']) {
         const wanted = expected[type] || [];
         if (wanted.length === 0) continue;
-        const notConfirmed = [];
+        const rows = [];
+        let mismatchCount = 0;
+        let checkedCount = 0;
         for (const server of servers) {
             const result = server.records.find(record => record.type === type);
             if (!isUsableAuthoritativeResult(result)) {
-                notConfirmed.push(server.serverName || server.server);
+                rows.push({
+                    server: server.serverName || server.server,
+                    answer: result?.answers
+                        ?.filter(record => record.type === type &&
+                            String(record.name).toLowerCase().replace(/\.$/, '') === recordCheck.name)
+                        .map(record => normalizeAddress(record.data, type))
+                        .filter(Boolean).join(', ') || '未取得',
+                    result: `確認不能 (${result?.status || '未取得'})`,
+                    state: 'unconfirmed'
+                });
                 continue;
             }
+            checkedCount++;
             const values = [...new Set(result.answers
                 .filter(record => record.type === type &&
                     String(record.name).toLowerCase().replace(/\.$/, '') === recordCheck.name)
                 .map(record => normalizeAddress(record.data, type))
                 .filter(Boolean))].sort();
-            if (JSON.stringify(values) !== JSON.stringify(wanted)) {
-                priority.push({
-                    severity: 'warning',
-                    category: '期待値と現在の回答',
-                    title: `${type} レコードが期待値と一致しません`,
-                    detail: `${server.serverName || server.server}: 期待値 [${wanted.join(', ')}]、入力名自身の回答 [${values.join(', ') || 'なし'}]`
-                });
-            }
+            const matches = JSON.stringify(values) === JSON.stringify(wanted);
+            if (!matches) mismatchCount++;
+            rows.push({
+                server: server.serverName || server.server,
+                answer: values.join(', ') || 'なし',
+                result: matches ? '一致' : '不一致',
+                state: matches ? 'match' : 'mismatch'
+            });
         }
-        if (notConfirmed.length > 0) {
-            priority.push({
-                severity: 'notice',
-                category: '確認不足',
-                title: `${type} の応答を確認できない権威サーバーがあります`,
-                detail: notConfirmed.join(', ')
+        for (const server of recordCheck?.unavailableServers || []) {
+            rows.push({
+                server: server.serverName || server.server,
+                answer: '未取得',
+                result: `確認不能 (${server.reason})`,
+                state: 'unconfirmed'
+            });
+        }
+        if (rows.length === 0) {
+            rows.push({
+                server: '-',
+                answer: '未取得',
+                result: '確認不能 (権威サーバーを特定できません)',
+                state: 'unconfirmed'
+            });
+        }
+        const unconfirmedCount = rows.filter(row => row.state === 'unconfirmed').length;
+        if (mismatchCount > 0 || unconfirmedCount > 0) {
+            expectedComparisons.push({
+                type,
+                wanted,
+                rows,
+                mismatchCount,
+                checkedCount,
+                unconfirmedCount
             });
         }
     }
@@ -546,7 +633,7 @@ function analyzeRecords(recordCheck, expected) {
             detail: '現在の権威DNSの値は表示しますが、引っ越し先の値かどうかは判定しません。'
         });
     }
-    return { priority, other };
+    return { priority, expectedComparisons, other };
 }
 
 function appendFinding(list, finding) {
@@ -575,11 +662,12 @@ function formatRecordData(record) {
 
 function renderRecordCheck(recordCheck, expected) {
     const analysis = analyzeRecords(recordCheck, expected);
+    const hasExpectedMismatch = analysis.expectedComparisons.some(comparison => comparison.mismatchCount > 0);
     const summaryTitle = document.createElement('p');
-    summaryTitle.className = `verdict ${analysis.priority.some(item => item.severity === 'warning') ? 'warning'
+    summaryTitle.className = `verdict ${hasExpectedMismatch || analysis.priority.some(item => item.severity === 'warning') ? 'warning'
         : analysis.priority.length > 0 ? 'info'
             : expected.A.length > 0 || expected.AAAA.length > 0 ? 'success' : 'info'}`;
-    summaryTitle.textContent = analysis.priority.some(item => item.severity === 'warning')
+    summaryTitle.textContent = hasExpectedMismatch || analysis.priority.some(item => item.severity === 'warning')
         ? '確認・対応が必要な差異があります'
         : analysis.priority.length > 0
             ? '権威DNSの応答を十分に確認できませんでした'
@@ -594,10 +682,53 @@ function renderRecordCheck(recordCheck, expected) {
     summary.classList.add('visible');
 
     const prioritySection = document.getElementById('priority-section');
+    const expectedComparisons = document.getElementById('expected-comparisons');
+    expectedComparisons.replaceChildren();
+    for (const comparison of analysis.expectedComparisons) {
+        const panel = document.createElement('article');
+        panel.className = `expected-comparison ${comparison.mismatchCount > 0 ? 'warning' : 'notice'}`;
+        const heading = document.createElement('h3');
+        heading.textContent = `${comparison.type} レコード`;
+        const expectedText = document.createElement('p');
+        expectedText.textContent = `期待値: ${comparison.wanted.join(', ')}`;
+        const resultText = document.createElement('p');
+        resultText.textContent = comparison.mismatchCount > 0
+            ? `${comparison.checkedCount} 台の権威サーバーのうち ${comparison.mismatchCount} 台で不一致です。`
+            : `期待値を確認できた ${comparison.checkedCount} 台では一致しましたが、${comparison.unconfirmedCount} 件は確認できませんでした。`;
+        const wrapper = document.createElement('div');
+        wrapper.className = 'expected-table-scroll';
+        const table = document.createElement('table');
+        table.className = 'expected-table';
+        const head = document.createElement('thead');
+        const headerRow = document.createElement('tr');
+        for (const label of ['権威サーバー', '入力名自身の回答', '判定']) {
+            const th = document.createElement('th');
+            th.scope = 'col';
+            th.textContent = label;
+            headerRow.appendChild(th);
+        }
+        head.appendChild(headerRow);
+        const body = document.createElement('tbody');
+        for (const rowData of comparison.rows) {
+            const row = document.createElement('tr');
+            row.className = rowData.state;
+            for (const value of [rowData.server, rowData.answer, rowData.result]) {
+                const cell = document.createElement('td');
+                cell.textContent = value;
+                row.appendChild(cell);
+            }
+            body.appendChild(row);
+        }
+        table.append(head, body);
+        wrapper.appendChild(table);
+        panel.append(heading, expectedText, resultText, wrapper);
+        expectedComparisons.appendChild(panel);
+    }
     const priorityList = document.getElementById('priority-findings');
     priorityList.replaceChildren();
     analysis.priority.forEach(finding => appendFinding(priorityList, finding));
-    prioritySection.hidden = analysis.priority.length === 0;
+    priorityList.hidden = analysis.priority.length === 0;
+    prioritySection.hidden = analysis.priority.length === 0 && analysis.expectedComparisons.length === 0;
 
     const serverResults = document.getElementById('server-results');
     serverResults.replaceChildren();
