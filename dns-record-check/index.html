@@ -153,6 +153,9 @@
             border-left-color: #e0a800;
             background: #fffbeb;
         }
+        .delegation-help {
+            margin: 12px 0 0;
+        }
         .finding strong {
             display: block;
             margin-bottom: 3px;
@@ -339,6 +342,9 @@
     <section id="other-section" class="result-section" hidden>
         <h2>その他の確認結果</h2>
         <ul id="other-findings" class="finding-list"></ul>
+        <p id="delegation-check-link" class="delegation-help" hidden>
+            <a id="delegation-check-link-anchor" href="/dns-delegation-check/">詳しい情報はこのチェッカーで調べてください</a>
+        </p>
     </section>
     <div id="error-message" role="alert"></div>
     <details>
@@ -537,6 +543,17 @@ function analyzeRecords(recordCheck, expected) {
             title: '一部の権威 DNS サーバーから回答を確認できませんでした',
             detail: [...unavailable, ...failedQueries].join('; ') ||
                 '詳しい状況は、下の権威 DNS サーバーごとの一覧をご確認ください。'
+        });
+    }
+
+    for (const mismatch of recordCheck?.parentChildNsMismatches || []) {
+        other.push({
+            severity: 'warning',
+            category: mismatch.status || 'LAME_DELEGATION_NOT_MATCH',
+            title: mismatch.serverName && mismatch.serverName !== mismatch.server
+                ? `${mismatch.server} (${mismatch.serverName})`
+                : mismatch.server,
+            detail: mismatch.detail || '委任元 (親) と委任先 (子) とで情報が一致していません。'
         });
     }
 
@@ -866,7 +883,15 @@ function renderRecordCheck(recordCheck, expected) {
     const otherList = document.getElementById('other-findings');
     otherList.replaceChildren();
     analysis.other.forEach(finding => appendFinding(otherList, finding));
-    document.getElementById('other-section').hidden = analysis.other.length === 0;
+    const hasNsMismatches = (recordCheck.parentChildNsMismatches || []).length > 0;
+    const otherSection = document.getElementById('other-section');
+    otherSection.hidden = analysis.other.length === 0 && !hasNsMismatches;
+    const delegationCheckLink = document.getElementById('delegation-check-link');
+    const delegationCheckLinkAnchor = document.getElementById('delegation-check-link-anchor');
+    delegationCheckLink.hidden = !hasNsMismatches;
+    delegationCheckLinkAnchor.href =
+        `/dns-delegation-check/?domain=${encodeURIComponent(recordCheck.zoneApex || recordCheck.name)}`;
+    delegationCheckLinkAnchor.textContent = '詳しい情報はこのチェッカーで調べてください';
 }
 
 form.addEventListener('submit', async event => {

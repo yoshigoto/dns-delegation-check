@@ -1941,6 +1941,14 @@ async function handleTrace(req, res, dnsDependencies, includeRecords = false) {
             recordCheck.parentDelegationUnavailable = zoneApexInfo.parentDelegationUnavailable === true;
             recordCheck.parentNsComparison = zoneApexInfo.parentNsComparison || null;
             recordCheck.parentChildNsComparison = summarizeParentChildNsMatches(traceLog);
+            recordCheck.parentChildNsMismatches = traceLog
+                .filter(log => log.nsMatch?.success === false)
+                .map(log => ({
+                    server: log.server,
+                    serverName: log.serverName || '',
+                    status: log.status,
+                    detail: log.detail
+                }));
         }
         if (traceDependencies.queryBudget.exhausted) {
             traceLog.push({
