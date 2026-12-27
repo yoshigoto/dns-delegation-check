@@ -407,6 +407,7 @@ test('POST /api/record-check は入力名のレコードを各権威サーバー
         assert.equal(body.recordCheck.zoneApex, 'example.com');
         assert.equal(body.recordCheck.parentDelegationUnavailable, false);
         assert.equal(body.recordCheck.parentNsComparison.status, 'SINGLE_SERVER');
+        assert.deepEqual(body.recordCheck.parentNsComparison.groups[0].nsNames, ['ns.example.com']);
         assert.deepEqual(body.recordCheck.parentChildNsComparison, {
             checkedServerCount: 1,
             matchingServerCount: 1,

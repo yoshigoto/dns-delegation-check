@@ -315,6 +315,61 @@ test('サマリーに親の委任 NS と子の権威 NS の比較結果を表示
     );
 });
 
+test('各サーバーの NS 回答の下にゾーン頂点の親の委任 NS を表示する', () => {
+    const { renderRecordCheck, elements } = loadAnalysis();
+    const recordCheck = {
+        name: 'www.example.com',
+        zoneApex: 'example.com',
+        queryTypes: ['NS'],
+        queriedServerCount: 2,
+        incomplete: false,
+        servers: ['192.0.2.1', '192.0.2.2'].map(server => ({
+            server,
+            records: [{ type: 'NS', status: 'NO_DATA', rcode: 'NOERROR', authoritative: true, answers: [] }]
+        })),
+        parentNsComparison: {
+            groups: [{
+                nsNames: ['ns1.example.com', 'ns2.example.com'],
+                servers: [{ server: '192.0.2.10', serverName: 'parent.example' }]
+            }],
+            missingServers: [],
+            unavailableServers: []
+        }
+    };
+    const expected = { A: [], AAAA: [], invalid: { A: [], AAAA: [] } };
+    const parentRows = () => elements.get('server-results').children.map(card =>
+        card.children[1].children[0].children[1]);
+
+    renderRecordCheck(recordCheck, expected);
+    for (const row of parentRows()) {
+        assert.equal(row.children[0].textContent, '参考：親の委任にある NS 名');
+        assert.equal(row.children[1].children[0].textContent, 'ns1.example.com, ns2.example.com');
+    }
+
+    recordCheck.parentNsComparison.groups.push({
+        nsNames: ['ns3.example.com'],
+        servers: [{ server: '192.0.2.11', serverName: 'parent2.example' }]
+    });
+    recordCheck.parentNsComparison.missingServers.push({ server: '192.0.2.12', serverName: 'parent3.example' });
+    recordCheck.parentNsComparison.unavailableServers.push({ server: '192.0.2.13', serverName: 'parent4.example' });
+    renderRecordCheck(recordCheck, expected);
+    assert.deepEqual(parentRows()[0].children[1].children.map(value => value.textContent), [
+        'parent.example (192.0.2.10): ns1.example.com, ns2.example.com',
+        'parent2.example (192.0.2.11): ns3.example.com',
+        'parent3.example (192.0.2.12): 委任 NS なし',
+        'parent4.example (192.0.2.13): 取得できません'
+    ]);
+
+    recordCheck.parentDelegationUnavailable = true;
+    renderRecordCheck(recordCheck, expected);
+    assert.equal(parentRows()[0].children[1].children[0].textContent, '親の委任情報を取得できません');
+
+    recordCheck.parentDelegationUnavailable = false;
+    recordCheck.parentNsComparison = null;
+    renderRecordCheck(recordCheck, expected);
+    assert.equal(parentRows()[0].children[1].children[0].textContent, '確認できません');
+});
+
 test('親子 NS の不一致を警告と優先所見に表示し、委任チェッカーへリンクする', () => {
     const { renderRecordCheck, elements } = loadAnalysis();
     const recordCheck = {
@@ -430,9 +485,10 @@ test('空の DNS 応答はステータスを保持し、NODATA と DNS エラー
     }, { A: [], AAAA: [], invalid: { A: [], AAAA: [] } });
 
     const rows = elements.get('server-results').children[0].children[1].children[0].children;
-    assert.equal(rows.length, types.length);
+    assert.equal(rows.length, types.length + 1);
+    const recordRows = rows.filter(row => row.children[0].textContent !== '参考：親の委任にある NS 名');
     for (const [index, type] of types.entries()) {
-        const valueCell = rows[index].children[1];
+        const valueCell = recordRows[index].children[1];
         assert.match(valueCell.children[0].textContent, new RegExp(statuses[type].status));
         if (statuses[type].detail) {
             assert.equal(valueCell.children[1].textContent, statuses[type].detail);
@@ -440,10 +496,10 @@ test('空の DNS 応答はステータスを保持し、NODATA と DNS エラー
             assert.equal(valueCell.children.length, 1);
         }
     }
-    assert.match(rows[0].children[1].children[0].textContent, /この種類のレコードはありません/);
-    assert.match(rows[2].children[1].children[0].textContent, /入力した名前が見つかりません/);
-    assert.equal(rows[0].children[1].children.length, 1);
-    assert.match(rows[1].children[1].children[0].textContent, /SERVFAIL/);
+    assert.match(recordRows[0].children[1].children[0].textContent, /この種類のレコードはありません/);
+    assert.match(recordRows[2].children[1].children[0].textContent, /入力した名前が見つかりません/);
+    assert.equal(recordRows[0].children[1].children.length, 1);
+    assert.match(recordRows[1].children[1].children[0].textContent, /SERVFAIL/);
 });
 
 test('不正な期待 IP アドレスがあれば DNS 問い合わせを開始せず、成功表示を残さない', async () => {
