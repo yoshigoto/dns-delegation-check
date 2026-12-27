@@ -95,6 +95,9 @@ test('DNSレコード確認は期待値との差と権威サーバー間の差�
     assert.deepEqual(Array.from(analysis.expectedComparisons[0].rows, row => row.state), ['match', 'mismatch']);
     assert.ok(Array.from(analysis.priority, item => item.category).includes('権威DNSサーバーごとの違い'));
     assert.ok(Array.from(analysis.other, item => item.category).includes('ドメインの管理範囲'));
+    const zoneApexNotice = analysis.other.find(item => item.category === 'ドメインの管理範囲');
+    assert.match(zoneApexNotice.detail, /この種類のレコードはありません \(NO_DATA\)/);
+    assert.doesNotMatch(zoneApexNotice.detail, /該当レコードなし/);
 });
 
 test('CNAMEと他のRRsetの共存は同じ権威サーバーで観測した場合だけ警告する', () => {
