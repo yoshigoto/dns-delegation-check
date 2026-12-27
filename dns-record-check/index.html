@@ -546,14 +546,20 @@ function analyzeRecords(recordCheck, expected) {
         });
     }
 
-    for (const mismatch of recordCheck?.parentChildNsMismatches || []) {
+    const parentChildNsMismatches = recordCheck?.parentChildNsMismatches || [];
+    if (parentChildNsMismatches.length > 0) {
+        const authoritativeServers = [...new Map(parentChildNsMismatches.map(mismatch => [
+            `${mismatch.server}|${mismatch.serverName || ''}`, mismatch
+        ])).values()].map(mismatch =>
+            mismatch.serverName && mismatch.serverName !== mismatch.server
+                ? `${mismatch.server} (${mismatch.serverName})`
+                : mismatch.server
+        );
         other.push({
             severity: 'warning',
-            category: mismatch.status || 'LAME_DELEGATION_NOT_MATCH',
-            title: mismatch.serverName && mismatch.serverName !== mismatch.server
-                ? `${mismatch.server} (${mismatch.serverName})`
-                : mismatch.server,
-            detail: mismatch.detail || '委任元 (親) と委任先 (子) とで情報が一致していません。'
+            category: '親子間の NS 名の不一致',
+            title: '委任元 (親) と委任先 (子) とで情報が一致していません。',
+            detail: authoritativeServers.join(', ')
         });
     }
 
