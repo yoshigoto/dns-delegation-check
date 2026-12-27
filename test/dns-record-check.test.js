@@ -258,3 +258,18 @@ test('不正な期待 IP アドレスがあれば DNS 問い合わせを開始�
     assert.ok(!elements.get('summary').children[0].className.includes('success'));
     assert.notEqual(elements.get('summary').children[0].textContent, '指定した期待値と権威サーバーの回答が一致しました');
 });
+
+test('不正な期待 IPv6 アドレスが混在する場合も DNS 問い合わせを開始しない', async () => {
+    let fetchCalls = 0;
+    const { elements } = loadAnalysis(async () => {
+        fetchCalls++;
+        return { ok: true, json: async () => ({ success: true }) };
+    });
+    elements.get('domain').value = 'example.com';
+    elements.get('expected-aaaa').value = '2001:db8::10, 2001:db8::gggg';
+
+    await elements.get('record-check-form').listeners.submit({ preventDefault() {} });
+
+    assert.equal(fetchCalls, 0);
+    assert.match(elements.get('error-message').textContent, /AAAA: 2001:db8::gggg/);
+});

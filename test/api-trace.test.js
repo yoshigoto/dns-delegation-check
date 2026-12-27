@@ -26,21 +26,23 @@ function createDnsFixture({
     mismatch = false, colocated = false, cname = false, childRrsets = null,
     timeoutChildIPs = [], nonAuthoritativeChildIPs = [], childOnlyServers = [],
     childSoaSerials = [], timeoutChildAaaa = false, recordAnswersByServer = {},
-    blockedChildServerIP = '',
+    blockedChildServerIP = '', childServerTargets = null, unresolvedChildNSNames = [],
     colocatedNsResponse, colocatedSoaResponse, colocatedDsResponse
 } = {}) {
     const queries = [];
     const resolutions = [];
-    const childServers = childRrsets
+    const childServers = childServerTargets || (childRrsets
         ? [{ ip: childIP, name: 'ns1.example.com' }, { ip: blockedChildServerIP || '8.8.4.4', name: 'ns2.example.com' }]
-        : [{ ip: childIP, name: 'ns.example.com' }];
+        : [{ ip: childIP, name: 'ns.example.com' }]);
     const parentResponse = colocated
         ? colocatedNsResponse ?? authoritative([{ type: 'NS', name: 'example.com', data: 'ns.com' }])
         : {
             flags: 0,
             answers: [],
             authorities: childServers.map(server => ({ type: 'NS', name: 'example.com', data: server.name })),
-            additionals: childServers.map(server => ({ type: 'A', name: server.name, data: server.ip }))
+            additionals: childServers
+                .filter(server => !unresolvedChildNSNames.includes(server.name))
+                .map(server => ({ type: 'A', name: server.name, data: server.ip }))
         };
     const childResponses = childServers.flatMap((server, index) => {
         const nsNames = childRrsets?.[index] || [mismatch ? 'other.example.com' : server.name];
@@ -435,6 +437,46 @@ test('POST /api/record-check は到達可能な権威サーバーが一部でも
         }]);
         assert.equal(recordCheck.incomplete, true);
         assert.ok(fixture.queries.every(query => query.serverIP !== '127.0.0.1'));
+    });
+});
+
+test('POST /api/record-check は上限超過で追跡できない委任先を未確認として数える', async t => {
+    const nsNames = Array.from({ length: 33 }, (_, index) => `ns${index + 1}.example.com`);
+    const childServerTargets = nsNames.map((name, index) => ({ name, ip: `9.9.9.${index + 1}` }));
+    const fixture = createDnsFixture({
+        childServerTargets,
+        childRrsets: nsNames.map(() => nsNames)
+    });
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const { response, body } = await requestRecordCheck(baseUrl);
+        const recordCheck = body.recordCheck;
+        const skipped = childServerTargets.at(-1);
+
+        assert.equal(response.status, 200);
+        assert.equal(recordCheck.queriedServerCount, 32);
+        assert.deepEqual(recordCheck.unavailableServers.map(({ server, serverName, reason }) =>
+            [server, serverName, reason]), [[skipped.ip, skipped.name, 'ADDRESS_LIMIT_EXCEEDED']]);
+        assert.equal(recordCheck.incomplete, true);
+        assert.ok(fixture.queries.every(query => query.serverIP !== skipped.ip));
+    });
+});
+
+test('POST /api/record-check は IP アドレスを解決できない委任先を未確認として数える', async t => {
+    const fixture = createDnsFixture({
+        childRrsets: [['ns1.example.com', 'ns2.example.com'], ['ns1.example.com', 'ns2.example.com']],
+        unresolvedChildNSNames: ['ns2.example.com']
+    });
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const { response, body } = await requestRecordCheck(baseUrl);
+        const recordCheck = body.recordCheck;
+
+        assert.equal(response.status, 200);
+        assert.deepEqual(recordCheck.servers.map(server => server.server), [childIP]);
+        assert.deepEqual(recordCheck.unavailableServers.map(({ server, serverName, reason }) =>
+            [server, serverName, reason]), [[
+            'ns2.example.com', 'ns2.example.com', 'LAME_DELEGATION_NO_NS_IP_ADDRESS'
+        ]]);
+        assert.equal(recordCheck.incomplete, true);
     });
 });
 
