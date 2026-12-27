@@ -193,7 +193,7 @@ test('GET /dns-record-check/ は専用ページとその inline script 用 CSP �
         const csp = response.headers.get('content-security-policy') || '';
 
         assert.equal(response.status, 200);
-        assert.match(html, /<title>DNSレコード変更チェック<\/title>/);
+        assert.match(html, /<title>DNSレコード変更チェッカー<\/title>/);
         assert.match(html, /id="expected-a"/);
         assert.ok((csp.match(/sha256-/g) || []).length >= 2);
     });
