@@ -326,7 +326,7 @@ test('親子 NS の不一致を警告と優先所見に表示し、委任チェ�
         '[親子間の NS 名の不一致] 委任元 (親) と委任先 (子) とで情報が一致していません。'
     );
     assert.equal(finding.children.length, 2);
-    assert.equal(finding.children[1].textContent, '詳しい情報はこのチェッカーで調べてください');
+    assert.equal(finding.children[1].textContent, '詳しい状況はこのチェッカーで調べてください');
     assert.equal(finding.children[1].href, '/dns-delegation-check/?domain=example.com');
     assert.ok(!elements.get('other-findings').children.some(item =>
         item.children[0].textContent.includes('親子間の NS 名の不一致')));
