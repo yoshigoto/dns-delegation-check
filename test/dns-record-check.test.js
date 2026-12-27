@@ -296,7 +296,9 @@ test('サマリーに親の委任 NS と子の権威 NS の比較結果を表示
         parentChildNsComparison: {
             checkedServerCount: 2,
             matchingServerCount: 1,
-            mismatchingServerCount: 1
+            mismatchingServerCount: 1,
+            groups: [],
+            unconfirmedServers: []
         }
     }, expected);
     assert.equal(
@@ -370,7 +372,7 @@ test('各サーバーの NS 回答の下にゾーン頂点の親の委任 NS を
     assert.equal(parentRows()[0].children[1].children[0].textContent, '確認できません');
 });
 
-test('親子 NS の不一致を警告と優先所見に表示し、委任チェッカーへリンクする', () => {
+test('親子 NS の不一致をゾーン頂点と比較元ごとの具体的な差分で表示する', () => {
     const { renderRecordCheck, elements } = loadAnalysis();
     const recordCheck = {
         name: 'www.example.com',
@@ -389,7 +391,21 @@ test('親子 NS の不一致を警告と優先所見に表示し、委任チェ�
         parentChildNsComparison: {
             checkedServerCount: 1,
             matchingServerCount: 0,
-            mismatchingServerCount: 1
+            mismatchingServerCount: 1,
+            groups: [{
+                parentNs: ['ns1.example.com', 'old.example.net'],
+                childNs: ['ns1.example.com', 'new.example.net'],
+                combinedParentDelegations: false,
+                parentServers: [{ server: '192.0.2.10', serverName: 'parent.example' }],
+                childServers: [{ server: '192.0.2.1', serverName: 'ns1.example.com' }]
+            }, {
+                parentNs: ['ns1.example.com', 'new.example.net'],
+                childNs: ['ns1.example.com', 'new.example.net'],
+                combinedParentDelegations: true,
+                parentServers: [],
+                childServers: [{ server: '192.0.2.2', serverName: 'new.example.net' }]
+            }],
+            unconfirmedServers: [{ server: '192.0.2.3', serverName: 'ns3.example.com' }]
         }
     };
     const expected = { A: ['203.0.113.10'], AAAA: [], invalid: { A: [], AAAA: [] } };
@@ -402,11 +418,26 @@ test('親子 NS の不一致を警告と優先所見に表示し、委任チェ�
     assert.equal(finding.className, 'finding warning');
     assert.equal(
         finding.children[0].textContent,
-        '[親子間の NS 名の不一致] 委任元 (親) と委任先 (子 / 入力名の権威 DNS サーバー) とで情報が一致していません。'
+        '[親子間の NS 名の不一致] 親の委任と、一部の権威 DNS サーバーの設定が一致していません。'
     );
     assert.equal(finding.children.length, 2);
-    assert.equal(finding.children[1].textContent, '詳しい状況はこのチェッカーで調べてください');
-    assert.equal(finding.children[1].href, '/dns-delegation-check/?domain=example.com');
+    const details = finding.children[1].children;
+    assert.equal(details[0].textContent, '対象ゾーン: example.com');
+    assert.equal(details[1].textContent, '確認した子サーバー: ns1.example.com (192.0.2.1)');
+    assert.equal(details[2].textContent, '比較した親サーバー: parent.example (192.0.2.10)');
+    assert.deepEqual(details[3].children.map(item => item.textContent), [
+        '親と子の両方にある: ns1.example.com',
+        '親のみにある: old.example.net',
+        '子のみにある: new.example.net'
+    ]);
+    assert.equal(details[5].textContent, '比較した親の委任: 取得できた親の委任 NS 名をまとめたもの');
+    assert.deepEqual(details[6].children.map(item => item.textContent), [
+        '親と子の両方にある: ns1.example.com, new.example.net',
+        '親のみにある: なし',
+        '子のみにある: なし'
+    ]);
+    assert.equal(details[7].textContent, '比較できなかったサーバー: ns3.example.com (192.0.2.3)');
+    assert.match(details[8].textContent, /移転先の設定と親の委任先/);
     assert.ok(!elements.get('other-findings').children.some(item =>
         item.children[0].textContent.includes('親子間の NS 名の不一致')));
 
