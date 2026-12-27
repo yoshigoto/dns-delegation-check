@@ -411,7 +411,15 @@ test('POST /api/record-check は入力名のレコードを各権威サーバー
         assert.deepEqual(body.recordCheck.parentChildNsComparison, {
             checkedServerCount: 1,
             matchingServerCount: 1,
-            mismatchingServerCount: 0
+            mismatchingServerCount: 0,
+            groups: [{
+                parentNs: ['ns.example.com'],
+                childNs: ['ns.example.com'],
+                combinedParentDelegations: false,
+                parentServers: [{ server: parentIP, serverName: 'ns.com' }],
+                childServers: [{ server: childIP, serverName: 'ns.example.com' }]
+            }],
+            unconfirmedServers: []
         });
         assert.deepEqual(body.recordCheck.queryTypes, ['A', 'AAAA', 'NS', 'SOA', 'CNAME']);
         assert.deepEqual(body.recordCheck.servers.map(server => server.server), [childIP]);
@@ -435,8 +443,90 @@ test('POST /api/record-check は親の委任 NS と子の権威 NS の不一致�
         assert.deepEqual(body.recordCheck.parentChildNsComparison, {
             checkedServerCount: 1,
             matchingServerCount: 0,
-            mismatchingServerCount: 1
+            mismatchingServerCount: 1,
+            groups: [{
+                parentNs: ['ns.example.com'],
+                childNs: ['other.example.com'],
+                combinedParentDelegations: false,
+                parentServers: [{ server: parentIP, serverName: 'ns.com' }],
+                childServers: [{ server: childIP, serverName: 'ns.example.com' }]
+            }],
+            unconfirmedServers: [{ server: 'other.example.com', serverName: '' }]
         });
+    });
+});
+
+test('親サーバーごとの委任と比較結果を対応付け、未確認の子を分けて返す', async t => {
+    const dependencies = createMultiParentDependencies({
+        referrals: [
+            [['ns1.example.com', '9.9.9.9'], ['ns2.example.com', '8.8.4.4']],
+            [['ns1.example.com', '9.9.9.9'], ['ns3.example.com', '9.9.9.10']]
+        ],
+        childNsNames: ['ns1.example.com', 'ns3.example.com'],
+        childAddresses: { 'ns1.example.com': '9.9.9.9', 'ns2.example.com': '8.8.4.4', 'ns3.example.com': '9.9.9.10' }
+    });
+    const query = dependencies.queryDirectlyUDP;
+    dependencies.queryDirectlyUDP = (name, serverIP, cache, type, options) =>
+        serverIP === '8.8.4.4' ? { error: 'TIMEOUT', detail: 'no response' }
+            : query(name, serverIP, cache, type, options);
+    await withServer(t, dependencies, async baseUrl => {
+        const { body } = await requestRecordCheck(baseUrl);
+        const comparison = body.recordCheck.parentChildNsComparison;
+        assert.deepEqual([comparison.checkedServerCount, comparison.matchingServerCount, comparison.mismatchingServerCount], [2, 1, 1]);
+        assert.deepEqual(comparison.groups, [{
+            parentNs: ['ns1.example.com', 'ns2.example.com'],
+            childNs: ['ns1.example.com', 'ns3.example.com'],
+            combinedParentDelegations: false,
+            parentServers: [{ server: '1.1.1.1', serverName: 'a.ns.com' }],
+            childServers: [{ server: '9.9.9.9', serverName: 'ns1.example.com' }]
+        }, {
+            parentNs: ['ns1.example.com', 'ns3.example.com'],
+            childNs: ['ns1.example.com', 'ns3.example.com'],
+            combinedParentDelegations: false,
+            parentServers: [{ server: '1.0.0.1', serverName: 'b.ns.com' }],
+            childServers: [
+                { server: '9.9.9.10', serverName: 'ns3.example.com' },
+                { server: '9.9.9.9', serverName: 'ns1.example.com' }
+            ]
+        }]);
+        assert.deepEqual(comparison.unconfirmedServers, [{ server: '8.8.4.4', serverName: 'ns2.example.com' }]);
+    });
+});
+
+test('入力名がゾーン頂点でなくても親子比較には頂点の NS 応答を使う', async t => {
+    const fixture = createDnsFixture({ mismatch: true });
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) => {
+        if (args[0] !== 'www.example.com') return query(...args);
+        return authoritative(args[3] === 'NS'
+            ? [{ type: 'CNAME', name: 'www.example.com', data: 'alias.example.net' }]
+            : []);
+    };
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const { body } = await requestRecordCheck(baseUrl, 'www.example.com');
+        assert.equal(body.recordCheck.zoneApex, 'example.com');
+        assert.deepEqual(body.recordCheck.parentChildNsComparison.groups[0].childNs, ['other.example.com']);
+        assert.equal(body.recordCheck.servers[0].records.find(record => record.type === 'NS').answers[0].type, 'CNAME');
+    });
+});
+
+test('子だけの NS に対しては親の委任を合わせた比較だと識別できる', async t => {
+    const rrset = ['ns1.example.com', 'ns2.example.com', 'ns3.example.com'];
+    const fixture = createDnsFixture({
+        childRrsets: [rrset, rrset],
+        childOnlyServers: [{ ip: '4.4.4.4', name: 'ns3.example.com', serial: 1 }]
+    });
+    const query = fixture.dependencies.queryDirectlyUDP;
+    fixture.dependencies.queryDirectlyUDP = async (...args) =>
+        args[0] === 'example.com' && args[1] === '4.4.4.4' && ['A', 'AAAA'].includes(args[3])
+            ? authoritative([]) : query(...args);
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const { body } = await requestRecordCheck(baseUrl);
+        const group = body.recordCheck.parentChildNsComparison.groups.find(group => group.combinedParentDelegations);
+        assert.deepEqual(group.parentNs, ['ns1.example.com', 'ns2.example.com']);
+        assert.deepEqual(group.childNs, rrset);
+        assert.deepEqual(group.parentServers, []);
+        assert.deepEqual(group.childServers, [{ server: '4.4.4.4', serverName: 'ns3.example.com' }]);
     });
 });
 

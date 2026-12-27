@@ -154,15 +154,21 @@
             border-left-color: #e0a800;
             background: #fffbeb;
         }
-        .finding-link {
-            display: inline-block;
-            margin-top: 8px;
-        }
         .finding strong {
             display: block;
             margin-bottom: 3px;
             color: #263746;
             font-size: 1rem;
+        }
+        .ns-comparison {
+            margin-top: 10px;
+        }
+        .ns-comparison p {
+            margin: 4px 0;
+        }
+        .ns-comparison ul {
+            margin: 4px 0 8px;
+            padding-left: 1.5em;
         }
         .expected-comparison {
             margin: 10px 0;
@@ -573,8 +579,9 @@ function analyzeRecords(recordCheck, expected) {
         priority.push({
             severity: 'warning',
             category: '親子間の NS 名の不一致',
-            title: '委任元 (親) と委任先 (子 / 入力名の権威 DNS サーバー) とで情報が一致していません。',
-            linkHref: `/dns-delegation-check/?domain=${encodeURIComponent(recordCheck.zoneApex || recordCheck.name)}`
+            title: '親の委任と、一部の権威 DNS サーバーの設定が一致していません。',
+            nsComparison: recordCheck.parentChildNsComparison,
+            zoneApex: recordCheck.zoneApex
         });
     }
 
@@ -749,12 +756,40 @@ function appendFinding(list, finding) {
         detail.textContent = finding.detail;
         item.appendChild(detail);
     }
-    if (finding.linkHref) {
-        const link = document.createElement('a');
-        link.className = 'finding-link';
-        link.href = finding.linkHref;
-        link.textContent = '詳しい状況はこのチェッカーで調べてください';
-        item.appendChild(link);
+    if (finding.nsComparison) {
+        const comparison = document.createElement('div');
+        comparison.className = 'ns-comparison';
+        const appendText = text => {
+            const paragraph = document.createElement('p');
+            paragraph.textContent = text;
+            comparison.appendChild(paragraph);
+        };
+        appendText(`対象ゾーン: ${finding.zoneApex || '特定できません'}`);
+        for (const group of finding.nsComparison.groups) {
+            const parent = new Set(group.parentNs);
+            const child = new Set(group.childNs);
+            const common = group.parentNs.filter(name => child.has(name));
+            const parentOnly = group.parentNs.filter(name => !child.has(name));
+            const childOnly = group.childNs.filter(name => !parent.has(name));
+            appendText(`確認した子サーバー: ${group.childServers.map(formatServerDestination).join(', ')}`);
+            appendText(group.combinedParentDelegations
+                ? '比較した親の委任: 確認できた親の委任を合わせた情報'
+                : `比較した親サーバー: ${group.parentServers.map(formatServerDestination).join(', ') || '不明'}`);
+            const list = document.createElement('ul');
+            for (const [label, names] of [
+                ['親と子の両方にある', common], ['親のみにある', parentOnly], ['子のみにある', childOnly]
+            ]) {
+                const entry = document.createElement('li');
+                entry.textContent = `${label}: ${names.join(', ') || 'なし'}`;
+                list.appendChild(entry);
+            }
+            comparison.appendChild(list);
+        }
+        if (finding.nsComparison.unconfirmedServers.length > 0) {
+            appendText(`比較できなかったサーバー: ${finding.nsComparison.unconfirmedServers.map(formatServerDestination).join(', ')}`);
+        }
+        appendText('権威 DNS サーバーの移転中の場合は、移転先の設定と親の委任先が意図した状態か確認してください。移転中でない場合も、親と子の NS 設定を確認してください。');
+        item.appendChild(comparison);
     }
     list.appendChild(item);
 }

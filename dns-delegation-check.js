@@ -394,18 +394,38 @@ function summarizeChildNsRrsets(traceLog, childOnlyNs = [], invalidNsNames = [])
     return comparison;
 }
 
-function summarizeParentChildNsMatches(traceLog) {
+function summarizeParentChildNsMatches(traceLog, unavailableServers = []) {
     const resultsByServer = new Map();
+    const groups = new Map();
     traceLog.filter(log => log.nsMatch).forEach(log => {
         resultsByServer.set(log.server, (resultsByServer.get(log.server) ?? true) && log.nsMatch.success);
+        const { parentNs, childNs } = log.nsMatch;
+        const combinedParentDelegations = log.childOnly === true;
+        const key = JSON.stringify([parentNs, childNs, combinedParentDelegations]);
+        if (!groups.has(key)) {
+            groups.set(key, { parentNs, childNs, combinedParentDelegations, parentServers: [], childServers: [] });
+        }
+        const group = groups.get(key);
+        if (log.parent && !group.parentServers.some(server => server.server === log.parent)) {
+            const parent = traceLog.find(entry => entry.server === log.parent && entry.parent === null);
+            group.parentServers.push({ server: log.parent, serverName: parent?.serverName || '' });
+        }
+        if (!group.childServers.some(server => server.server === log.server)) {
+            group.childServers.push({ server: log.server, serverName: log.serverName || '' });
+        }
     });
     if (resultsByServer.size === 0) return null;
 
     const matchingServerCount = [...resultsByServer.values()].filter(Boolean).length;
+    const unconfirmedServers = [...getChildServerLogs(traceLog), ...unavailableServers]
+        .filter(server => !resultsByServer.has(server.server))
+        .map(server => ({ server: server.server, serverName: server.serverName || '' }));
     return {
         checkedServerCount: resultsByServer.size,
         matchingServerCount,
-        mismatchingServerCount: resultsByServer.size - matchingServerCount
+        mismatchingServerCount: resultsByServer.size - matchingServerCount,
+        groups: [...groups.values()],
+        unconfirmedServers: [...new Map(unconfirmedServers.map(server => [server.server, server])).values()]
     };
 }
 
@@ -1940,7 +1960,7 @@ async function handleTrace(req, res, dnsDependencies, includeRecords = false) {
         if (recordCheck) {
             recordCheck.parentDelegationUnavailable = zoneApexInfo.parentDelegationUnavailable === true;
             recordCheck.parentNsComparison = zoneApexInfo.parentNsComparison || null;
-            recordCheck.parentChildNsComparison = summarizeParentChildNsMatches(traceLog);
+            recordCheck.parentChildNsComparison = summarizeParentChildNsMatches(traceLog, recordCheck.unavailableServers);
         }
         if (traceDependencies.queryBudget.exhausted) {
             traceLog.push({
