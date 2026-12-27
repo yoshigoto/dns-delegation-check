@@ -4,10 +4,18 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 function createElement() {
+    const classes = new Set();
     return {
         children: [],
-        classList: { add() {}, remove() {} },
-        addEventListener() {},
+        classList: {
+            add(...names) { names.forEach(name => classes.add(name)); },
+            remove(...names) { names.forEach(name => classes.delete(name)); },
+            contains(name) { return classes.has(name); }
+        },
+        listeners: {},
+        addEventListener(type, listener) {
+            this.listeners[type] = listener;
+        },
         append(...children) {
             this.children.push(...children);
         },
@@ -20,11 +28,13 @@ function createElement() {
     };
 }
 
-function loadAnalysis() {
+function loadAnalysis(fetchImpl = async () => {}) {
     const elements = new Map();
     const context = {
         URL,
         URLSearchParams,
+        AbortController,
+        clearTimeout,
         document: {
             createElement,
             getElementById(id) {
@@ -36,6 +46,8 @@ function loadAnalysis() {
             getItem() { return null; },
             setItem() {}
         },
+        fetch: fetchImpl,
+        setTimeout,
         window: { location: { search: '' } }
     };
     const html = fs.readFileSync(new URL('../dns-record-check/index.html', import.meta.url), 'utf8');
@@ -171,4 +183,78 @@ test('期待値の不一致はレコード種別ごとのテーブルに集約�
     const rows = panels[0].children[3].children[0].children[1].children;
     assert.equal(rows.length, 3);
     assert.deepEqual(Array.from(rows, row => row.className), ['match', 'mismatch', 'mismatch']);
+});
+
+test('空の DNS 応答はステータスを保持し、NODATA と DNS エラーを区別する', () => {
+    const { renderRecordCheck, elements } = loadAnalysis();
+    const types = ['A', 'AAAA', 'NS', 'SOA', 'CNAME'];
+    const statuses = {
+        A: { status: 'NO_DATA', rcode: 'NOERROR', authoritative: true, message: '該当レコードなし' },
+        AAAA: {
+            status: 'SERVFAIL', rcode: 'SERVFAIL', authoritative: true,
+            detail: '再帰処理に失敗しました', message: '再帰処理に失敗しました'
+        },
+        NS: { status: 'NXDOMAIN', rcode: 'NXDOMAIN', authoritative: true, message: 'NXDOMAIN（名前が存在しません）' },
+        SOA: { status: 'TIMEOUT', rcode: null, authoritative: false, detail: '応答なし', message: '応答なし' },
+        CNAME: { status: 'NON_AUTHORITATIVE', rcode: 'NOERROR', authoritative: false, message: '回答を取得できませんでした' }
+    };
+    renderRecordCheck({
+        name: 'www.example.com',
+        zoneApex: 'example.com',
+        queryTypes: types,
+        queriedServerCount: 1,
+        incomplete: true,
+        unavailableServers: [],
+        servers: [{
+            server: '192.0.2.1',
+            serverName: 'ns.example.com',
+            records: types.map(type => ({ type, answers: [], ...statuses[type] }))
+        }]
+    }, { A: [], AAAA: [], invalid: { A: [], AAAA: [] } });
+
+    const rows = elements.get('server-results').children[0].children[1].children[0].children;
+    assert.equal(rows.length, types.length);
+    for (const [index, type] of types.entries()) {
+        const valueCell = rows[index].children[1];
+        assert.match(valueCell.children[0].textContent, new RegExp(statuses[type].status));
+        assert.equal(valueCell.children[1].textContent, statuses[type].message);
+    }
+    assert.match(rows[1].children[1].children[0].textContent, /SERVFAIL/);
+    assert.notEqual(rows[1].children[1].children[1].textContent, '該当レコードなし');
+});
+
+test('不正な期待 IP アドレスがあれば DNS 問い合わせを開始せず、成功表示を残さない', async () => {
+    let fetchCalls = 0;
+    const { elements, renderRecordCheck } = loadAnalysis(async () => {
+        fetchCalls++;
+        return { ok: true, json: async () => ({ success: true }) };
+    });
+    elements.get('domain').value = 'example.com';
+    elements.get('expected-a').value = '203.0.113.10, 203.0.113.999';
+    elements.get('summary').classList.add('visible');
+
+    await elements.get('record-check-form').listeners.submit({ preventDefault() {} });
+
+    assert.equal(fetchCalls, 0);
+    assert.match(elements.get('error-message').textContent, /A: 203\.0\.113\.999/);
+    assert.equal(elements.get('summary').classList.contains('visible'), false);
+
+    renderRecordCheck({
+        name: 'example.com',
+        zoneApex: 'example.com',
+        queryTypes: ['A'],
+        queriedServerCount: 1,
+        incomplete: false,
+        servers: [{
+            server: '192.0.2.1',
+            serverName: 'ns.example.com',
+            records: [{
+                type: 'A', status: 'ANSWER', authoritative: true, answers: [
+                    { type: 'A', name: 'example.com', data: '203.0.113.10' }
+                ]
+            }]
+        }]
+    }, { A: ['203.0.113.10'], AAAA: [], invalid: { A: ['203.0.113.999'], AAAA: [] } });
+    assert.ok(!elements.get('summary').children[0].className.includes('success'));
+    assert.notEqual(elements.get('summary').children[0].textContent, '指定した期待値と権威DNSの回答が一致しました');
 });

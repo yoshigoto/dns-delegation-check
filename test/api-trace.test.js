@@ -26,12 +26,13 @@ function createDnsFixture({
     mismatch = false, colocated = false, cname = false, childRrsets = null,
     timeoutChildIPs = [], nonAuthoritativeChildIPs = [], childOnlyServers = [],
     childSoaSerials = [], timeoutChildAaaa = false, recordAnswersByServer = {},
+    blockedChildServerIP = '',
     colocatedNsResponse, colocatedSoaResponse, colocatedDsResponse
 } = {}) {
     const queries = [];
     const resolutions = [];
     const childServers = childRrsets
-        ? [{ ip: childIP, name: 'ns1.example.com' }, { ip: '8.8.4.4', name: 'ns2.example.com' }]
+        ? [{ ip: childIP, name: 'ns1.example.com' }, { ip: blockedChildServerIP || '8.8.4.4', name: 'ns2.example.com' }]
         : [{ ip: childIP, name: 'ns.example.com' }];
     const parentResponse = colocated
         ? colocatedNsResponse ?? authoritative([{ type: 'NS', name: 'example.com', data: 'ns.com' }])
@@ -412,6 +413,28 @@ test('POST /api/record-check は入力名のレコードを各権威サーバー
         ));
         const apiResponse = await requestRecordCheck(baseUrl);
         assert.deepEqual(apiResponse.body.recordCheck, body.recordCheck);
+    });
+});
+
+test('POST /api/record-check は到達可能な権威サーバーが一部でも未確認先を網羅性に含める', async t => {
+    const fixture = createDnsFixture({
+        childRrsets: [['ns1.example.com'], ['ns2.example.com']],
+        blockedChildServerIP: '127.0.0.1'
+    });
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const { response, body } = await requestRecordCheck(baseUrl);
+        const recordCheck = body.recordCheck;
+
+        assert.equal(response.status, 200);
+        assert.deepEqual(recordCheck.servers.map(server => server.server), [childIP]);
+        assert.deepEqual(recordCheck.unavailableServers, [{
+            server: '127.0.0.1',
+            serverName: 'ns2.example.com',
+            reason: 'LAME_DELEGATION_NON_PUBLIC_ADDRESS',
+            detail: '委任先 NS の IP アドレス (127.0.0.1) はグローバルユニキャストアドレスではないため、問い合わせを行いません。'
+        }]);
+        assert.equal(recordCheck.incomplete, true);
+        assert.ok(fixture.queries.every(query => query.serverIP !== '127.0.0.1'));
     });
 });
 

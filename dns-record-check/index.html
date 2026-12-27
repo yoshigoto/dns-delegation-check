@@ -663,14 +663,17 @@ function formatRecordData(record) {
 function renderRecordCheck(recordCheck, expected) {
     const analysis = analyzeRecords(recordCheck, expected);
     const hasExpectedMismatch = analysis.expectedComparisons.some(comparison => comparison.mismatchCount > 0);
+    const hasInvalidExpected = ['A', 'AAAA'].some(type => expected.invalid?.[type]?.length > 0);
     const summaryTitle = document.createElement('p');
     summaryTitle.className = `verdict ${hasExpectedMismatch || analysis.priority.some(item => item.severity === 'warning') ? 'warning'
-        : analysis.priority.length > 0 ? 'info'
+        : analysis.priority.length > 0 || hasInvalidExpected ? 'info'
             : expected.A.length > 0 || expected.AAAA.length > 0 ? 'success' : 'info'}`;
     summaryTitle.textContent = hasExpectedMismatch || analysis.priority.some(item => item.severity === 'warning')
         ? '確認・対応が必要な差異があります'
         : analysis.priority.length > 0
             ? '権威DNSの応答を十分に確認できませんでした'
+            : hasInvalidExpected
+                ? '期待値の形式を確認してください'
             : expected.A.length > 0 || expected.AAAA.length > 0
                 ? '指定した期待値と権威DNSの回答が一致しました'
                 : '権威DNSの現在の回答を確認しました';
@@ -759,10 +762,14 @@ function renderRecordCheck(recordCheck, expected) {
                     valueCell.appendChild(value);
                 }
             } else {
-                valueCell.className = 'empty';
-                valueCell.textContent = result.authoritative
-                    ? result.status === 'NXDOMAIN' ? 'NXDOMAIN（名前が存在しません）' : '該当レコードなし'
-                    : `${result.status}${result.detail ? `: ${result.detail}` : ''}`;
+                const empty = document.createElement('span');
+                empty.className = 'empty';
+                empty.textContent = result.authoritative && result.status === 'NXDOMAIN'
+                    ? 'NXDOMAIN（名前が存在しません）'
+                    : result.authoritative && result.status === 'NO_DATA'
+                        ? '該当レコードなし'
+                        : result.detail || '回答を取得できませんでした';
+                valueCell.appendChild(empty);
             }
             row.append(typeCell, valueCell);
             body.appendChild(row);
@@ -786,6 +793,18 @@ form.addEventListener('submit', async event => {
     const expectedAaaa = parseExpectedAddresses(expectedAaaaInput.value, 'AAAA');
     if (!domain) {
         errorMessage.textContent = '有効なドメイン名または URL を入力してください。';
+        return;
+    }
+    const invalidExpected = [
+        ...expectedA.invalid.map(value => `A: ${value}`),
+        ...expectedAaaa.invalid.map(value => `AAAA: ${value}`)
+    ];
+    if (invalidExpected.length > 0) {
+        errorMessage.textContent = `期待する IP アドレスの形式が不正です (${invalidExpected.join(', ')})。`;
+        summary.classList.remove('visible');
+        document.getElementById('priority-section').hidden = true;
+        document.getElementById('record-section').hidden = true;
+        document.getElementById('other-section').hidden = true;
         return;
     }
     domainInput.value = domain;

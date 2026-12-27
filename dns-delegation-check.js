@@ -1341,6 +1341,16 @@ async function checkColocatedServers(zone, serverIPs, serverNameMap, dnsResponse
 async function traceDomain(zoneName, servers, dnsResponseCache, parentIP = null, currentDepth = 1, expectedNSList = [], parentGlueMap = {}, dependencies = {}, serverNameMap = {}, currentZone = '', visitedServerIPs = []) {
     const resolveIPs = dependencies.resolveServerIPs || resolveServerIPs;
     const queryUDP = createQueryFunction(dependencies);
+    const recordCheckUnavailableServers = dependencies.recordCheckUnavailableServers;
+    const recordUnavailableRecordCheckServer = (server, serverName, reason, detail) => {
+        if (!recordCheckUnavailableServers) return;
+        recordCheckUnavailableServers.set(`${server}|${reason}`, {
+            server,
+            serverName: serverName || '',
+            reason,
+            detail
+        });
+    };
     // TCP での応答確認は、TCP の問い合わせ関数を差し替えた場合か、実通信の場合だけ行う
     // (UDP だけを差し替えたテストなどで、実ネットワークへ送らないようにする)。
     const queryTCP = dependencies.queryDirectlyTCP || usesDefaultTransport(dependencies)
@@ -1647,6 +1657,24 @@ async function traceDomain(zoneName, servers, dnsResponseCache, parentIP = null,
 
             logEntry.fallbackAddressNotes = [];
             const { allowed: allowedServerIPs, blocked: blockedServerIPs, truncated: truncatedServerIPs } = selectServerIPs(nextServerIPs, dependencies);
+            if (currentDepth === 1 && delegatedZone === normalizeDnsName(zoneName)) {
+                for (const ip of blockedServerIPs) {
+                    recordUnavailableRecordCheckServer(ip, nextServerNameMap[ip], 'LAME_DELEGATION_NON_PUBLIC_ADDRESS',
+                        `委任先 NS の IP アドレス (${ip}) はグローバルユニキャストアドレスではないため、問い合わせを行いません。`);
+                }
+                for (const ip of truncatedServerIPs) {
+                    recordUnavailableRecordCheckServer(ip, nextServerNameMap[ip], 'ADDRESS_LIMIT_EXCEEDED',
+                        `NS の IP アドレスが上限 (${MAX_NS_ADDRESSES_PER_REFERRAL}) を超えたため、${ip} には問い合わせていません。`);
+                }
+                for (const resolution of nsAddressResolutions) {
+                    if (resolution.resolvedIps?.length) continue;
+                    const reason = resolution.status === 'SKIPPED'
+                        ? 'QUERY_LIMIT_EXCEEDED'
+                        : 'LAME_DELEGATION_NO_NS_IP_ADDRESS';
+                    recordUnavailableRecordCheckServer(resolution.nsName, resolution.nsName, reason,
+                        `委任先 NS (${resolution.nsName}) の IP アドレスを取得できないため、問い合わせできません。`);
+                }
+            }
             Object.assign(logEntry, buildAddressSelectionNotes([], truncatedServerIPs, nextServerNameMap));
             for (const blockedServerIp of blockedServerIPs) {
                 results.push({
@@ -1727,12 +1755,19 @@ async function queryDomainRecords(domainName, zoneApex, traceLog, dnsResponseCac
         'QUERY_LIMIT_EXCEEDED'
     ]);
     const childServerLogs = getChildServerLogs(traceLog);
-    const unavailableServers = childServerLogs
-        .filter(log => skippedStatuses.has(log.status))
-        .map(log => ({ server: log.server, serverName: log.serverName || '', reason: log.status }));
     const servers = childServerLogs
         .filter(log => !skippedStatuses.has(log.status))
         .map(log => ({ server: log.server, serverName: log.serverName || '' }));
+    const queriedServers = new Set(servers.map(server => server.server));
+    const unavailableServerCandidates = childServerLogs
+        .filter(log => skippedStatuses.has(log.status))
+        .map(log => ({ server: log.server, serverName: log.serverName || '', reason: log.status }));
+    for (const server of dependencies.recordCheckUnavailableServers?.values() || []) {
+        if (!queriedServers.has(server.server)) unavailableServerCandidates.push(server);
+    }
+    const unavailableServers = [...new Map(unavailableServerCandidates.map(server =>
+        [`${server.server}|${server.reason}`, server]
+    )).values()];
     const serverResults = await Promise.all(servers.map(async server => {
         const records = await Promise.all(queryTypes.map(async type => {
             const response = await queryUDP(domainName, server.server, dnsResponseCache, type);
@@ -1795,7 +1830,8 @@ async function handleTrace(req, res, dnsDependencies, includeRecords = false) {
         ...dnsDependencies,
         signal: abortController.signal,
         isAllowedServerIP: isPublicServerIP,
-        queryBudget: createQueryBudget(MAX_QUERIES_PER_TRACE)
+        queryBudget: createQueryBudget(MAX_QUERIES_PER_TRACE),
+        ...(includeRecords ? { recordCheckUnavailableServers: new Map() } : {})
     };
 
     try {
