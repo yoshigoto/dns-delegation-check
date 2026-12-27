@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>DNSレコード変更チェック</title>
+    <style>
+        body {
+            font-family: sans-serif;
+            margin: 0;
+            padding: 20px;
+            background: #f4f6f9;
+            color: #333;
+            text-autospace: normal;
+        }
+        .container {
+            max-width: 1000px;
+            margin: 0 auto;
+            background: white;
+            padding: 25px;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.05);
+        }
+        h1 {
+            margin: 0 0 8px;
+            color: #244e7b;
+            font-size: 1.55rem;
+        }
+        .intro, .scope-note {
+            color: #52606d;
+            line-height: 1.7;
+        }
+        .input-form {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 16px;
+            margin: 22px 0;
+        }
+        .input-group {
+            min-width: 0;
+        }
+        .input-group.domain-group {
+            grid-column: 1 / -1;
+        }
+        label {
+            display: block;
+            margin-bottom: 7px;
+            color: #34495e;
+            font-weight: bold;
+        }
+        input {
+            width: 100%;
+            padding: 11px;
+            border: 1px solid #ccc;
+            border-radius: 6px;
+            box-sizing: border-box;
+            font: inherit;
+        }
+        input:focus {
+            border-color: #3498db;
+            outline: 2px solid rgba(52, 152, 219, 0.15);
+        }
+        .help {
+            margin: 6px 0 0;
+            color: #667085;
+            font-size: 0.84rem;
+        }
+        button {
+            grid-column: 1 / -1;
+            justify-self: start;
+            padding: 11px 24px;
+            background: #007bff;
+            color: white;
+            border: 0;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 16px;
+            font-weight: bold;
+        }
+        button:hover {
+            background: #0056b3;
+        }
+        button:disabled {
+            cursor: wait;
+            opacity: 0.65;
+        }
+        .summary {
+            display: none;
+            margin: 20px 0;
+            padding: 16px;
+            border: 1px solid #dfeaf7;
+            border-radius: 8px;
+            background: linear-gradient(135deg, #f7fbff 0%, #eef6ff 100%);
+        }
+        .summary.visible {
+            display: block;
+        }
+        .verdict {
+            margin: 0;
+            padding: 12px 14px;
+            border-radius: 6px;
+            color: white;
+            text-align: center;
+            font-size: 1.15rem;
+        }
+        .verdict.warning {
+            background: linear-gradient(135deg, #dc3545, #b42318);
+        }
+        .verdict.success {
+            background: linear-gradient(135deg, #28a745, #1f7a1f);
+        }
+        .verdict.info {
+            background: linear-gradient(135deg, #2586a8, #17627d);
+        }
+        .summary-meta {
+            margin: 12px 0 0;
+            color: #455a64;
+            text-align: center;
+        }
+        .result-section {
+            margin: 24px 0;
+        }
+        .result-section h2 {
+            margin: 0 0 10px;
+            color: #244e7b;
+            font-size: 1.15rem;
+        }
+        .finding-list {
+            display: grid;
+            gap: 9px;
+            margin: 0;
+            padding: 0;
+            list-style: none;
+        }
+        .finding {
+            padding: 12px 14px;
+            border: 1px solid #dfeaf7;
+            border-left: 5px solid #17a2b8;
+            border-radius: 6px;
+            background: #f8fbff;
+            line-height: 1.6;
+            overflow-wrap: anywhere;
+        }
+        .finding.warning {
+            border-left-color: #dc3545;
+            background: #fff5f5;
+        }
+        .finding.notice {
+            border-left-color: #e0a800;
+            background: #fffbeb;
+        }
+        .finding strong {
+            display: block;
+            margin-bottom: 3px;
+            color: #263746;
+        }
+        .expected-comparison {
+            margin: 10px 0;
+            padding: 12px;
+            border: 1px solid #dfeaf7;
+            border-left: 5px solid #dc3545;
+            border-radius: 6px;
+            background: #fff8f8;
+        }
+        .expected-comparison.notice {
+            border-left-color: #e0a800;
+            background: #fffcf2;
+        }
+        .expected-comparison h3 {
+            margin: 0 0 5px;
+            color: #263746;
+            font-size: 1rem;
+        }
+        .expected-comparison p {
+            margin: 4px 0 8px;
+            line-height: 1.5;
+        }
+        .expected-table-scroll {
+            overflow-x: auto;
+        }
+        .expected-table {
+            width: 100%;
+            min-width: 420px;
+            border-collapse: collapse;
+            background: white;
+            font-size: 0.88rem;
+        }
+        .expected-table th, .expected-table td {
+            padding: 8px 10px;
+            border: 1px solid #e2e8f0;
+            text-align: left;
+            vertical-align: top;
+            overflow-wrap: anywhere;
+        }
+        .expected-table th {
+            background: #eef6ff;
+            color: #34495e;
+        }
+        .expected-table tr.mismatch td:last-child {
+            color: #b42318;
+            font-weight: bold;
+        }
+        .expected-table tr.match td:last-child {
+            color: #1f7a1f;
+            font-weight: bold;
+        }
+        .expected-table tr.unconfirmed td:last-child {
+            color: #856404;
+            font-weight: bold;
+        }
+        .server-card {
+            margin: 12px 0;
+            border: 1px solid #dfeaf7;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        .server-card h3 {
+            margin: 0;
+            padding: 10px 14px;
+            background: #eef6ff;
+            color: #244e7b;
+            font-size: 0.98rem;
+            overflow-wrap: anywhere;
+        }
+        .record-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.9rem;
+        }
+        .record-table th, .record-table td {
+            padding: 9px 12px;
+            border-top: 1px solid #e5eaf0;
+            text-align: left;
+            vertical-align: top;
+            overflow-wrap: anywhere;
+        }
+        .record-table th {
+            width: 72px;
+            color: #34495e;
+            white-space: nowrap;
+        }
+        .record-value {
+            display: block;
+            margin: 2px 0;
+            font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+        .record-status {
+            display: block;
+            margin-bottom: 5px;
+            color: #52606d;
+            font-size: 0.8rem;
+        }
+        .empty {
+            color: #667085;
+        }
+        details {
+            margin-top: 18px;
+            color: #52606d;
+        }
+        details > summary {
+            cursor: pointer;
+            font-weight: bold;
+        }
+        .scope-note {
+            margin: 12px 0 0;
+            font-size: 0.88rem;
+        }
+        .site-footer {
+            max-width: 1000px;
+            margin: 20px auto;
+            color: #667085;
+            text-align: center;
+            font-size: 0.85rem;
+            line-height: 1.7;
+        }
+        .site-footer a {
+            color: #2563eb;
+        }
+        @media (max-width: 640px) {
+            body {
+                padding: 10px;
+            }
+            .container {
+                padding: 18px;
+            }
+            .input-form {
+                grid-template-columns: 1fr;
+            }
+            .input-group.domain-group, button {
+                grid-column: 1;
+            }
+            .record-table th {
+                width: 56px;
+            }
+        }
+    </style>
+</head>
+<body>
+<main class="container">
+    <h1>DNSレコード変更チェック</h1>
+    <p class="intro">Webサイト移転などで変更したDNSレコードを、入力名が属する権威サーバー（権威DNSサーバー）に直接問い合わせて確認します。</p>
+
+    <form id="record-check-form" class="input-form">
+        <div class="input-group domain-group">
+            <label for="domain">ドメイン名または URL</label>
+            <input id="domain" name="domain" type="text" placeholder="www.example.com" autocomplete="url" required>
+            <p class="help">例: example.com、www.example.com、https://www.example.com/</p>
+        </div>
+        <div class="input-group">
+            <label for="expected-a">期待する IPv4 アドレス (A)</label>
+            <input id="expected-a" type="text" placeholder="203.0.113.10" autocomplete="off">
+            <p class="help">任意。複数ある場合はカンマまたは空白で区切れます。</p>
+        </div>
+        <div class="input-group">
+            <label for="expected-aaaa">期待する IPv6 アドレス (AAAA)</label>
+            <input id="expected-aaaa" type="text" placeholder="2001:db8::10" autocomplete="off">
+            <p class="help">任意。指定した場合のみ、権威サーバーから得られたA/AAAAの回答と照合します。</p>
+        </div>
+        <button id="check-button" type="submit">権威サーバーを確認</button>
+    </form>
+
+    <div id="summary" class="summary" aria-live="polite"></div>
+    <section id="priority-section" class="result-section" hidden>
+        <h2>優先して確認する項目</h2>
+        <div id="expected-comparisons"></div>
+        <ul id="priority-findings" class="finding-list"></ul>
+    </section>
+    <section id="record-section" class="result-section" hidden>
+        <h2>権威サーバーからの応答</h2>
+        <div id="server-results"></div>
+    </section>
+    <section id="other-section" class="result-section" hidden>
+        <h2>その他の所見</h2>
+        <ul id="other-findings" class="finding-list"></ul>
+    </section>
+    <div id="error-message" role="alert"></div>
+    <details>
+        <summary>この結果の見方</summary>
+        <p>権威サーバーに直接問い合わせるため、フルサービスリゾルバー（キャッシュDNSサーバー）のキャッシュ状況は確認しません。A/AAAA の期待値を入力すると、その名前自身に設定されたアドレスを集合として比較します（TTL は比較しません）。CNAME の参照先は別途追跡せず、入力名への応答として返された内容を表示します。</p>
+        <p>入力名がゾーン頂点でない場合、NS/SOA が入力名にないのは通常の状態です。ゾーン頂点と入力名は分けて表示します。サーバーごとの応答は、この検査サーバーから観測した結果であり、地域別応答やスプリットホライズンの全体を示すものではありません。</p>
+    </details>
+</main>
+<footer class="site-footer">
+    © 2026 <a href="https://x.com/goto_ipv6" target="_blank" rel="noopener noreferrer">Y.Goto</a><br>
+    本ツールは検証・評価目的で提供されています。
+    <br><a href="/dns-delegation-check/">DNS委任チェッカー（DNSエンジニア向け）</a>
+    <br>本ツールの一部には <a href="https://x.com/tss_ontap_o" target="_blank" rel="noopener noreferrer">@tss_ontap_o</a> さんの研究成果を活用させていただいています。
+</footer>
+
+<script>
+const form = document.getElementById('record-check-form');
+const domainInput = document.getElementById('domain');
+const expectedAInput = document.getElementById('expected-a');
+const expectedAaaaInput = document.getElementById('expected-aaaa');
+const checkButton = document.getElementById('check-button');
+const summary = document.getElementById('summary');
+const errorMessage = document.getElementById('error-message');
+
+function normalizeDomain(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    try {
+        const url = new URL(raw.includes('://') ? raw : `https://${raw}`);
+        const hostname = url.hostname.replace(/\.$/, '').toLowerCase();
+        if (!hostname || hostname === 'localhost' || hostname.length > 253 ||
+            !/^(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)*[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/i.test(hostname)) return '';
+        return hostname;
+    } catch {
+        return '';
+    }
+}
+
+function normalizeAddress(value, type) {
+    const candidate = String(value || '').trim();
+    if (!candidate) return '';
+    if (type === 'A') {
+        const parts = candidate.split('.');
+        if (parts.length !== 4 || parts.some(part => !/^\d{1,3}$/.test(part) || Number(part) > 255)) return '';
+        return parts.map(Number).join('.');
+    }
+    if (!candidate.includes(':')) return '';
+    try {
+        return new URL(`http://[${candidate}]/`).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    } catch {
+        return '';
+    }
+}
+
+function parseExpectedAddresses(value, type) {
+    const values = String(value || '').split(/[\s,]+/).filter(Boolean);
+    const normalized = values.map(value => normalizeAddress(value, type));
+    return {
+        values: [...new Set(normalized.filter(Boolean))].sort(),
+        invalid: values.filter((value, index) => !normalized[index])
+    };
+}
+
+function stableValue(value) {
+    if (Array.isArray(value)) return value.map(stableValue);
+    if (value && typeof value === 'object') {
+        return Object.fromEntries(Object.keys(value).sort().map(key => [key, stableValue(value[key])]));
+    }
+    return value;
+}
+
+function normalizedRecordData(record) {
+    if (record.type === 'A' || record.type === 'AAAA') {
+        return normalizeAddress(record.data, record.type) || record.data;
+    }
+    if (record.type === 'NS' || record.type === 'CNAME') {
+        return String(record.data || '').toLowerCase().replace(/\.$/, '');
+    }
+    if (record.type === 'SOA' && record.data && typeof record.data === 'object') {
+        return stableValue({
+            ...record.data,
+            mname: String(record.data.mname || '').toLowerCase().replace(/\.$/, ''),
+            rname: String(record.data.rname || '').toLowerCase().replace(/\.$/, '')
+        });
+    }
+    return stableValue(record.data);
+}
+
+function isUsableAuthoritativeResult(result) {
+    return result?.authoritative === true && ['ANSWER', 'NO_DATA', 'NXDOMAIN'].includes(result.status);
+}
+
+function recordSignature(records) {
+    return JSON.stringify(records.map(record => [
+        record.type, String(record.name || '').toLowerCase().replace(/\.$/, ''),
+        normalizedRecordData(record)
+    ]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
+}
+
+function analyzeRecords(recordCheck, expected) {
+    const priority = [];
+    const other = [];
+    const expectedComparisons = [];
+    const servers = recordCheck?.servers || [];
+    const authoritativeServers = servers.filter(server =>
+        server.records.some(isUsableAuthoritativeResult)
+    );
+    if (servers.length === 0) {
+        priority.push({
+            severity: 'notice',
+            category: '確認不足',
+            title: '入力名の権威サーバーから応答を取得できませんでした',
+            detail: (recordCheck.unavailableServers || []).length > 0
+                ? `確認対象外: ${recordCheck.unavailableServers.map(server => `${server.serverName || server.server} (${server.reason})`).join(', ')}`
+                : '委任先を特定できないか、問い合わせ可能なサーバーがありません。'
+        });
+    } else if (recordCheck.incomplete) {
+        const failedQueries = servers.flatMap(server => server.records
+            .filter(record => !record.authoritative || !['ANSWER', 'NO_DATA', 'NXDOMAIN'].includes(record.status))
+            .map(record => `${server.serverName || server.server} ${record.type}: ${record.status}`));
+        const unavailable = (recordCheck.unavailableServers || [])
+            .map(server => `${server.serverName || server.server} (${server.reason})`);
+        priority.push({
+            severity: 'notice',
+            category: '確認不足',
+            title: '一部の問い合わせで権威応答を確認できませんでした',
+            detail: [...unavailable, ...failedQueries].join('; ') ||
+                '応答状況とエラーはサーバーごとの一覧を確認してください。'
+        });
+    }
+
+    for (const type of ['A', 'AAAA']) {
+        const wanted = expected[type] || [];
+        if (wanted.length === 0) continue;
+        const rows = [];
+        let mismatchCount = 0;
+        let checkedCount = 0;
+        for (const server of servers) {
+            const result = server.records.find(record => record.type === type);
+            if (!isUsableAuthoritativeResult(result)) {
+                rows.push({
+                    server: server.serverName || server.server,
+                    answer: result?.answers
+                        ?.filter(record => record.type === type &&
+                            String(record.name).toLowerCase().replace(/\.$/, '') === recordCheck.name)
+                        .map(record => normalizeAddress(record.data, type))
+                        .filter(Boolean).join(', ') || '未取得',
+                    result: `確認不能 (${result?.status || '未取得'})`,
+                    state: 'unconfirmed'
+                });
+                continue;
+            }
+            checkedCount++;
+            const values = [...new Set(result.answers
+                .filter(record => record.type === type &&
+                    String(record.name).toLowerCase().replace(/\.$/, '') === recordCheck.name)
+                .map(record => normalizeAddress(record.data, type))
+                .filter(Boolean))].sort();
+            const matches = JSON.stringify(values) === JSON.stringify(wanted);
+            if (!matches) mismatchCount++;
+            rows.push({
+                server: server.serverName || server.server,
+                answer: values.join(', ') || 'なし',
+                result: matches ? '一致' : '不一致',
+                state: matches ? 'match' : 'mismatch'
+            });
+        }
+        for (const server of recordCheck?.unavailableServers || []) {
+            rows.push({
+                server: server.serverName || server.server,
+                answer: '未取得',
+                result: `確認不能 (${server.reason})`,
+                state: 'unconfirmed'
+            });
+        }
+        if (rows.length === 0) {
+            rows.push({
+                server: '-',
+                answer: '未取得',
+                result: '確認不能 (権威サーバーを特定できません)',
+                state: 'unconfirmed'
+            });
+        }
+        const unconfirmedCount = rows.filter(row => row.state === 'unconfirmed').length;
+        if (mismatchCount > 0 || unconfirmedCount > 0) {
+            expectedComparisons.push({
+                type,
+                wanted,
+                rows,
+                mismatchCount,
+                checkedCount,
+                unconfirmedCount
+            });
+        }
+    }
+
+    for (const type of recordCheck?.queryTypes || []) {
+        const results = authoritativeServers
+            .map(server => server.records.find(record => record.type === type))
+            .filter(isUsableAuthoritativeResult);
+        if (results.length < 2) continue;
+        const signatures = new Set(results.map(result =>
+            JSON.stringify([result.status, result.rcode, recordSignature(result.answers)])
+        ));
+        if (signatures.size > 1) {
+            priority.push({
+                severity: 'warning',
+                category: '権威サーバー間の差異',
+                title: `${type} の回答が権威サーバー間で異なります`,
+                detail: '各サーバーの応答を下の一覧で確認してください。'
+            });
+        }
+    }
+
+    const cnameOwners = new Set();
+    const cnameConflictsByOwner = new Map();
+    for (const server of servers) {
+        const serverCnameOwners = new Set();
+        const serverOtherTypesByOwner = new Map();
+        for (const result of server.records) {
+            if (!isUsableAuthoritativeResult(result)) continue;
+            for (const record of result.answers) {
+                const owner = String(record.name).toLowerCase().replace(/\.$/, '');
+                if (record.type === 'CNAME') {
+                    cnameOwners.add(owner);
+                    serverCnameOwners.add(owner);
+                } else if (['A', 'AAAA', 'NS', 'SOA'].includes(record.type)) {
+                    const types = serverOtherTypesByOwner.get(owner) || new Set();
+                    types.add(record.type);
+                    serverOtherTypesByOwner.set(owner, types);
+                }
+            }
+        }
+        for (const owner of serverCnameOwners) {
+            const conflictingTypes = serverOtherTypesByOwner.get(owner);
+            if (!conflictingTypes?.size) continue;
+            const combined = cnameConflictsByOwner.get(owner) || new Set();
+            conflictingTypes.forEach(type => combined.add(type));
+            cnameConflictsByOwner.set(owner, combined);
+        }
+    }
+    for (const [owner, conflictingTypes] of cnameConflictsByOwner) {
+        priority.push({
+            severity: 'warning',
+            category: 'DNS仕様と現在の設定',
+            title: `${owner} に CNAME と他のレコードが同時に見つかりました`,
+            detail: `同じ権威サーバーの応答で CNAME と ${[...conflictingTypes].join(', ')} が確認されました。CNAME は原則として他のデータと共存できません。`
+        });
+    }
+
+    const invalidExpected = ['A', 'AAAA'].flatMap(type =>
+        (expected.invalid?.[type] || []).map(value => ({ type, value }))
+    );
+    if (invalidExpected.length > 0) {
+        other.push({
+            severity: 'notice',
+            category: '入力値',
+            title: '形式を確認できない期待値があります',
+            detail: invalidExpected.map(item => `${item.type}: ${item.value}`).join(', ')
+        });
+    }
+    if (recordCheck?.incomplete || servers.length === 0 ||
+        servers.some(server => server.records.some(record => !record.authoritative))) {
+        other.push({
+            severity: 'notice',
+            category: '確認範囲',
+            title: '一部の応答を確認できていません',
+            detail: servers.length === 0
+                ? (recordCheck.unavailableServers || []).length > 0
+                    ? `問い合わせ対象外: ${recordCheck.unavailableServers.map(server => `${server.serverName || server.server} (${server.reason})`).join(', ')}`
+                    : '入力名の権威サーバーを特定できなかったか、問い合わせ可能なサーバーがありません。'
+                : '応答状況とエラーはサーバーごとの一覧を確認してください。'
+        });
+    }
+    if (recordCheck?.zoneApex && recordCheck.zoneApex !== recordCheck.name) {
+        other.push({
+            severity: 'notice',
+            category: '入力名とDNSの構造',
+            title: '入力名はゾーン頂点ではありません',
+            detail: `入力名 ${recordCheck.name} の権威ゾーン頂点は ${recordCheck.zoneApex} です。入力名自身に NS/SOA がないことは通常、異常を意味しません。`
+        });
+    }
+    if (cnameOwners.has(recordCheck?.name)) {
+        other.push({
+            severity: 'notice',
+            category: '期待値とDNSの仕様',
+            title: '入力名に CNAME が設定されています',
+            detail: 'CNAME の参照先はこの検査では追跡しません。A/AAAA の期待値は入力名自身に設定されたアドレスとの比較です。'
+        });
+    }
+    if (!expected.A?.length && !expected.AAAA?.length &&
+        !(expected.invalid?.A?.length || expected.invalid?.AAAA?.length)) {
+        other.push({
+            severity: 'notice',
+            category: '期待値と現在の状態',
+            title: 'A/AAAA の期待値は指定されていません',
+            detail: '現在の権威サーバーの回答は表示しますが、引っ越し先の値かどうかは判定しません。'
+        });
+    }
+    return { priority, expectedComparisons, other };
+}
+
+function appendFinding(list, finding) {
+    const item = document.createElement('li');
+    item.className = `finding ${finding.severity}`;
+    const title = document.createElement('strong');
+    title.textContent = `[${finding.category}] ${finding.title}`;
+    const detail = document.createElement('span');
+    detail.textContent = finding.detail;
+    item.append(title, detail);
+    list.appendChild(item);
+}
+
+function formatRecordData(record) {
+    const { data, type } = record;
+    if (type === 'SOA' && data && typeof data === 'object') {
+        return [
+            `MNAME=${data.mname}`, `RNAME=${data.rname}`, `SERIAL=${data.serial}`,
+            `REFRESH=${data.refresh}`, `RETRY=${data.retry}`, `EXPIRE=${data.expire}`,
+            `MINIMUM=${data.minimum}`
+        ].join('; ');
+    }
+    if (data && typeof data === 'object') return JSON.stringify(data);
+    return String(data ?? '');
+}
+
+function renderRecordCheck(recordCheck, expected) {
+    const analysis = analyzeRecords(recordCheck, expected);
+    const hasExpectedMismatch = analysis.expectedComparisons.some(comparison => comparison.mismatchCount > 0);
+    const hasInvalidExpected = ['A', 'AAAA'].some(type => expected.invalid?.[type]?.length > 0);
+    const summaryTitle = document.createElement('p');
+    summaryTitle.className = `verdict ${hasExpectedMismatch || analysis.priority.some(item => item.severity === 'warning') ? 'warning'
+        : analysis.priority.length > 0 || hasInvalidExpected ? 'info'
+            : expected.A.length > 0 || expected.AAAA.length > 0 ? 'success' : 'info'}`;
+    summaryTitle.textContent = hasExpectedMismatch || analysis.priority.some(item => item.severity === 'warning')
+        ? '確認・対応が必要な差異があります'
+        : analysis.priority.length > 0
+            ? '権威サーバーの応答を十分に確認できませんでした'
+            : hasInvalidExpected
+                ? '期待値の形式を確認してください'
+            : expected.A.length > 0 || expected.AAAA.length > 0
+                ? '指定した期待値と権威サーバーの回答が一致しました'
+                : '権威サーバーの現在の回答を確認しました';
+    summary.replaceChildren(summaryTitle);
+    const metadata = document.createElement('p');
+    metadata.className = 'summary-meta';
+    metadata.textContent = `入力名: ${recordCheck.name} / ゾーン頂点: ${recordCheck.zoneApex || '特定できません'} / 権威サーバー: ${recordCheck.queriedServerCount} 台`;
+    summary.appendChild(metadata);
+    summary.classList.add('visible');
+
+    const prioritySection = document.getElementById('priority-section');
+    const expectedComparisons = document.getElementById('expected-comparisons');
+    expectedComparisons.replaceChildren();
+    for (const comparison of analysis.expectedComparisons) {
+        const panel = document.createElement('article');
+        panel.className = `expected-comparison ${comparison.mismatchCount > 0 ? 'warning' : 'notice'}`;
+        const heading = document.createElement('h3');
+        heading.textContent = `${comparison.type} レコード`;
+        const expectedText = document.createElement('p');
+        expectedText.textContent = `期待値: ${comparison.wanted.join(', ')}`;
+        const resultText = document.createElement('p');
+        resultText.textContent = comparison.mismatchCount > 0
+            ? `${comparison.checkedCount} 台の権威サーバーのうち ${comparison.mismatchCount} 台で不一致です。`
+            : `期待値を確認できた ${comparison.checkedCount} 台では一致しましたが、${comparison.unconfirmedCount} 件は確認できませんでした。`;
+        const wrapper = document.createElement('div');
+        wrapper.className = 'expected-table-scroll';
+        const table = document.createElement('table');
+        table.className = 'expected-table';
+        const head = document.createElement('thead');
+        const headerRow = document.createElement('tr');
+        for (const label of ['権威サーバー', '得られた回答', '判定']) {
+            const th = document.createElement('th');
+            th.scope = 'col';
+            th.textContent = label;
+            headerRow.appendChild(th);
+        }
+        head.appendChild(headerRow);
+        const body = document.createElement('tbody');
+        for (const rowData of comparison.rows) {
+            const row = document.createElement('tr');
+            row.className = rowData.state;
+            for (const value of [rowData.server, rowData.answer, rowData.result]) {
+                const cell = document.createElement('td');
+                cell.textContent = value;
+                row.appendChild(cell);
+            }
+            body.appendChild(row);
+        }
+        table.append(head, body);
+        wrapper.appendChild(table);
+        panel.append(heading, expectedText, resultText, wrapper);
+        expectedComparisons.appendChild(panel);
+    }
+    const priorityList = document.getElementById('priority-findings');
+    priorityList.replaceChildren();
+    analysis.priority.forEach(finding => appendFinding(priorityList, finding));
+    priorityList.hidden = analysis.priority.length === 0;
+    prioritySection.hidden = analysis.priority.length === 0 && analysis.expectedComparisons.length === 0;
+
+    const serverResults = document.getElementById('server-results');
+    serverResults.replaceChildren();
+    for (const server of recordCheck.servers) {
+        const card = document.createElement('article');
+        card.className = 'server-card';
+        const heading = document.createElement('h3');
+        heading.textContent = `${server.serverName ? `${server.serverName} ` : ''}(${server.server})`;
+        card.appendChild(heading);
+        const table = document.createElement('table');
+        table.className = 'record-table';
+        const body = document.createElement('tbody');
+        for (const result of server.records) {
+            const row = document.createElement('tr');
+            const typeCell = document.createElement('th');
+            typeCell.scope = 'row';
+            typeCell.textContent = result.type;
+            const valueCell = document.createElement('td');
+            const status = document.createElement('span');
+            status.className = 'record-status';
+            status.textContent = `${result.authoritative ? '権威応答 (AA=1)' : '非権威・未確認 (AA=0)'} / ${result.rcode || 'DNS応答なし'} / ${result.status}`;
+            valueCell.appendChild(status);
+            if (result.answers.length > 0) {
+                for (const record of result.answers) {
+                    const value = document.createElement('span');
+                    value.className = 'record-value';
+                    value.textContent = `${record.type} ${record.name} → ${formatRecordData(record)}${record.ttl === undefined ? '' : ` (TTL ${record.ttl})`}`;
+                    valueCell.appendChild(value);
+                }
+            } else {
+                const empty = document.createElement('span');
+                empty.className = 'empty';
+                empty.textContent = result.authoritative && result.status === 'NXDOMAIN'
+                    ? 'NXDOMAIN（名前が存在しません）'
+                    : result.authoritative && result.status === 'NO_DATA'
+                        ? '該当レコードなし'
+                        : result.detail || '回答を取得できませんでした';
+                valueCell.appendChild(empty);
+            }
+            row.append(typeCell, valueCell);
+            body.appendChild(row);
+        }
+        table.appendChild(body);
+        card.appendChild(table);
+        serverResults.appendChild(card);
+    }
+    document.getElementById('record-section').hidden = recordCheck.servers.length === 0;
+
+    const otherList = document.getElementById('other-findings');
+    otherList.replaceChildren();
+    analysis.other.forEach(finding => appendFinding(otherList, finding));
+    document.getElementById('other-section').hidden = analysis.other.length === 0;
+}
+
+form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const domain = normalizeDomain(domainInput.value);
+    const expectedA = parseExpectedAddresses(expectedAInput.value, 'A');
+    const expectedAaaa = parseExpectedAddresses(expectedAaaaInput.value, 'AAAA');
+    if (!domain) {
+        errorMessage.textContent = '有効なドメイン名または URL を入力してください。';
+        return;
+    }
+    const invalidExpected = [
+        ...expectedA.invalid.map(value => `A: ${value}`),
+        ...expectedAaaa.invalid.map(value => `AAAA: ${value}`)
+    ];
+    if (invalidExpected.length > 0) {
+        errorMessage.textContent = `期待する IP アドレスの形式が不正です (${invalidExpected.join(', ')})。`;
+        summary.classList.remove('visible');
+        document.getElementById('priority-section').hidden = true;
+        document.getElementById('record-section').hidden = true;
+        document.getElementById('other-section').hidden = true;
+        return;
+    }
+    domainInput.value = domain;
+    localStorage.setItem('dns-record-check-domain', domain);
+    const expected = {
+        A: expectedA.values,
+        AAAA: expectedAaaa.values,
+        invalid: { A: expectedA.invalid, AAAA: expectedAaaa.invalid }
+    };
+    errorMessage.textContent = '';
+    summary.classList.remove('visible');
+    document.getElementById('priority-section').hidden = true;
+    document.getElementById('record-section').hidden = true;
+    document.getElementById('other-section').hidden = true;
+    checkButton.disabled = true;
+    checkButton.textContent = '確認中...';
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 125000);
+    try {
+        const response = await fetch('./api/record-check', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ domain }),
+            signal: controller.signal
+        });
+        const data = await response.json();
+        if (!response.ok || data.success !== true || !data.recordCheck) {
+            throw new Error(data.error || 'DNSレコードを確認できませんでした。');
+        }
+        renderRecordCheck(data.recordCheck, expected);
+    } catch (error) {
+        errorMessage.textContent = error.name === 'AbortError'
+            ? '問い合わせがタイムアウトしました。時間をおいて再度お試しください。'
+            : error.message || 'DNSレコードを確認できませんでした。';
+    } finally {
+        clearTimeout(timeoutId);
+        checkButton.disabled = false;
+        checkButton.textContent = '権威サーバーを確認';
+    }
+});
+
+const initialDomain = new URLSearchParams(window.location.search).get('domain') ||
+    localStorage.getItem('dns-record-check-domain') || '';
+if (initialDomain) {
+    domainInput.value = initialDomain;
+    if (new URLSearchParams(window.location.search).has('domain')) form.requestSubmit();
+}
+</script>
+</body>
+</html>

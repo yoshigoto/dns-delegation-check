@@ -41,8 +41,11 @@ const RATE_LIMIT_MAX_REQUESTS_PER_CLIENT = 10;
 const REFERRAL_GLUE_POLICY = 'in-domain-only';
 
 const indexHtml = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
-const inlineScriptHashes = [...indexHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)]
-    .map(([, script]) => `'sha256-${crypto.createHash('sha256').update(script, 'utf8').digest('base64')}'`);
+const recordCheckHtml = fs.readFileSync(path.join(__dirname, 'dns-record-check', 'index.html'), 'utf8');
+const inlineScriptHashes = [indexHtml, recordCheckHtml].flatMap(html =>
+    [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+        .map(([, script]) => `'sha256-${crypto.createHash('sha256').update(script, 'utf8').digest('base64')}'`)
+);
 const CONTENT_SECURITY_POLICY = [
     "default-src 'none'",
     `script-src ${inlineScriptHashes.join(' ') || "'none'"}`,
@@ -82,11 +85,16 @@ function createApp({
             : indexHtml;
         res.type('html').send(html);
     });
+    app.get(['/dns-record-check', '/dns-record-check/'], (req, res) => {
+        res.type('html').send(recordCheckHtml);
+    });
     const dnsDependencies = {
         queryDirectlyUDP: queryUDP, resolveServerIPs: resolveIPs, nsAddressCache: createDnsResponseCache(),
         ...(queryTCP ? { queryDirectlyTCP: queryTCP } : {})
     };
     app.post('/api/trace', (req, res) => handleTrace(req, res, dnsDependencies));
+    app.post(['/api/record-check', '/dns-record-check/api/record-check'],
+        (req, res) => handleTrace(req, res, dnsDependencies, true));
 
     // 不正な JSON 等でスタックトレースを含む既定のエラーページを返さない。
     app.use((error, req, res, next) => {
@@ -1333,6 +1341,16 @@ async function checkColocatedServers(zone, serverIPs, serverNameMap, dnsResponse
 async function traceDomain(zoneName, servers, dnsResponseCache, parentIP = null, currentDepth = 1, expectedNSList = [], parentGlueMap = {}, dependencies = {}, serverNameMap = {}, currentZone = '', visitedServerIPs = []) {
     const resolveIPs = dependencies.resolveServerIPs || resolveServerIPs;
     const queryUDP = createQueryFunction(dependencies);
+    const recordCheckUnavailableServers = dependencies.recordCheckUnavailableServers;
+    const recordUnavailableRecordCheckServer = (server, serverName, reason, detail) => {
+        if (!recordCheckUnavailableServers) return;
+        recordCheckUnavailableServers.set(`${server}|${reason}`, {
+            server,
+            serverName: serverName || '',
+            reason,
+            detail
+        });
+    };
     // TCP での応答確認は、TCP の問い合わせ関数を差し替えた場合か、実通信の場合だけ行う
     // (UDP だけを差し替えたテストなどで、実ネットワークへ送らないようにする)。
     const queryTCP = dependencies.queryDirectlyTCP || usesDefaultTransport(dependencies)
@@ -1639,6 +1657,24 @@ async function traceDomain(zoneName, servers, dnsResponseCache, parentIP = null,
 
             logEntry.fallbackAddressNotes = [];
             const { allowed: allowedServerIPs, blocked: blockedServerIPs, truncated: truncatedServerIPs } = selectServerIPs(nextServerIPs, dependencies);
+            if (currentDepth === 1 && delegatedZone === normalizeDnsName(zoneName)) {
+                for (const ip of blockedServerIPs) {
+                    recordUnavailableRecordCheckServer(ip, nextServerNameMap[ip], 'LAME_DELEGATION_NON_PUBLIC_ADDRESS',
+                        `委任先 NS の IP アドレス (${ip}) はグローバルユニキャストアドレスではないため、問い合わせを行いません。`);
+                }
+                for (const ip of truncatedServerIPs) {
+                    recordUnavailableRecordCheckServer(ip, nextServerNameMap[ip], 'ADDRESS_LIMIT_EXCEEDED',
+                        `NS の IP アドレスが上限 (${MAX_NS_ADDRESSES_PER_REFERRAL}) を超えたため、${ip} には問い合わせていません。`);
+                }
+                for (const resolution of nsAddressResolutions) {
+                    if (resolution.resolvedIps?.length) continue;
+                    const reason = resolution.status === 'SKIPPED'
+                        ? 'QUERY_LIMIT_EXCEEDED'
+                        : 'LAME_DELEGATION_NO_NS_IP_ADDRESS';
+                    recordUnavailableRecordCheckServer(resolution.nsName, resolution.nsName, reason,
+                        `委任先 NS (${resolution.nsName}) の IP アドレスを取得できないため、問い合わせできません。`);
+                }
+            }
             Object.assign(logEntry, buildAddressSelectionNotes([], truncatedServerIPs, nextServerNameMap));
             for (const blockedServerIp of blockedServerIPs) {
                 results.push({
@@ -1709,7 +1745,71 @@ async function traceDomain(zoneName, servers, dnsResponseCache, parentIP = null,
     return serverResults.flat();
 }
 
-async function handleTrace(req, res, dnsDependencies) {
+async function queryDomainRecords(domainName, zoneApex, traceLog, dnsResponseCache, dependencies) {
+    const queryUDP = createQueryFunction(dependencies);
+    const queryTypes = ['A', 'AAAA', 'NS', 'SOA', 'CNAME'];
+    const skippedStatuses = new Set([
+        'ADDRESS_LIMIT_EXCEEDED',
+        'LAME_DELEGATION_NO_NS_IP_ADDRESS',
+        'LAME_DELEGATION_NON_PUBLIC_ADDRESS',
+        'QUERY_LIMIT_EXCEEDED'
+    ]);
+    const childServerLogs = getChildServerLogs(traceLog);
+    const servers = childServerLogs
+        .filter(log => !skippedStatuses.has(log.status))
+        .map(log => ({ server: log.server, serverName: log.serverName || '' }));
+    const queriedServers = new Set(servers.map(server => server.server));
+    const unavailableServerCandidates = childServerLogs
+        .filter(log => skippedStatuses.has(log.status))
+        .map(log => ({ server: log.server, serverName: log.serverName || '', reason: log.status }));
+    for (const server of dependencies.recordCheckUnavailableServers?.values() || []) {
+        if (!queriedServers.has(server.server)) unavailableServerCandidates.push(server);
+    }
+    const unavailableServers = [...new Map(unavailableServerCandidates.map(server =>
+        [`${server.server}|${server.reason}`, server]
+    )).values()];
+    const serverResults = await Promise.all(servers.map(async server => {
+        const records = await Promise.all(queryTypes.map(async type => {
+            const response = await queryUDP(domainName, server.server, dnsResponseCache, type);
+            const aa = !response.error && (response.flags & (dnsPacket.AUTHORITATIVE_ANSWER || 1024)) !== 0;
+            const rcode = response.error ? null : response.rcode || 'NOERROR';
+            const answers = (response.answers || [])
+                .filter(record => queryTypes.includes(record.type))
+                .map(record => ({
+                    type: record.type,
+                    name: normalizeDnsName(record.name),
+                    data: record.data,
+                    ...(Number.isFinite(record.ttl) ? { ttl: record.ttl } : {})
+                }));
+            const status = response.error || (rcode !== 'NOERROR' ? rcode
+                : !aa ? 'NON_AUTHORITATIVE'
+                    : answers.length > 0 ? 'ANSWER' : 'NO_DATA');
+            return {
+                type,
+                status,
+                rcode,
+                authoritative: aa,
+                answers,
+                ...(response.error ? { error: response.error, detail: response.detail || '' } : {})
+            };
+        }));
+        return { ...server, records };
+    }));
+    return {
+        name: domainName,
+        zoneApex,
+        queryTypes,
+        queriedServerCount: serverResults.length,
+        servers: serverResults,
+        unavailableServers,
+        incomplete: serverResults.length === 0 || unavailableServers.length > 0 ||
+            serverResults.some(server => server.records.some(record =>
+                !record.authoritative || !['ANSWER', 'NO_DATA', 'NXDOMAIN'].includes(record.status)
+            ))
+    };
+}
+
+async function handleTrace(req, res, dnsDependencies, includeRecords = false) {
     // `domain` is the established API field; its normalized value is a domain name.
     const domainName = typeof req.body?.domain === 'string' ? normalizeUserDomain(req.body.domain) : '';
     if (!domainName) {
@@ -1730,7 +1830,8 @@ async function handleTrace(req, res, dnsDependencies) {
         ...dnsDependencies,
         signal: abortController.signal,
         isAllowedServerIP: isPublicServerIP,
-        queryBudget: createQueryBudget(MAX_QUERIES_PER_TRACE)
+        queryBudget: createQueryBudget(MAX_QUERIES_PER_TRACE),
+        ...(includeRecords ? { recordCheckUnavailableServers: new Map() } : {})
     };
 
     try {
@@ -1818,6 +1919,9 @@ async function handleTrace(req, res, dnsDependencies) {
         // 親サーバーごとに委任先が異なる場合、traceDomain は一部のサーバーだけで SOA を比較するため、全体で比較し直す
         summarizeSoaResponses(getChildServerLogs(traceLog));
 
+        const recordCheck = includeRecords
+            ? await queryDomainRecords(domainName, zoneApexInfo.zoneApex || '', traceLog, dnsResponseCache, traceDependencies)
+            : null;
         if (traceDependencies.queryBudget.exhausted) {
             traceLog.push({
                 server: '',
@@ -1866,7 +1970,7 @@ async function handleTrace(req, res, dnsDependencies) {
             delete log.apexCnameCheckComplete;
         }
 
-        res.json({
+        const result = {
             success: true,
             parentDelegationUnavailable: zoneApexInfo.parentDelegationUnavailable === true,
             parentGlueInfos: zoneApexInfo.parentGlueInfos || [],
@@ -1874,9 +1978,11 @@ async function handleTrace(req, res, dnsDependencies) {
             childNsComparison,
             childSoaComparison,
             apexAssessment,
+            ...(recordCheck ? { recordCheck } : {}),
             zoneApexLog: [...explorationLog],
             traceLog: [...traceLog]
-        });
+        };
+        res.json(includeRecords ? { success: true, recordCheck } : result);
     } catch (error) {
         console.error(`[trace] ${domainName}:`, error);
         if (!res.destroyed && !res.headersSent) res.status(500).json({ success: false, error: '内部エラーが発生しました。' });

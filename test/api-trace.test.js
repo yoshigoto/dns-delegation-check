@@ -25,21 +25,24 @@ function authoritative(answers) {
 function createDnsFixture({
     mismatch = false, colocated = false, cname = false, childRrsets = null,
     timeoutChildIPs = [], nonAuthoritativeChildIPs = [], childOnlyServers = [],
-    childSoaSerials = [], timeoutChildAaaa = false,
+    childSoaSerials = [], timeoutChildAaaa = false, recordAnswersByServer = {},
+    blockedChildServerIP = '', childServerTargets = null, unresolvedChildNSNames = [],
     colocatedNsResponse, colocatedSoaResponse, colocatedDsResponse
 } = {}) {
     const queries = [];
     const resolutions = [];
-    const childServers = childRrsets
-        ? [{ ip: childIP, name: 'ns1.example.com' }, { ip: '8.8.4.4', name: 'ns2.example.com' }]
-        : [{ ip: childIP, name: 'ns.example.com' }];
+    const childServers = childServerTargets || (childRrsets
+        ? [{ ip: childIP, name: 'ns1.example.com' }, { ip: blockedChildServerIP || '8.8.4.4', name: 'ns2.example.com' }]
+        : [{ ip: childIP, name: 'ns.example.com' }]);
     const parentResponse = colocated
         ? colocatedNsResponse ?? authoritative([{ type: 'NS', name: 'example.com', data: 'ns.com' }])
         : {
             flags: 0,
             answers: [],
             authorities: childServers.map(server => ({ type: 'NS', name: 'example.com', data: server.name })),
-            additionals: childServers.map(server => ({ type: 'A', name: server.name, data: server.ip }))
+            additionals: childServers
+                .filter(server => !unresolvedChildNSNames.includes(server.name))
+                .map(server => ({ type: 'A', name: server.name, data: server.ip }))
         };
     const childResponses = childServers.flatMap((server, index) => {
         const nsNames = childRrsets?.[index] || [mismatch ? 'other.example.com' : server.name];
@@ -95,6 +98,10 @@ function createDnsFixture({
             [`${parentIP}|example.com|DS`, colocatedDsResponse ?? authoritative([{ type: 'DS', name: 'example.com', data: {} }])]
         ] : []),
         ...childResponses,
+        ...childServers.flatMap(server => ['A', 'AAAA'].map(type => [
+            `${server.ip}|example.com|${type}`,
+            authoritative(recordAnswersByServer[server.ip]?.[type] || [])
+        ])),
         ...childOnlyResponses
     ]);
 
@@ -165,6 +172,32 @@ async function requestTrace(baseUrl, domain = 'example.com') {
     }
     return body;
 }
+
+async function requestRecordCheck(baseUrl, domain = 'example.com', route = '/api/record-check') {
+    const response = await fetch(`${baseUrl}${route}`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'X-Forwarded-For': `192.0.2.${++traceClientId}`
+        },
+        body: JSON.stringify({ domain })
+    });
+    const body = await response.json();
+    return { response, body };
+}
+
+test('GET /dns-record-check/ は専用ページとその inline script 用 CSP を返す', async t => {
+    await withServer(t, {}, async baseUrl => {
+        const response = await fetch(`${baseUrl}/dns-record-check/`);
+        const html = await response.text();
+        const csp = response.headers.get('content-security-policy') || '';
+
+        assert.equal(response.status, 200);
+        assert.match(html, /<title>DNSレコード変更チェック<\/title>/);
+        assert.match(html, /id="expected-a"/);
+        assert.ok((csp.match(/sha256-/g) || []).length >= 2);
+    });
+});
 
 // 2 台の親サーバーが異なる委任を返す DNS の模擬応答。referrals は親サーバーごとの [NS 名, Glue] の一覧、
 // childAddresses は子の権威サーバーが返す NS 名ごとの A レコード。
@@ -308,6 +341,7 @@ test('POST /api/trace は正常な委任を HTTP 200 と所定の JSON で返す
             missingServers: [],
             unavailableServers: []
         });
+
         assert.deepEqual(body.childNsComparison, {
             status: 'SINGLE_SERVER',
             queriedServerCount: 1,
@@ -352,6 +386,97 @@ test('POST /api/trace は正常な委任を HTTP 200 と所定の JSON で返す
         const nextDependencies = fixture.resolutions[1].dependencies;
         assert.notEqual(nextDependencies.dnsResponseCache, dependencies.dnsResponseCache);
         assert.notEqual(nextDependencies.signal, dependencies.signal);
+    });
+});
+
+test('POST /api/record-check は入力名のレコードを各権威サーバーから取得する', async t => {
+    const fixture = createDnsFixture({
+        recordAnswersByServer: {
+            [childIP]: {
+                A: [{ type: 'A', name: 'example.com', data: '203.0.113.10', ttl: 300 }]
+            }
+        }
+    });
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const { response, body } = await requestRecordCheck(baseUrl, 'example.com', '/dns-record-check/api/record-check');
+
+        assert.equal(response.status, 200);
+        assert.equal(body.success, true);
+        assert.deepEqual(Object.keys(body).sort(), ['recordCheck', 'success']);
+        assert.equal(body.recordCheck.name, 'example.com');
+        assert.equal(body.recordCheck.zoneApex, 'example.com');
+        assert.deepEqual(body.recordCheck.queryTypes, ['A', 'AAAA', 'NS', 'SOA', 'CNAME']);
+        assert.deepEqual(body.recordCheck.servers.map(server => server.server), [childIP]);
+        assert.deepEqual(body.recordCheck.servers[0].records.find(record => record.type === 'A').answers, [
+            { type: 'A', name: 'example.com', data: '203.0.113.10', ttl: 300 }
+        ]);
+        assert.ok(fixture.queries.some(query =>
+            query.serverIP === childIP && query.name === 'example.com' && query.type === 'A'
+        ));
+        const apiResponse = await requestRecordCheck(baseUrl);
+        assert.deepEqual(apiResponse.body.recordCheck, body.recordCheck);
+    });
+});
+
+test('POST /api/record-check は到達可能な権威サーバーが一部でも未確認先を網羅性に含める', async t => {
+    const fixture = createDnsFixture({
+        childRrsets: [['ns1.example.com'], ['ns2.example.com']],
+        blockedChildServerIP: '127.0.0.1'
+    });
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const { response, body } = await requestRecordCheck(baseUrl);
+        const recordCheck = body.recordCheck;
+
+        assert.equal(response.status, 200);
+        assert.deepEqual(recordCheck.servers.map(server => server.server), [childIP]);
+        assert.deepEqual(recordCheck.unavailableServers, [{
+            server: '127.0.0.1',
+            serverName: 'ns2.example.com',
+            reason: 'LAME_DELEGATION_NON_PUBLIC_ADDRESS',
+            detail: '委任先 NS の IP アドレス (127.0.0.1) はグローバルユニキャストアドレスではないため、問い合わせを行いません。'
+        }]);
+        assert.equal(recordCheck.incomplete, true);
+        assert.ok(fixture.queries.every(query => query.serverIP !== '127.0.0.1'));
+    });
+});
+
+test('POST /api/record-check は上限超過で追跡できない委任先を未確認として数える', async t => {
+    const nsNames = Array.from({ length: 33 }, (_, index) => `ns${index + 1}.example.com`);
+    const childServerTargets = nsNames.map((name, index) => ({ name, ip: `9.9.9.${index + 1}` }));
+    const fixture = createDnsFixture({
+        childServerTargets,
+        childRrsets: nsNames.map(() => nsNames)
+    });
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const { response, body } = await requestRecordCheck(baseUrl);
+        const recordCheck = body.recordCheck;
+        const skipped = childServerTargets.at(-1);
+
+        assert.equal(response.status, 200);
+        assert.equal(recordCheck.queriedServerCount, 32);
+        assert.deepEqual(recordCheck.unavailableServers.map(({ server, serverName, reason }) =>
+            [server, serverName, reason]), [[skipped.ip, skipped.name, 'ADDRESS_LIMIT_EXCEEDED']]);
+        assert.equal(recordCheck.incomplete, true);
+        assert.ok(fixture.queries.every(query => query.serverIP !== skipped.ip));
+    });
+});
+
+test('POST /api/record-check は IP アドレスを解決できない委任先を未確認として数える', async t => {
+    const fixture = createDnsFixture({
+        childRrsets: [['ns1.example.com', 'ns2.example.com'], ['ns1.example.com', 'ns2.example.com']],
+        unresolvedChildNSNames: ['ns2.example.com']
+    });
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const { response, body } = await requestRecordCheck(baseUrl);
+        const recordCheck = body.recordCheck;
+
+        assert.equal(response.status, 200);
+        assert.deepEqual(recordCheck.servers.map(server => server.server), [childIP]);
+        assert.deepEqual(recordCheck.unavailableServers.map(({ server, serverName, reason }) =>
+            [server, serverName, reason]), [[
+            'ns2.example.com', 'ns2.example.com', 'LAME_DELEGATION_NO_NS_IP_ADDRESS'
+        ]]);
+        assert.equal(recordCheck.incomplete, true);
     });
 });
 
