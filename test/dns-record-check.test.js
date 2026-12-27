@@ -178,11 +178,49 @@ test('期待値の不一致はレコード種別ごとのテーブルに集約�
     assert.equal(panels.length, 1);
     assert.equal(panels[0].children[0].textContent, 'A レコード');
     assert.equal(panels[0].children[1].textContent, '期待値: 203.0.113.10');
-    assert.match(panels[0].children[2].textContent, /2 台で不一致/);
+    assert.match(panels[0].children[2].textContent, /2 件で不一致/);
+    assert.equal(panels[0].children[3].children[0].children[0].children[0].children[0].textContent, '権威サーバー名 / 問い合わせ先 IP');
     assert.equal(panels[0].children[3].children[0].children[0].children[0].children[1].textContent, '得られた回答');
     const rows = panels[0].children[3].children[0].children[1].children;
     assert.equal(rows.length, 3);
+    assert.equal(rows[0].children[0].textContent, 'ns1.example.com (192.0.2.1)');
     assert.deepEqual(Array.from(rows, row => row.className), ['match', 'mismatch', 'mismatch']);
+});
+
+test('期待値比較は接続先 IP ごとに判定し、権威サーバー名と IP を併記する', () => {
+    const { renderRecordCheck, elements } = loadAnalysis();
+    const servers = ['ns1.example.com', 'ns2.example.com', 'ns3.example.com'].flatMap((serverName, index) => [
+        `192.0.2.${index + 1}`,
+        `2001:db8::${index + 1}`
+    ].map(server => ({
+        server,
+        serverName,
+        records: [{
+            type: 'A',
+            status: 'ANSWER',
+            authoritative: true,
+            answers: [{ type: 'A', name: 'www.example.com', data: '198.51.100.10' }]
+        }]
+    })));
+
+    renderRecordCheck({
+        name: 'www.example.com',
+        zoneApex: 'example.com',
+        queryTypes: ['A'],
+        queriedServerCount: 6,
+        incomplete: false,
+        servers
+    }, { A: ['203.0.113.10'], AAAA: [], invalid: { A: [], AAAA: [] } });
+
+    const summary = elements.get('summary');
+    const comparison = elements.get('expected-comparisons').children[0];
+    const rows = comparison.children[3].children[0].children[1].children;
+    assert.match(summary.children[1].textContent, /問い合わせ先 IP アドレス: 6 件/);
+    assert.match(comparison.children[2].textContent, /回答を確認できた 6 件の問い合わせ先 IP アドレスのうち 6 件で不一致/);
+    assert.equal(rows.length, 6);
+    assert.equal(rows[0].children[0].textContent, 'ns1.example.com (192.0.2.1)');
+    assert.equal(rows[1].children[0].textContent, 'ns1.example.com (2001:db8::1)');
+    assert.ok(Array.from(rows, row => row.children[0].textContent).every(value => value.includes('(')));
 });
 
 test('空の DNS 応答はステータスを保持し、NODATA と DNS エラーを区別する', () => {

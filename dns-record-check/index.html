@@ -426,6 +426,11 @@ function isUsableAuthoritativeResult(result) {
     return result?.authoritative === true && ['ANSWER', 'NO_DATA', 'NXDOMAIN'].includes(result.status);
 }
 
+function formatServerDestination(server) {
+    const name = server.serverName || '';
+    return name && name !== server.server ? `${name} (${server.server})` : server.server;
+}
+
 function recordSignature(records) {
     return JSON.stringify(records.map(record => [
         record.type, String(record.name || '').toLowerCase().replace(/\.$/, ''),
@@ -447,15 +452,15 @@ function analyzeRecords(recordCheck, expected) {
             category: '確認不足',
             title: '入力名の権威サーバーから応答を取得できませんでした',
             detail: (recordCheck.unavailableServers || []).length > 0
-                ? `確認対象外: ${recordCheck.unavailableServers.map(server => `${server.serverName || server.server} (${server.reason})`).join(', ')}`
+                ? `確認対象外: ${recordCheck.unavailableServers.map(server => `${formatServerDestination(server)} (${server.reason})`).join(', ')}`
                 : '委任先を特定できないか、問い合わせ可能なサーバーがありません。'
         });
     } else if (recordCheck.incomplete) {
         const failedQueries = servers.flatMap(server => server.records
             .filter(record => !record.authoritative || !['ANSWER', 'NO_DATA', 'NXDOMAIN'].includes(record.status))
-            .map(record => `${server.serverName || server.server} ${record.type}: ${record.status}`));
+            .map(record => `${formatServerDestination(server)} ${record.type}: ${record.status}`));
         const unavailable = (recordCheck.unavailableServers || [])
-            .map(server => `${server.serverName || server.server} (${server.reason})`);
+            .map(server => `${formatServerDestination(server)} (${server.reason})`);
         priority.push({
             severity: 'notice',
             category: '確認不足',
@@ -475,7 +480,7 @@ function analyzeRecords(recordCheck, expected) {
             const result = server.records.find(record => record.type === type);
             if (!isUsableAuthoritativeResult(result)) {
                 rows.push({
-                    server: server.serverName || server.server,
+                    server: formatServerDestination(server),
                     answer: result?.answers
                         ?.filter(record => record.type === type &&
                             String(record.name).toLowerCase().replace(/\.$/, '') === recordCheck.name)
@@ -495,7 +500,7 @@ function analyzeRecords(recordCheck, expected) {
             const matches = JSON.stringify(values) === JSON.stringify(wanted);
             if (!matches) mismatchCount++;
             rows.push({
-                server: server.serverName || server.server,
+                server: formatServerDestination(server),
                 answer: values.join(', ') || 'なし',
                 result: matches ? '一致' : '不一致',
                 state: matches ? 'match' : 'mismatch'
@@ -503,7 +508,7 @@ function analyzeRecords(recordCheck, expected) {
         }
         for (const server of recordCheck?.unavailableServers || []) {
             rows.push({
-                server: server.serverName || server.server,
+                server: formatServerDestination(server),
                 answer: '未取得',
                 result: `確認不能 (${server.reason})`,
                 state: 'unconfirmed'
@@ -603,7 +608,7 @@ function analyzeRecords(recordCheck, expected) {
             title: '一部の応答を確認できていません',
             detail: servers.length === 0
                 ? (recordCheck.unavailableServers || []).length > 0
-                    ? `問い合わせ対象外: ${recordCheck.unavailableServers.map(server => `${server.serverName || server.server} (${server.reason})`).join(', ')}`
+                    ? `問い合わせ対象外: ${recordCheck.unavailableServers.map(server => `${formatServerDestination(server)} (${server.reason})`).join(', ')}`
                     : '入力名の権威サーバーを特定できなかったか、問い合わせ可能なサーバーがありません。'
                 : '応答状況とエラーはサーバーごとの一覧を確認してください。'
         });
@@ -680,7 +685,7 @@ function renderRecordCheck(recordCheck, expected) {
     summary.replaceChildren(summaryTitle);
     const metadata = document.createElement('p');
     metadata.className = 'summary-meta';
-    metadata.textContent = `入力名: ${recordCheck.name} / ゾーン頂点: ${recordCheck.zoneApex || '特定できません'} / 権威サーバー: ${recordCheck.queriedServerCount} 台`;
+    metadata.textContent = `入力名: ${recordCheck.name} / ゾーン頂点: ${recordCheck.zoneApex || '特定できません'} / 問い合わせ先 IP アドレス: ${recordCheck.queriedServerCount} 件`;
     summary.appendChild(metadata);
     summary.classList.add('visible');
 
@@ -696,15 +701,15 @@ function renderRecordCheck(recordCheck, expected) {
         expectedText.textContent = `期待値: ${comparison.wanted.join(', ')}`;
         const resultText = document.createElement('p');
         resultText.textContent = comparison.mismatchCount > 0
-            ? `${comparison.checkedCount} 台の権威サーバーのうち ${comparison.mismatchCount} 台で不一致です。`
-            : `期待値を確認できた ${comparison.checkedCount} 台では一致しましたが、${comparison.unconfirmedCount} 件は確認できませんでした。`;
+            ? `回答を確認できた ${comparison.checkedCount} 件の問い合わせ先 IP アドレスのうち ${comparison.mismatchCount} 件で不一致です。${comparison.unconfirmedCount > 0 ? ` ${comparison.unconfirmedCount} 件は確認できませんでした。` : ''}`
+            : `期待値を確認できた ${comparison.checkedCount} 件の問い合わせ先 IP アドレスでは一致しましたが、${comparison.unconfirmedCount} 件は確認できませんでした。`;
         const wrapper = document.createElement('div');
         wrapper.className = 'expected-table-scroll';
         const table = document.createElement('table');
         table.className = 'expected-table';
         const head = document.createElement('thead');
         const headerRow = document.createElement('tr');
-        for (const label of ['権威サーバー', '得られた回答', '判定']) {
+        for (const label of ['権威サーバー名 / 問い合わせ先 IP', '得られた回答', '判定']) {
             const th = document.createElement('th');
             th.scope = 'col';
             th.textContent = label;
