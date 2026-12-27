@@ -291,23 +291,36 @@ test('サマリーに親の委任 NS と子の権威 NS の比較結果を表示
     );
 });
 
-test('親子 NS の不一致をその他の確認結果に表示し、委任チェッカーへリンクする', () => {
+test('親子 NS の不一致を警告と優先所見に表示し、委任チェッカーへリンクする', () => {
     const { renderRecordCheck, elements } = loadAnalysis();
-    renderRecordCheck({
+    const recordCheck = {
         name: 'www.example.com',
         zoneApex: 'example.com',
-        queryTypes: [],
+        queryTypes: ['A'],
         queriedServerCount: 1,
         incomplete: false,
-        servers: [],
+        servers: [{
+            server: '192.0.2.1',
+            serverName: 'ns1.example.com',
+            records: [{
+                type: 'A', status: 'ANSWER', rcode: 'NOERROR', authoritative: true,
+                answers: [{ type: 'A', name: 'www.example.com', data: '203.0.113.10' }]
+            }]
+        }],
         parentChildNsComparison: {
-            checkedServerCount: 2,
+            checkedServerCount: 1,
             matchingServerCount: 0,
-            mismatchingServerCount: 2
+            mismatchingServerCount: 1
         }
-    }, { A: [], AAAA: [], invalid: { A: [], AAAA: [] } });
+    };
+    const expected = { A: ['203.0.113.10'], AAAA: [], invalid: { A: [], AAAA: [] } };
+    renderRecordCheck(recordCheck, expected);
 
-    const finding = elements.get('other-findings').children[0];
+    assert.equal(elements.get('summary').children[0].className, 'verdict warning');
+    assert.equal(elements.get('summary').children[0].textContent, 'DNS 設定の確認が必要です');
+    assert.equal(elements.get('priority-section').hidden, false);
+    const finding = elements.get('priority-findings').children[0];
+    assert.equal(finding.className, 'finding warning');
     assert.equal(
         finding.children[0].textContent,
         '[親子間の NS 名の不一致] 委任元 (親) と委任先 (子) とで情報が一致していません。'
@@ -315,6 +328,18 @@ test('親子 NS の不一致をその他の確認結果に表示し、委任チ�
     assert.equal(finding.children.length, 2);
     assert.equal(finding.children[1].textContent, '詳しい情報はこのチェッカーで調べてください');
     assert.equal(finding.children[1].href, '/dns-delegation-check/?domain=example.com');
+    assert.ok(!elements.get('other-findings').children.some(item =>
+        item.children[0].textContent.includes('親子間の NS 名の不一致')));
+
+    for (const comparison of [
+        { checkedServerCount: 1, matchingServerCount: 1, mismatchingServerCount: 0 },
+        null
+    ]) {
+        renderRecordCheck({ ...recordCheck, parentChildNsComparison: comparison }, expected);
+        assert.equal(elements.get('summary').children[0].className, 'verdict success');
+        assert.equal(elements.get('priority-section').hidden, true);
+        assert.equal(elements.get('priority-findings').children.length, 0);
+    }
 });
 
 test('期待値比較は接続先 IP ごとに判定し、権威サーバー名と IP を併記する', () => {
