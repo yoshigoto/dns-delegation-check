@@ -235,9 +235,9 @@
             overflow-wrap: anywhere;
         }
         .record-table th {
-            width: 72px;
+            width: 118px;
             color: #34495e;
-            white-space: nowrap;
+            white-space: normal;
         }
         .record-value {
             display: block;
@@ -292,7 +292,7 @@
                 grid-column: 1;
             }
             .record-table th {
-                width: 56px;
+                width: 88px;
             }
         }
     </style>
@@ -300,49 +300,50 @@
 <body>
 <main class="container">
     <h1>DNSレコード変更チェッカー</h1>
-    <p class="intro">Webサイト移転などで変更したDNSレコードを、入力名が属する権威サーバー（権威DNSサーバー）に直接問い合わせて確認します。</p>
+    <p class="intro">Webサイト移転などで変更したDNS設定が反映されているか確認します。入力した名前を管理するDNSサーバー（権威DNSサーバー）に直接問い合わせます。</p>
 
     <form id="record-check-form" class="input-form">
         <div class="input-group domain-group">
-            <label for="domain">ホスト名・ドメイン名または URL</label>
+            <label for="domain">確認するホスト名・ドメイン名または URL</label>
             <input id="domain" name="domain" type="text" placeholder="www.example.com" autocomplete="url" required>
             <p class="help">例: example.com、www.example.com、https://www.example.com/</p>
         </div>
         <div class="input-group">
-            <label for="expected-a">期待する IPv4 アドレス (A)</label>
+            <label for="expected-a">変更後の IPv4 アドレス (A)</label>
             <input id="expected-a" type="text" placeholder="203.0.113.10" autocomplete="off">
-            <p class="help">任意。複数ある場合はカンマまたは空白で区切れます。</p>
+            <p class="help">任意。複数ある場合は、カンマまたは空白で区切ってください。</p>
         </div>
         <div class="input-group">
-            <label for="expected-aaaa">期待する IPv6 アドレス (AAAA)</label>
+            <label for="expected-aaaa">変更後の IPv6 アドレス (AAAA)</label>
             <input id="expected-aaaa" type="text" placeholder="2001:db8::10" autocomplete="off">
-            <p class="help">任意。指定した場合のみ、権威サーバーから得られたA/AAAAの回答と照合します。</p>
+            <p class="help">任意。複数ある場合は、カンマまたは空白で区切ってください。</p>
         </div>
-        <button id="check-button" type="submit">権威サーバーを確認</button>
+        <button id="check-button" type="submit">DNS設定を確認</button>
     </form>
 
     <div id="summary" class="summary" aria-live="polite"></div>
     <section id="priority-section" class="result-section" hidden>
-        <h2>優先して確認する項目</h2>
+        <h2>先に確認したい項目</h2>
         <div id="expected-comparisons"></div>
         <ul id="priority-findings" class="finding-list"></ul>
     </section>
     <section id="record-section" class="result-section" hidden>
-        <h2>権威サーバーからの応答</h2>
+        <h2>DNSサーバーごとの回答</h2>
         <div id="server-results"></div>
     </section>
     <section id="other-section" class="result-section" hidden>
-        <h2>その他の所見</h2>
+        <h2>その他の確認結果</h2>
         <ul id="other-findings" class="finding-list"></ul>
     </section>
     <div id="error-message" role="alert"></div>
     <details>
         <summary>この結果の見方</summary>
         <ul>
-        <li>権威サーバーに直接問い合わせるため、フルサービスリゾルバー（キャッシュDNSサーバー）のキャッシュ状況は確認しません。</li>
-        <li>A/AAAA の期待値を入力すると、その名前自身に設定されたアドレスを集合として比較します（TTL は比較しません）。CNAME の参照先は別途追跡せず、入力名への応答として返された内容を表示します。</li>
-        <li>入力名がゾーン頂点でない場合、その入力名にNS/SOAレコードがなく「該当レコードなし」と表示されても通常は問題ありません。ゾーン頂点と入力名は分けて表示します。</li>
-        <li>サーバーごとの応答は、この検査サーバーから観測した結果であり、地域別応答やスプリットホライズンの全体を示すものではありません。</li>
+            <li>入力した名前を管理するDNSサーバーに直接問い合わせます。通常のWeb閲覧で使われるDNSサーバー（キャッシュDNSサーバー）は経由しないため、利用者側に一時保存された情報や、利用者から見た切り替わり状況は確認できません。</li>
+            <li>変更後のIPv4アドレス (A)・IPv6アドレス (AAAA) を入力すると、DNSサーバーの回答と比べます。複数のアドレスは順番に関係なく、すべて一致するかを確認します。TTL（キャッシュされる時間）は比較しません。</li>
+            <li>一覧の A はIPv4アドレス、AAAA はIPv6アドレス、NS はDNSサーバーの名前、SOA はドメインの管理情報を表します。CNAMEは別名を設定するレコードです。別名の参照先までは調べず、入力した名前への回答を表示します。</li>
+            <li>入力した名前が、そのドメインのDNS設定の基準となる名前（ゾーン頂点）でない場合、NS（DNSサーバー情報）やSOA（ドメインの管理情報）が「該当レコードなし」となっても、通常は問題ありません。入力した名前と基準となる名前は分けて表示します。</li>
+            <li>結果はこの確認サーバーから見たものです。接続する場所やネットワークによって回答を変える設定がある場合、利用者全員に対する回答までは確認できません。</li>
         </ul>
     </details>
 </main>
@@ -435,6 +436,53 @@ function formatServerDestination(server) {
     return name && name !== server.server ? `${name} (${server.server})` : server.server;
 }
 
+function formatRecordType(type) {
+    const labels = {
+        A: 'A (IPv4)',
+        AAAA: 'AAAA (IPv6)',
+        NS: 'NS (DNSサーバー)',
+        SOA: 'SOA (管理情報)',
+        CNAME: 'CNAME (別名)'
+    };
+    return labels[type] || type;
+}
+
+function formatResponseCode(rcode) {
+    const labels = {
+        NOERROR: 'DNSの応答にエラーはありません',
+        FORMERR: '問い合わせ形式のエラー',
+        SERVFAIL: 'DNSサーバーの処理エラー',
+        NXDOMAIN: '名前が見つかりません',
+        NOTIMP: 'DNSサーバーがこの種類の問い合わせに対応していません',
+        REFUSED: '問い合わせが拒否されました'
+    };
+    return rcode ? `${labels[rcode] || 'DNS応答'} (${rcode})` : 'DNS応答なし';
+}
+
+function formatRecordStatus(status) {
+    const labels = {
+        ANSWER: '回答あり',
+        NO_DATA: 'この種類のレコードはありません (NO_DATA)',
+        NXDOMAIN: '入力した名前が見つかりません',
+        NON_AUTHORITATIVE: '設定元DNSサーバーからの回答か確認できません',
+        TIMEOUT: '応答がありません',
+        SERVFAIL: 'DNSサーバーでエラーが発生しました',
+        REFUSED: 'DNSサーバーに問い合わせを拒否されました'
+    };
+    const label = labels[status];
+    return label ? `${label} (${status})` : `確認できません (${status || '状態不明'})`;
+}
+
+function formatUnavailableReason(reason) {
+    const labels = {
+        ADDRESS_LIMIT_EXCEEDED: '確認対象が多いため、一部のDNSサーバーを確認していません',
+        LAME_DELEGATION_NO_NS_IP_ADDRESS: 'DNSサーバーのIPアドレスを取得できません',
+        LAME_DELEGATION_NON_PUBLIC_ADDRESS: 'インターネットから接続できないIPアドレスのため、問い合わせていません',
+        QUERY_LIMIT_EXCEEDED: '問い合わせ数の上限に達したため、確認できません'
+    };
+    return labels[reason] || `確認できません (${reason || '理由不明'})`;
+}
+
 function recordSignature(records) {
     return JSON.stringify(records.map(record => [
         record.type, String(record.name || '').toLowerCase().replace(/\.$/, ''),
@@ -454,23 +502,23 @@ function analyzeRecords(recordCheck, expected) {
         priority.push({
             severity: 'notice',
             category: '確認不足',
-            title: '入力名の権威サーバーから応答を取得できませんでした',
+            title: '入力した名前を管理するDNSサーバーから回答を得られませんでした',
             detail: (recordCheck.unavailableServers || []).length > 0
-                ? `確認対象外: ${recordCheck.unavailableServers.map(server => `${formatServerDestination(server)} (${server.reason})`).join(', ')}`
-                : '委任先を特定できないか、問い合わせ可能なサーバーがありません。'
+                ? `確認できなかった接続先: ${recordCheck.unavailableServers.map(server => `${formatServerDestination(server)}: ${formatUnavailableReason(server.reason)}`).join(', ')}`
+                : 'DNSサーバーを特定できなかったか、接続先を確認できませんでした。'
         });
     } else if (recordCheck.incomplete) {
         const failedQueries = servers.flatMap(server => server.records
             .filter(record => !record.authoritative || !['ANSWER', 'NO_DATA', 'NXDOMAIN'].includes(record.status))
-            .map(record => `${formatServerDestination(server)} ${record.type}: ${record.status}`));
+            .map(record => `${formatServerDestination(server)} ${formatRecordType(record.type)}: ${formatRecordStatus(record.status)}`));
         const unavailable = (recordCheck.unavailableServers || [])
-            .map(server => `${formatServerDestination(server)} (${server.reason})`);
+            .map(server => `${formatServerDestination(server)}: ${formatUnavailableReason(server.reason)}`);
         priority.push({
             severity: 'notice',
             category: '確認不足',
-            title: '一部の問い合わせで権威応答を確認できませんでした',
+            title: '一部のDNSサーバーから回答を確認できませんでした',
             detail: [...unavailable, ...failedQueries].join('; ') ||
-                '応答状況とエラーはサーバーごとの一覧を確認してください。'
+                '詳しい状況は、下のDNSサーバーごとの一覧をご確認ください。'
         });
     }
 
@@ -490,7 +538,9 @@ function analyzeRecords(recordCheck, expected) {
                             String(record.name).toLowerCase().replace(/\.$/, '') === recordCheck.name)
                         .map(record => normalizeAddress(record.data, type))
                         .filter(Boolean).join(', ') || '未取得',
-                    result: `確認不能 (${result?.status || '未取得'})`,
+                    result: result?.status
+                        ? formatRecordStatus(result.status)
+                        : '回答を取得できませんでした',
                     state: 'unconfirmed'
                 });
                 continue;
@@ -514,7 +564,7 @@ function analyzeRecords(recordCheck, expected) {
             rows.push({
                 server: formatServerDestination(server),
                 answer: '未取得',
-                result: `確認不能 (${server.reason})`,
+                result: formatUnavailableReason(server.reason),
                 state: 'unconfirmed'
             });
         }
@@ -522,7 +572,7 @@ function analyzeRecords(recordCheck, expected) {
             rows.push({
                 server: '-',
                 answer: '未取得',
-                result: '確認不能 (権威サーバーを特定できません)',
+                result: '確認できません (DNSサーバーを特定できません)',
                 state: 'unconfirmed'
             });
         }
@@ -550,9 +600,9 @@ function analyzeRecords(recordCheck, expected) {
         if (signatures.size > 1) {
             priority.push({
                 severity: 'warning',
-                category: '権威サーバー間の差異',
-                title: `${type} の回答が権威サーバー間で異なります`,
-                detail: '各サーバーの応答を下の一覧で確認してください。'
+                category: 'DNSサーバーごとの違い',
+                title: `DNSサーバーごとに ${formatRecordType(type)} の回答が異なります`,
+                detail: '回答の違いが意図したものか、下の一覧で確認してください。'
             });
         }
     }
@@ -587,9 +637,9 @@ function analyzeRecords(recordCheck, expected) {
     for (const [owner, conflictingTypes] of cnameConflictsByOwner) {
         priority.push({
             severity: 'warning',
-            category: 'DNS仕様と現在の設定',
-            title: `${owner} に CNAME と他のレコードが同時に見つかりました`,
-            detail: `同じ権威サーバーの応答で CNAME と ${[...conflictingTypes].join(', ')} が確認されました。CNAME は原則として他のデータと共存できません。`
+            category: 'DNSのルール',
+            title: `${owner} に別名設定 (CNAME) と他の情報が同時にあります`,
+            detail: `同じDNSサーバーから、CNAMEと ${[...conflictingTypes].map(formatRecordType).join(', ')} の両方が回答されました。DNSのルールでは、CNAMEは原則として他の情報と同じ名前に設定できません。設定を見直してください。`
         });
     }
 
@@ -599,9 +649,9 @@ function analyzeRecords(recordCheck, expected) {
     if (invalidExpected.length > 0) {
         other.push({
             severity: 'notice',
-            category: '入力値',
-            title: '形式を確認できない期待値があります',
-            detail: invalidExpected.map(item => `${item.type}: ${item.value}`).join(', ')
+            category: '入力内容',
+            title: 'IPアドレスの形式を確認してください',
+            detail: invalidExpected.map(item => `${item.type === 'A' ? 'IPv4' : 'IPv6'}アドレス: ${item.value}`).join(', ')
         });
     }
     if (recordCheck?.incomplete || servers.length === 0 ||
@@ -612,34 +662,34 @@ function analyzeRecords(recordCheck, expected) {
             title: '一部の応答を確認できていません',
             detail: servers.length === 0
                 ? (recordCheck.unavailableServers || []).length > 0
-                    ? `問い合わせ対象外: ${recordCheck.unavailableServers.map(server => `${formatServerDestination(server)} (${server.reason})`).join(', ')}`
-                    : '入力名の権威サーバーを特定できなかったか、問い合わせ可能なサーバーがありません。'
-                : '応答状況とエラーはサーバーごとの一覧を確認してください。'
+                    ? `確認できなかった接続先: ${recordCheck.unavailableServers.map(server => `${formatServerDestination(server)}: ${formatUnavailableReason(server.reason)}`).join(', ')}`
+                    : '入力した名前を管理するDNSサーバーを特定できなかったか、接続先を確認できませんでした。'
+                : '詳しい状況は、DNSサーバーごとの一覧をご確認ください。'
         });
     }
     if (recordCheck?.zoneApex && recordCheck.zoneApex !== recordCheck.name) {
         other.push({
             severity: 'notice',
-            category: '入力名とDNSの構造',
-            title: '入力名はゾーン頂点ではありません',
-            detail: `入力名 ${recordCheck.name} の権威ゾーン頂点は ${recordCheck.zoneApex} です。入力名自身に NS/SOA がないことは通常、異常を意味しません。`
+            category: 'ドメインの管理範囲',
+            title: '入力した名前はドメインの基準名ではありません',
+            detail: `入力した名前 ${recordCheck.name} は、DNS設定の基準となる名前（ゾーン頂点）${recordCheck.zoneApex} ではありません。NS（DNSサーバー情報）やSOA（ドメインの管理情報）が「該当レコードなし」と表示されても、通常は問題ありません。`
         });
     }
     if (cnameOwners.has(recordCheck?.name)) {
         other.push({
             severity: 'notice',
-            category: '期待値とDNSの仕様',
-            title: '入力名に CNAME が設定されています',
-            detail: 'CNAME の参照先はこの検査では追跡しません。A/AAAA の期待値は入力名自身に設定されたアドレスとの比較です。'
+            category: '変更後のIPアドレス',
+            title: '入力した名前に別名設定 (CNAME) があります',
+            detail: 'CNAMEの参照先までは調べません。変更後のIPv4/IPv6アドレスを入力した場合、入力した名前への回答と比較します。'
         });
     }
     if (!expected.A?.length && !expected.AAAA?.length &&
         !(expected.invalid?.A?.length || expected.invalid?.AAAA?.length)) {
         other.push({
             severity: 'notice',
-            category: '期待値と現在の状態',
-            title: 'A/AAAA の期待値は指定されていません',
-            detail: '現在の権威サーバーの回答は表示しますが、引っ越し先の値かどうかは判定しません。'
+            category: '変更後のIPアドレス',
+            title: '変更後のIPアドレスは指定されていません',
+            detail: '現在のDNSサーバーの回答を表示しています。変更後に設定したいアドレスを入力すると、その値と比較できます。'
         });
     }
     return { priority, expectedComparisons, other };
@@ -660,10 +710,11 @@ function formatRecordData(record) {
     const { data, type } = record;
     if (type === 'SOA' && data && typeof data === 'object') {
         return [
-            `MNAME=${data.mname}`, `RNAME=${data.rname}`, `SERIAL=${data.serial}`,
-            `REFRESH=${data.refresh}`, `RETRY=${data.retry}`, `EXPIRE=${data.expire}`,
-            `MINIMUM=${data.minimum}`
-        ].join('; ');
+            `管理元サーバー: ${data.mname}`, `管理者の連絡先: ${data.rname}`,
+            `更新番号: ${data.serial}`, `更新確認間隔: ${data.refresh}秒`,
+            `再試行間隔: ${data.retry}秒`, `情報の有効期間: ${data.expire}秒`,
+            `見つからない情報のキャッシュ時間: ${data.minimum}秒`
+        ].join(' / ');
     }
     if (data && typeof data === 'object') return JSON.stringify(data);
     return String(data ?? '');
@@ -678,18 +729,18 @@ function renderRecordCheck(recordCheck, expected) {
         : analysis.priority.length > 0 || hasInvalidExpected ? 'info'
             : expected.A.length > 0 || expected.AAAA.length > 0 ? 'success' : 'info'}`;
     summaryTitle.textContent = hasExpectedMismatch || analysis.priority.some(item => item.severity === 'warning')
-        ? '確認・対応が必要な差異があります'
+        ? 'DNS設定の確認が必要です'
         : analysis.priority.length > 0
-            ? '権威サーバーの応答を十分に確認できませんでした'
+            ? '一部のDNSサーバーから回答を得られませんでした'
             : hasInvalidExpected
-                ? '期待値の形式を確認してください'
+                ? '入力したIPアドレスの形式を確認してください'
             : expected.A.length > 0 || expected.AAAA.length > 0
-                ? '指定した期待値と権威サーバーの回答が一致しました'
-                : '権威サーバーの現在の回答を確認しました';
+                ? '指定したIPアドレスとDNSの回答が一致しました'
+                : '現在のDNSの回答を確認しました';
     summary.replaceChildren(summaryTitle);
     const metadata = document.createElement('p');
     metadata.className = 'summary-meta';
-    metadata.textContent = `入力名: ${recordCheck.name} / ゾーン頂点: ${recordCheck.zoneApex || '特定できません'} / 問い合わせ先 IP アドレス: ${recordCheck.queriedServerCount} 件`;
+    metadata.textContent = `入力した名前: ${recordCheck.name} / DNS設定の基準となる名前: ${recordCheck.zoneApex || '特定できません'} / 確認した接続先IPアドレス: ${recordCheck.queriedServerCount} 件`;
     summary.appendChild(metadata);
     summary.classList.add('visible');
 
@@ -700,20 +751,20 @@ function renderRecordCheck(recordCheck, expected) {
         const panel = document.createElement('article');
         panel.className = `expected-comparison ${comparison.mismatchCount > 0 ? 'warning' : 'notice'}`;
         const heading = document.createElement('h3');
-        heading.textContent = `${comparison.type} レコード`;
+        heading.textContent = formatRecordType(comparison.type);
         const expectedText = document.createElement('p');
-        expectedText.textContent = `期待値: ${comparison.wanted.join(', ')}`;
+        expectedText.textContent = `変更後に設定したいアドレス: ${comparison.wanted.join(', ')}`;
         const resultText = document.createElement('p');
         resultText.textContent = comparison.mismatchCount > 0
-            ? `回答を確認できた ${comparison.checkedCount} 件の問い合わせ先 IP アドレスのうち ${comparison.mismatchCount} 件で不一致です。${comparison.unconfirmedCount > 0 ? ` ${comparison.unconfirmedCount} 件は確認できませんでした。` : ''}`
-            : `期待値を確認できた ${comparison.checkedCount} 件の問い合わせ先 IP アドレスでは一致しましたが、${comparison.unconfirmedCount} 件は確認できませんでした。`;
+            ? `確認した ${comparison.checkedCount} 件の接続先IPアドレスのうち ${comparison.mismatchCount} 件で、指定した値と異なります。${comparison.unconfirmedCount > 0 ? ` ${comparison.unconfirmedCount} 件は確認できませんでした。` : ''}`
+            : `${comparison.checkedCount} 件の接続先IPアドレスでは指定した値と一致しましたが、${comparison.unconfirmedCount} 件は確認できませんでした。`;
         const wrapper = document.createElement('div');
         wrapper.className = 'expected-table-scroll';
         const table = document.createElement('table');
         table.className = 'expected-table';
         const head = document.createElement('thead');
         const headerRow = document.createElement('tr');
-        for (const label of ['権威サーバー名 / 問い合わせ先 IP アドレス', '得られた回答', '判定']) {
+        for (const label of ['DNSサーバー名 / 接続先IPアドレス', 'DNSサーバーの回答', '結果']) {
             const th = document.createElement('th');
             th.scope = 'col';
             th.textContent = label;
@@ -748,7 +799,7 @@ function renderRecordCheck(recordCheck, expected) {
         const card = document.createElement('article');
         card.className = 'server-card';
         const heading = document.createElement('h3');
-        heading.textContent = `${server.serverName ? `${server.serverName} ` : ''}(${server.server})`;
+        heading.textContent = `${server.serverName || 'DNSサーバー'} (${server.server})`;
         card.appendChild(heading);
         const table = document.createElement('table');
         table.className = 'record-table';
@@ -757,27 +808,27 @@ function renderRecordCheck(recordCheck, expected) {
             const row = document.createElement('tr');
             const typeCell = document.createElement('th');
             typeCell.scope = 'row';
-            typeCell.textContent = result.type;
+            typeCell.textContent = formatRecordType(result.type);
             const valueCell = document.createElement('td');
             const status = document.createElement('span');
             status.className = 'record-status';
-            status.textContent = `${result.authoritative ? '権威応答 (AA=1)' : '非権威・未確認 (AA=0)'} / ${result.rcode || 'DNS応答なし'} / ${result.status}`;
+            status.textContent = `${result.authoritative ? '設定元DNSサーバーからの回答 (AA=1)' : '設定元DNSサーバーからの回答か未確認 (AA=0)'} / ${formatResponseCode(result.rcode)} / ${formatRecordStatus(result.status)}`;
             valueCell.appendChild(status);
             if (result.answers.length > 0) {
                 for (const record of result.answers) {
                     const value = document.createElement('span');
                     value.className = 'record-value';
-                    value.textContent = `${record.type} ${record.name} → ${formatRecordData(record)}${record.ttl === undefined ? '' : ` (TTL ${record.ttl})`}`;
+                    value.textContent = `${formatRecordType(record.type)} ${record.name} → ${formatRecordData(record)}${record.ttl === undefined ? '' : ` (TTL: ${record.ttl}秒)`}`;
                     valueCell.appendChild(value);
                 }
             } else {
                 const empty = document.createElement('span');
                 empty.className = 'empty';
                 empty.textContent = result.authoritative && result.status === 'NXDOMAIN'
-                    ? 'NXDOMAIN（名前が存在しません）'
+                    ? '入力した名前が見つかりません (NXDOMAIN)'
                     : result.authoritative && result.status === 'NO_DATA'
-                        ? '該当レコードなし'
-                        : result.detail || '回答を取得できませんでした';
+                        ? 'この種類のレコードはありません'
+                        : result.detail || formatRecordStatus(result.status);
                 valueCell.appendChild(empty);
             }
             row.append(typeCell, valueCell);
@@ -801,15 +852,15 @@ form.addEventListener('submit', async event => {
     const expectedA = parseExpectedAddresses(expectedAInput.value, 'A');
     const expectedAaaa = parseExpectedAddresses(expectedAaaaInput.value, 'AAAA');
     if (!domain) {
-        errorMessage.textContent = '有効なドメイン名または URL を入力してください。';
+        errorMessage.textContent = '有効なホスト名、ドメイン名、または URL を入力してください。';
         return;
     }
     const invalidExpected = [
-        ...expectedA.invalid.map(value => `A: ${value}`),
-        ...expectedAaaa.invalid.map(value => `AAAA: ${value}`)
+        ...expectedA.invalid.map(value => `IPv4アドレス: ${value}`),
+        ...expectedAaaa.invalid.map(value => `IPv6アドレス: ${value}`)
     ];
     if (invalidExpected.length > 0) {
-        errorMessage.textContent = `期待する IP アドレスの形式が不正です (${invalidExpected.join(', ')})。`;
+        errorMessage.textContent = `入力したIPアドレスを確認してください (${invalidExpected.join(', ')})。`;
         summary.classList.remove('visible');
         document.getElementById('priority-section').hidden = true;
         document.getElementById('record-section').hidden = true;
@@ -851,7 +902,7 @@ form.addEventListener('submit', async event => {
     } finally {
         clearTimeout(timeoutId);
         checkButton.disabled = false;
-        checkButton.textContent = '権威サーバーを確認';
+        checkButton.textContent = 'DNS設定を確認';
     }
 });
 
