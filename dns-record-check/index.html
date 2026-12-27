@@ -464,9 +464,9 @@ function formatParentChildNsComparison(recordCheck) {
     const comparison = recordCheck.parentChildNsComparison;
     if (!comparison) return `${label}: 未確認`;
     if (comparison.mismatchingServerCount > 0) {
-        return `${label}: ⚠️ 不一致（${comparison.mismatchingServerCount}/${comparison.checkedServerCount} 台）`;
+        return `${label}: 不一致（${comparison.mismatchingServerCount}/${comparison.checkedServerCount} 台）`;
     }
-    return `${label}: ✅ 一致（${comparison.matchingServerCount}/${comparison.checkedServerCount} 台）`;
+    return `${label}: 一致（${comparison.matchingServerCount}/${comparison.checkedServerCount} 台）`;
 }
 
 function formatResponseCode(rcode) {

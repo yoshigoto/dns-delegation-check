@@ -264,7 +264,7 @@ test('サマリーに親の委任 NS と子の権威 NS の比較結果を表示
     }, expected);
     assert.equal(
         elements.get('summary').children[1].children[3].textContent,
-        '親の委任 NS と子の権威 NS: ✅ 一致（1/1 台）'
+        '親の委任 NS と子の権威 NS: 一致（1/1 台）'
     );
 
     renderRecordCheck({
@@ -277,7 +277,7 @@ test('サマリーに親の委任 NS と子の権威 NS の比較結果を表示
     }, expected);
     assert.equal(
         elements.get('summary').children[1].children[3].textContent,
-        '親の委任 NS と子の権威 NS: ⚠️ 不一致（1/2 台）'
+        '親の委任 NS と子の権威 NS: 不一致（1/2 台）'
     );
 
     renderRecordCheck({
