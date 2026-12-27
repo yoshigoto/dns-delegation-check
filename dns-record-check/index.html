@@ -701,7 +701,7 @@ function renderRecordCheck(recordCheck, expected) {
         table.className = 'expected-table';
         const head = document.createElement('thead');
         const headerRow = document.createElement('tr');
-        for (const label of ['権威サーバー', '入力名自身の回答', '判定']) {
+        for (const label of ['権威サーバー', '得られた回答', '判定']) {
             const th = document.createElement('th');
             th.scope = 'col';
             th.textContent = label;
