@@ -145,7 +145,7 @@ test('DNSレコード確認は期待値との差と権威サーバー間の差�
     assert.equal(analysis.expectedComparisons[0].type, 'A');
     assert.equal(analysis.expectedComparisons[0].mismatchCount, 1);
     assert.deepEqual(Array.from(analysis.expectedComparisons[0].rows, row => row.state), ['match', 'mismatch']);
-    assert.ok(Array.from(analysis.priority, item => item.category).includes('権威DNSサーバーごとの違い'));
+    assert.ok(Array.from(analysis.priority, item => item.category).includes('権威 DNS サーバーごとの違い'));
     assert.ok(Array.from(analysis.other, item => item.category).includes('ドメインの管理範囲'));
     const zoneApexNotice = analysis.other.find(item => item.category === 'ドメインの管理範囲');
     assert.match(zoneApexNotice.detail, /この種類のレコードはありません \(NO_DATA\)/);
@@ -180,8 +180,8 @@ test('CNAMEと他のRRsetの共存は同じ権威サーバーで観測した場�
     const expected = { A: [], AAAA: [], invalid: { A: [], AAAA: [] } };
 
     const splitConfig = analyzeRecords(recordCheck, expected);
-    assert.ok(splitConfig.priority.some(item => item.category === '権威DNSサーバーごとの違い'));
-    assert.ok(!splitConfig.priority.some(item => item.category === 'DNSのルール'));
+    assert.ok(splitConfig.priority.some(item => item.category === '権威 DNS サーバーごとの違い'));
+    assert.ok(!splitConfig.priority.some(item => item.category === 'DNS のルール'));
 
     recordCheck.servers[0] = {
         ...recordCheck.servers[0],
@@ -193,7 +193,7 @@ test('CNAMEと他のRRsetの共存は同じ権威サーバーで観測した場�
             : record)
     };
     const conflictingConfig = analyzeRecords(recordCheck, expected);
-    assert.ok(conflictingConfig.priority.some(item => item.category === 'DNSのルール'));
+    assert.ok(conflictingConfig.priority.some(item => item.category === 'DNS のルール'));
 });
 
 test('期待値の不一致はレコード種別ごとのテーブルに集約しサーバーごとに判定する', () => {
@@ -234,12 +234,61 @@ test('期待値の不一致はレコード種別ごとのテーブルに集約�
     assert.equal(panels[0].children[0].textContent, 'A (IPv4)');
     assert.equal(panels[0].children[1].textContent, '変更後に設定したいアドレス: 203.0.113.10');
     assert.match(panels[0].children[2].textContent, /2 件で、指定した値と異なります/);
-    assert.equal(panels[0].children[3].children[0].children[0].children[0].children[0].textContent, '権威DNSサーバー名 / 接続先IPアドレス');
-    assert.equal(panels[0].children[3].children[0].children[0].children[0].children[1].textContent, '権威DNSサーバーの回答');
+    assert.equal(panels[0].children[3].children[0].children[0].children[0].children[0].textContent, '権威 DNS サーバー名 / 接続先 IP アドレス');
+    assert.equal(panels[0].children[3].children[0].children[0].children[0].children[1].textContent, '権威 DNS サーバーの回答');
     const rows = panels[0].children[3].children[0].children[1].children;
     assert.equal(rows.length, 3);
     assert.equal(rows[0].children[0].textContent, 'ns1.example.com (192.0.2.1)');
     assert.deepEqual(Array.from(rows, row => row.className), ['match', 'mismatch', 'mismatch']);
+});
+
+test('サマリーに親の委任 NS と子の権威 NS の比較結果を表示する', () => {
+    const { renderRecordCheck, elements } = loadAnalysis();
+    const base = {
+        name: 'example.com',
+        zoneApex: 'example.com',
+        queryTypes: [],
+        queriedServerCount: 1,
+        incomplete: false,
+        servers: []
+    };
+    const expected = { A: [], AAAA: [], invalid: { A: [], AAAA: [] } };
+
+    renderRecordCheck({
+        ...base,
+        parentChildNsComparison: {
+            checkedServerCount: 1,
+            matchingServerCount: 1,
+            mismatchingServerCount: 0
+        }
+    }, expected);
+    assert.equal(
+        elements.get('summary').children[1].children[3].textContent,
+        '親の委任 NS と子の権威 NS: ✅ 一致（1/1 台）'
+    );
+
+    renderRecordCheck({
+        ...base,
+        parentChildNsComparison: {
+            checkedServerCount: 2,
+            matchingServerCount: 1,
+            mismatchingServerCount: 1
+        }
+    }, expected);
+    assert.equal(
+        elements.get('summary').children[1].children[3].textContent,
+        '親の委任 NS と子の権威 NS: ⚠️ 不一致（1/2 台）'
+    );
+
+    renderRecordCheck({
+        ...base,
+        parentDelegationUnavailable: true,
+        parentChildNsComparison: null
+    }, expected);
+    assert.equal(
+        elements.get('summary').children[1].children[3].textContent,
+        '親の委任 NS と子の権威 NS: 比較できません（親の委任情報を取得できません）'
+    );
 });
 
 test('期待値比較は接続先 IP ごとに判定し、権威サーバー名と IP を併記する', () => {
@@ -270,8 +319,8 @@ test('期待値比較は接続先 IP ごとに判定し、権威サーバー名�
     const summary = elements.get('summary');
     const comparison = elements.get('expected-comparisons').children[0];
     const rows = comparison.children[3].children[0].children[1].children;
-    assert.match(summary.children[1].textContent, /確認した権威DNSサーバーの接続先IPアドレス: 6 件/);
-    assert.match(comparison.children[2].textContent, /確認した 6 件の接続先IPアドレスのうち 6 件で、指定した値と異なります/);
+    assert.match(summary.children[1].children[2].textContent, /確認した権威 DNS サーバーの接続先 IP アドレス: 6 件/);
+    assert.match(comparison.children[2].textContent, /確認した 6 件の接続先 IP アドレスのうち 6 件で、指定した値と異なります/);
     assert.equal(rows.length, 6);
     assert.equal(rows[0].children[0].textContent, 'ns1.example.com (192.0.2.1)');
     assert.equal(rows[1].children[0].textContent, 'ns1.example.com (2001:db8::1)');
@@ -335,8 +384,8 @@ test('不正な期待 IP アドレスがあれば DNS 問い合わせを開始�
     await elements.get('record-check-form').listeners.submit({ preventDefault() {} });
 
     assert.equal(fetchCalls, 0);
-    assert.match(elements.get('error-message').textContent, /IPv4アドレス: 203\.0\.113\.999/);
-    assert.match(elements.get('error-message').textContent, /IPv4アドレス: 001\.002\.003\.004/);
+    assert.match(elements.get('error-message').textContent, /IPv4 アドレス: 203\.0\.113\.999/);
+    assert.match(elements.get('error-message').textContent, /IPv4 アドレス: 001\.002\.003\.004/);
     assert.equal(elements.get('summary').classList.contains('visible'), false);
 
     renderRecordCheck({
@@ -356,7 +405,7 @@ test('不正な期待 IP アドレスがあれば DNS 問い合わせを開始�
         }]
     }, { A: ['203.0.113.10'], AAAA: [], invalid: { A: ['203.0.113.999'], AAAA: [] } });
     assert.ok(!elements.get('summary').children[0].className.includes('success'));
-    assert.notEqual(elements.get('summary').children[0].textContent, '指定したIPアドレスとDNSの回答が一致しました');
+    assert.notEqual(elements.get('summary').children[0].textContent, '指定した IP アドレスと DNS の回答が一致しました');
 });
 
 test('不正な期待 IPv6 アドレスが混在する場合も DNS 問い合わせを開始しない', async () => {
@@ -371,5 +420,5 @@ test('不正な期待 IPv6 アドレスが混在する場合も DNS 問い合わ
     await elements.get('record-check-form').listeners.submit({ preventDefault() {} });
 
     assert.equal(fetchCalls, 0);
-    assert.match(elements.get('error-message').textContent, /IPv6アドレス: 2001:db8::gggg/);
+    assert.match(elements.get('error-message').textContent, /IPv6 アドレス: 2001:db8::gggg/);
 });

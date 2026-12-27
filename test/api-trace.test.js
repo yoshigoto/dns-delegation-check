@@ -405,6 +405,13 @@ test('POST /api/record-check は入力名のレコードを各権威サーバー
         assert.deepEqual(Object.keys(body).sort(), ['recordCheck', 'success']);
         assert.equal(body.recordCheck.name, 'example.com');
         assert.equal(body.recordCheck.zoneApex, 'example.com');
+        assert.equal(body.recordCheck.parentDelegationUnavailable, false);
+        assert.equal(body.recordCheck.parentNsComparison.status, 'SINGLE_SERVER');
+        assert.deepEqual(body.recordCheck.parentChildNsComparison, {
+            checkedServerCount: 1,
+            matchingServerCount: 1,
+            mismatchingServerCount: 0
+        });
         assert.deepEqual(body.recordCheck.queryTypes, ['A', 'AAAA', 'NS', 'SOA', 'CNAME']);
         assert.deepEqual(body.recordCheck.servers.map(server => server.server), [childIP]);
         assert.deepEqual(body.recordCheck.servers[0].records.find(record => record.type === 'A').answers, [
@@ -415,6 +422,20 @@ test('POST /api/record-check は入力名のレコードを各権威サーバー
         ));
         const apiResponse = await requestRecordCheck(baseUrl);
         assert.deepEqual(apiResponse.body.recordCheck, body.recordCheck);
+    });
+});
+
+test('POST /api/record-check は親の委任 NS と子の権威 NS の不一致を返す', async t => {
+    const fixture = createDnsFixture({ mismatch: true });
+    await withServer(t, fixture.dependencies, async baseUrl => {
+        const { response, body } = await requestRecordCheck(baseUrl);
+
+        assert.equal(response.status, 200);
+        assert.deepEqual(body.recordCheck.parentChildNsComparison, {
+            checkedServerCount: 1,
+            matchingServerCount: 0,
+            mismatchingServerCount: 1
+        });
     });
 });
 

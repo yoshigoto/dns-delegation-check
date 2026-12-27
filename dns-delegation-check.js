@@ -394,6 +394,21 @@ function summarizeChildNsRrsets(traceLog, childOnlyNs = [], invalidNsNames = [])
     return comparison;
 }
 
+function summarizeParentChildNsMatches(traceLog) {
+    const resultsByServer = new Map();
+    traceLog.filter(log => log.nsMatch).forEach(log => {
+        resultsByServer.set(log.server, (resultsByServer.get(log.server) ?? true) && log.nsMatch.success);
+    });
+    if (resultsByServer.size === 0) return null;
+
+    const matchingServerCount = [...resultsByServer.values()].filter(Boolean).length;
+    return {
+        checkedServerCount: resultsByServer.size,
+        matchingServerCount,
+        mismatchingServerCount: resultsByServer.size - matchingServerCount
+    };
+}
+
 function summarizeChildSoa(traceLog) {
     const logs = getChildServerLogs(traceLog);
     if (logs.length === 0) return null;
@@ -1922,6 +1937,11 @@ async function handleTrace(req, res, dnsDependencies, includeRecords = false) {
         const recordCheck = includeRecords
             ? await queryDomainRecords(domainName, zoneApexInfo.zoneApex || '', traceLog, dnsResponseCache, traceDependencies)
             : null;
+        if (recordCheck) {
+            recordCheck.parentDelegationUnavailable = zoneApexInfo.parentDelegationUnavailable === true;
+            recordCheck.parentNsComparison = zoneApexInfo.parentNsComparison || null;
+            recordCheck.parentChildNsComparison = summarizeParentChildNsMatches(traceLog);
+        }
         if (traceDependencies.queryBudget.exhausted) {
             traceLog.push({
                 server: '',

@@ -806,7 +806,7 @@ async function startTrace() {
         } else {
             container.innerHTML = `<div style="color:red; text-align:center; padding-top:40px;">${isEnglish
                 ? 'A communication error occurred. Check the Node.js server.'
-                : '通信エラーが発生しました。Node.jsサーバー側を確認してください。'}</div>`;
+                : '通信エラーが発生しました。Node.js サーバー側を確認してください。'}</div>`;
         }
     }
 }
@@ -1825,7 +1825,7 @@ function buildSummary(
 
     const title = document.createElement('div');
     title.className = 'summary-title';
-    title.textContent = isEnglish ? 'DNS delegation summary' : 'DNS委任の要点';
+    title.textContent = isEnglish ? 'DNS delegation summary' : 'DNS 委任の要点';
 
     const grid = document.createElement('div');
     grid.className = 'summary-grid';
@@ -3230,7 +3230,7 @@ function nsAddressStatusLabel(status) {
         MISMATCH: ['⚠️', isEnglish ? 'Does not match glue' : 'Glue と不一致'],
         MISMATCH_INCOMPLETE: ['⚠️', isEnglish ? 'Glue mismatch; comparison incomplete' : 'Glue と不一致（一部は照合できず）'],
         INCOMPLETE: ['⚠️', isEnglish ? 'Could not fully compare glue' : 'Glue をすべて照合できず'],
-        NXDOMAIN: ['⚠️', isEnglish ? 'NXDOMAIN (NS name reported nonexistent in DNS)' : 'NXDOMAIN（NS 名がDNS上で存在しないとの応答）'],
+        NXDOMAIN: ['⚠️', isEnglish ? 'NXDOMAIN (NS name reported nonexistent in DNS)' : 'NXDOMAIN（NS 名が DNS 上で存在しないとの応答）'],
         NODATA: ['⚠️', isEnglish ? 'No A or AAAA records (authoritative NODATA)' : 'A・AAAA レコードなし（権威 NODATA）'],
         FAILED: ['⚠️', isEnglish ? 'Could not resolve the NS name' : 'NS 名の解決に失敗'],
         UNRESOLVED: ['⚠️', isEnglish ? 'Could not obtain an IP address' : 'IP アドレスを取得できず'],
