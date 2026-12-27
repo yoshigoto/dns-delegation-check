@@ -437,7 +437,7 @@ test('親子 NS の不一致をゾーン頂点と比較元ごとの具体的な�
         '子のみにある: なし'
     ]);
     assert.equal(details[7].textContent, '比較できなかったサーバー: ns3.example.com (192.0.2.3)');
-    assert.match(details[8].textContent, /移転先の設定と親の委任先/);
+    assert.match(details[8].textContent, /移転先の設定と親の委任情報/);
     assert.ok(!elements.get('other-findings').children.some(item =>
         item.children[0].textContent.includes('親子間の NS 名の不一致')));
 

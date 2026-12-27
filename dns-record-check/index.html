@@ -788,7 +788,7 @@ function appendFinding(list, finding) {
         if (finding.nsComparison.unconfirmedServers.length > 0) {
             appendText(`比較できなかったサーバー: ${finding.nsComparison.unconfirmedServers.map(formatServerDestination).join(', ')}`);
         }
-        appendText('権威 DNS サーバーの移転中の場合は、移転先の設定と親の委任先が意図した状態か確認してください。移転中でない場合も、親と子の NS 設定を確認してください。');
+        appendText('権威 DNS サーバーの移転中の場合は、移転先の設定と親の委任情報が意図した状態か確認してください。移転中でない場合も、親と子の NS 設定を確認してください。');
         item.appendChild(comparison);
     }
     list.appendChild(item);
