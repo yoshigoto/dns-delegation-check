@@ -347,7 +347,7 @@ test('親子 NS の不一致を警告と優先所見に表示し、委任チェ�
     assert.equal(finding.className, 'finding warning');
     assert.equal(
         finding.children[0].textContent,
-        '[親子間の NS 名の不一致] 委任元 (親) と委任先 (子) とで情報が一致していません。'
+        '[親子間の NS 名の不一致] 委任元 (親) と委任先 (子 / 入力名の権威 DNS サーバー) とで情報が一致していません。'
     );
     assert.equal(finding.children.length, 2);
     assert.equal(finding.children[1].textContent, '詳しい状況はこのチェッカーで調べてください');

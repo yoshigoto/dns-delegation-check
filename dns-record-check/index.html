@@ -548,7 +548,7 @@ function analyzeRecords(recordCheck, expected) {
         priority.push({
             severity: 'warning',
             category: '親子間の NS 名の不一致',
-            title: '委任元 (親) と委任先 (子) とで情報が一致していません。',
+            title: '委任元 (親) と委任先 (子 / 入力名の権威 DNS サーバー) とで情報が一致していません。',
             linkHref: `/dns-delegation-check/?domain=${encodeURIComponent(recordCheck.zoneApex || recordCheck.name)}`
         });
     }
