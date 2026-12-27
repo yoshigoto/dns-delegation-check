@@ -93,7 +93,7 @@ test('DNSレコード確認は期待値との差と権威サーバー間の差�
     assert.equal(analysis.expectedComparisons[0].type, 'A');
     assert.equal(analysis.expectedComparisons[0].mismatchCount, 1);
     assert.deepEqual(Array.from(analysis.expectedComparisons[0].rows, row => row.state), ['match', 'mismatch']);
-    assert.ok(Array.from(analysis.priority, item => item.category).includes('権威DNS間の差異'));
+    assert.ok(Array.from(analysis.priority, item => item.category).includes('権威サーバー間の差異'));
     assert.ok(Array.from(analysis.other, item => item.category).includes('入力名とDNSの構造'));
 });
 
@@ -125,7 +125,7 @@ test('CNAMEと他のRRsetの共存は同じ権威サーバーで観測した場�
     const expected = { A: [], AAAA: [], invalid: { A: [], AAAA: [] } };
 
     const splitConfig = analyzeRecords(recordCheck, expected);
-    assert.ok(splitConfig.priority.some(item => item.category === '権威DNS間の差異'));
+    assert.ok(splitConfig.priority.some(item => item.category === '権威サーバー間の差異'));
     assert.ok(!splitConfig.priority.some(item => item.category === 'DNS仕様と現在の設定'));
 
     recordCheck.servers[0] = {
@@ -256,5 +256,5 @@ test('不正な期待 IP アドレスがあれば DNS 問い合わせを開始�
         }]
     }, { A: ['203.0.113.10'], AAAA: [], invalid: { A: ['203.0.113.999'], AAAA: [] } });
     assert.ok(!elements.get('summary').children[0].className.includes('success'));
-    assert.notEqual(elements.get('summary').children[0].textContent, '指定した期待値と権威DNSの回答が一致しました');
+    assert.notEqual(elements.get('summary').children[0].textContent, '指定した期待値と権威サーバーの回答が一致しました');
 });

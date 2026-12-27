@@ -300,7 +300,7 @@
 <body>
 <main class="container">
     <h1>DNSレコード変更チェック</h1>
-    <p class="intro">Webサイト移転などで変更したDNSレコードを、入力名が属する権威DNSサーバーに直接問い合わせて確認します。</p>
+    <p class="intro">Webサイト移転などで変更したDNSレコードを、入力名が属する権威サーバー（権威DNSサーバー）に直接問い合わせて確認します。</p>
 
     <form id="record-check-form" class="input-form">
         <div class="input-group domain-group">
@@ -316,9 +316,9 @@
         <div class="input-group">
             <label for="expected-aaaa">期待する IPv6 アドレス (AAAA)</label>
             <input id="expected-aaaa" type="text" placeholder="2001:db8::10" autocomplete="off">
-            <p class="help">任意。指定した場合のみ、権威DNSの値と照合します。</p>
+            <p class="help">任意。指定した場合のみ、権威サーバーから得られたA/AAAAの回答と照合します。</p>
         </div>
-        <button id="check-button" type="submit">権威DNSを確認</button>
+        <button id="check-button" type="submit">権威サーバーを確認</button>
     </form>
 
     <div id="summary" class="summary" aria-live="polite"></div>
@@ -338,7 +338,7 @@
     <div id="error-message" role="alert"></div>
     <details>
         <summary>この結果の見方</summary>
-        <p>権威DNSの設定値を直接確認するため、再帰リゾルバーのキャッシュ状況は調べません。A/AAAA の期待値を入力すると、その名前自身に設定されたアドレスを集合として比較します（TTL は比較しません）。CNAME の参照先は別途追跡せず、入力名への応答として返された内容を表示します。</p>
+        <p>権威サーバーに直接問い合わせるため、フルサービスリゾルバー（キャッシュDNSサーバー）のキャッシュ状況は確認しません。A/AAAA の期待値を入力すると、その名前自身に設定されたアドレスを集合として比較します（TTL は比較しません）。CNAME の参照先は別途追跡せず、入力名への応答として返された内容を表示します。</p>
         <p>入力名がゾーン頂点でない場合、NS/SOA が入力名にないのは通常の状態です。ゾーン頂点と入力名は分けて表示します。サーバーごとの応答は、この検査サーバーから観測した結果であり、地域別応答やスプリットホライズンの全体を示すものではありません。</p>
     </details>
 </main>
@@ -541,7 +541,7 @@ function analyzeRecords(recordCheck, expected) {
         if (signatures.size > 1) {
             priority.push({
                 severity: 'warning',
-                category: '権威DNS間の差異',
+                category: '権威サーバー間の差異',
                 title: `${type} の回答が権威サーバー間で異なります`,
                 detail: '各サーバーの応答を下の一覧で確認してください。'
             });
@@ -630,7 +630,7 @@ function analyzeRecords(recordCheck, expected) {
             severity: 'notice',
             category: '期待値と現在の状態',
             title: 'A/AAAA の期待値は指定されていません',
-            detail: '現在の権威DNSの値は表示しますが、引っ越し先の値かどうかは判定しません。'
+            detail: '現在の権威サーバーの回答は表示しますが、引っ越し先の値かどうかは判定しません。'
         });
     }
     return { priority, expectedComparisons, other };
@@ -671,12 +671,12 @@ function renderRecordCheck(recordCheck, expected) {
     summaryTitle.textContent = hasExpectedMismatch || analysis.priority.some(item => item.severity === 'warning')
         ? '確認・対応が必要な差異があります'
         : analysis.priority.length > 0
-            ? '権威DNSの応答を十分に確認できませんでした'
+            ? '権威サーバーの応答を十分に確認できませんでした'
             : hasInvalidExpected
                 ? '期待値の形式を確認してください'
             : expected.A.length > 0 || expected.AAAA.length > 0
-                ? '指定した期待値と権威DNSの回答が一致しました'
-                : '権威DNSの現在の回答を確認しました';
+                ? '指定した期待値と権威サーバーの回答が一致しました'
+                : '権威サーバーの現在の回答を確認しました';
     summary.replaceChildren(summaryTitle);
     const metadata = document.createElement('p');
     metadata.className = 'summary-meta';
@@ -842,7 +842,7 @@ form.addEventListener('submit', async event => {
     } finally {
         clearTimeout(timeoutId);
         checkButton.disabled = false;
-        checkButton.textContent = '権威DNSを確認';
+        checkButton.textContent = '権威サーバーを確認';
     }
 });
 

@@ -257,7 +257,7 @@ Content-Type: application/json
 
 `recordCheck` は入力名 `name`、ゾーン頂点 `zoneApex`、照会した `queryTypes`（A・AAAA・NS・SOA・CNAME）、問い合わせ対象の `queriedServerCount`、サーバー別の `servers` を含みます。各レコード結果には応答コード `rcode`、権威応答かどうか `authoritative`、状態 `status`、Answer の `answers`（Owner、値、TTL）を含みます。問い合わせできなかったサーバーは `unavailableServers` に理由とともに含み、全サーバー・全タイプの応答を確認できなかった場合は `incomplete: true` です。照会は委任探索と同じ問い合わせ数上限・中断処理を共有します。
 
-この確認は再帰リゾルバーのキャッシュを使わず、検査地点から見える権威サーバーの応答を表示します。CNAME の参照先は追跡せず、入力名の A/AAAA RRset と期待値の照合は画面側で行います。専用ページは同じ API をページ相対の `/dns-record-check/api/record-check` から呼び出します。
+この確認はフルサービスリゾルバー（キャッシュDNSサーバー）のキャッシュを使わず、検査地点から見える権威サーバー（権威DNSサーバー）の応答を表示します。CNAME の参照先は追跡せず、入力名の A/AAAA RRset と期待値の照合は画面側で行います。専用ページは同じ API をページ相対の `/dns-record-check/api/record-check` から呼び出します。
 
 親の Glue を採用せず名前解決した NS 名について、ゾーン頂点探索と委任追跡のログには `nsAddressResolutions`（`nsName`、`resolvedIps`、`status`、CNAME の場合は `canonicalName`、NXDOMAIN の場合は不在を答えたゾーンの `nxdomainZone`）が含まれます。ゾーン頂点探索のログでは、追跡先に採用しなかった親サーバーの委任で試した名前解決の結果も含め、各結果に委任を返した親サーバーの `referralServer` を付けます。アドレス照合表とログでは、権威 `NXDOMAIN`、A・AAAA ともに権威 `NODATA`、その他の探索失敗（`FAILED`）、別名（`CNAME`）を区別します。別名は参照先を表示し、取得できたアドレスを使う既存の追跡動作は維持します。`resolvedIps` は解決した IP アドレスの配列で、未取得なら空配列、送信数の上限で未実施（`SKIPPED`）なら `null` です。
 
