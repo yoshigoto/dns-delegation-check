@@ -164,10 +164,6 @@
             display: block;
             white-space: pre-line;
         }
-        .confirmation-item {
-            color: #b45309;
-            font-weight: 600;
-        }
         .finding-confirmation {
             display: block;
             margin-top: 10px;
@@ -497,23 +493,7 @@ function formatRecordType(type) {
 }
 
 const parentDelegationUnavailableReason =
-    '現状: 親子ゾーンが同じ権威 DNS サーバーで提供されています。確認項目: 親子同居が意図した構成か確認してください。';
-
-function appendTextWithConfirmationItem(container, text) {
-    const marker = '確認項目: ';
-    const markerIndex = text.indexOf(marker);
-    if (markerIndex < 0) {
-        container.textContent = text;
-        return;
-    }
-    const prefix = document.createElement('span');
-    prefix.textContent = text.slice(0, markerIndex);
-    container.appendChild(prefix);
-    const confirmation = document.createElement('span');
-    confirmation.className = 'confirmation-item';
-    confirmation.textContent = text.slice(markerIndex);
-    container.appendChild(confirmation);
-}
+    '親子ゾーンが同じ権威 DNS サーバーで提供されています。';
 
 function parentChildNsComparisonStatus(recordCheck) {
     if (recordCheck.parentDelegationUnavailable) return 'unavailable';
@@ -674,7 +654,7 @@ function analyzeRecords(recordCheck, expected) {
         const unavailableParents = parentComparison?.unavailableServers || [];
         const unconfirmedChildren = recordCheck.parentChildNsComparison?.unconfirmedServers || [];
         const details = [parentChildNsStatus === 'unavailable'
-            ? '親の委任 NS と子の権威 NS: 比較できません（現状: 親子ゾーンが同じ権威 DNS サーバーで提供されています。）'
+            ? '親の委任 NS と子の権威 NS: 比較できません'
             : formatParentChildNsComparison(recordCheck)];
         if (missingParents.length > 0) {
             details.push(`委任 NS 名を確認できなかった親サーバー: ${missingParents.map(formatServerDestination).join(', ')}`);
@@ -865,7 +845,7 @@ function appendFinding(list, finding) {
     if (finding.detail) {
         const detail = document.createElement('span');
         detail.className = 'finding-detail';
-        appendTextWithConfirmationItem(detail, finding.detail);
+        detail.textContent = finding.detail;
         item.appendChild(detail);
     }
     if (finding.nsComparison) {
@@ -952,7 +932,7 @@ function renderRecordCheck(recordCheck, expected) {
         formatParentChildNsComparison(recordCheck)
     ]) {
         const item = document.createElement('li');
-        appendTextWithConfirmationItem(item, text);
+        item.textContent = text;
         metadata.appendChild(item);
     }
     summary.appendChild(metadata);
@@ -1060,7 +1040,7 @@ function renderRecordCheck(recordCheck, expected) {
                     }
                     const delegation = document.createElement('span');
                     delegation.className = 'record-value';
-                    appendTextWithConfirmationItem(delegation, entry.delegation);
+                    delegation.textContent = entry.delegation;
                     item.appendChild(delegation);
                     parentValueCell.appendChild(item);
                 }

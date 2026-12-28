@@ -445,9 +445,8 @@ test('ゾーン頂点の NS 回答の下に親の委任 NS を表示し、非頂
     const unavailableDelegation = parentRows()[0].children[1].children[0].children[0];
     assert.equal(
         getElementText(unavailableDelegation),
-        '親の委任情報: 取得できません（現状: 親子ゾーンが同じ権威 DNS サーバーで提供されています。確認項目: 親子同居が意図した構成か確認してください。）'
+        '親の委任情報: 取得できません（親子ゾーンが同じ権威 DNS サーバーで提供されています。）'
     );
-    assert.equal(unavailableDelegation.children[1].className, 'confirmation-item');
 
     recordCheck.parentDelegationUnavailable = false;
     recordCheck.parentNsComparison = null;
@@ -576,7 +575,7 @@ test('親子 NS の比較が不十分な場合は理由と確認先を優先所�
         { overrides: { parentChildNsComparison: null }, detail: /親の委任 NS と子の権威 NS: 未確認/ },
         {
             overrides: { parentDelegationUnavailable: true, parentChildNsComparison: comparison },
-            detail: /比較できません.*親子ゾーンが同じ権威 DNS サーバー/
+            detail: /親の委任 NS と子の権威 NS: 比較できません/
         }
     ];
     for (const { overrides, detail } of cases) {
