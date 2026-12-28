@@ -262,7 +262,7 @@ test('回答を得られない場合と比較用 IP 未指定の場合に確認�
         servers: [{ server: '192.0.2.1', records: [] }]
     }, expected).other.find(item => item.category === '変更後の IP アドレス');
     assert.equal(noExpected.detail, '現在の権威 DNS サーバーの回答を表示しています。');
-    assert.match(noExpected.confirmation, /変更後に設定したい IPv4\/IPv6 アドレスを入力/);
+    assert.match(noExpected.confirmation, /変更作業の際に設定した IPv4\/IPv6 アドレスを入力/);
 });
 
 test('CNAMEと他のRRsetの共存は同じ権威サーバーで観測した場合だけ警告する', () => {
