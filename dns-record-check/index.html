@@ -672,7 +672,7 @@ function analyzeRecords(recordCheck, expected) {
             detail: details.join('\n'),
             confirmation: parentChildNsStatus === 'unavailable'
                 ? '親子同居が意図した構成か確認してください。'
-                : '親の委任情報と子の権威 DNS サーバーの応答を確認してください。'
+                : '「参考：親の委任にある NS 名」と「権威 DNS サーバーごとの回答」を確認してください。特に、ゾーン頂点に NS があるか、CNAME になっていないか、親の委任 NS 名と子の NS 名が一致するかを見てください。'
         });
     }
 

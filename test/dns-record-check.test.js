@@ -591,7 +591,7 @@ test('親子 NS の比較が不十分な場合は理由と確認先を優先所�
             assert.match(finding.children[2].textContent, /親子同居が意図した構成か確認してください/);
         } else {
             assert.equal(finding.children[2].className, 'finding-confirmation');
-            assert.match(finding.children[2].textContent, /親の委任情報と子の権威 DNS サーバーの応答を確認してください/);
+            assert.match(finding.children[2].textContent, /参考：親の委任にある NS 名.*権威 DNS サーバーごとの回答.*ゾーン頂点に NS があるか.*CNAME になっていないか/s);
         }
     }
 });
