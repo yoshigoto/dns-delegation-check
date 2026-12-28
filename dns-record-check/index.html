@@ -794,7 +794,7 @@ function analyzeRecords(recordCheck, expected) {
             category: 'DNS のルール',
             title: `${owner} に別名設定 (CNAME) と他の情報が同時にあります`,
             detail: `同じ権威 DNS サーバーから、CNAME と ${[...conflictingTypes].map(formatRecordType).join(', ')} の両方が回答されました。`,
-            confirmation: `DNS のルールでは CNAME は原則として他のリソースレコードと同時に設定できませんので、設定を見直してください。`
+            confirmation: `DNS の仕様では、同じホスト名（ドメイン名）に対して CNAME レコードと他の種類のレコードを同時に設定できませんので、設定を見直してください。`
         });
     }
 
