@@ -31,6 +31,12 @@ function createElement() {
     };
 }
 
+function getElementText(element) {
+    return element.textContent !== undefined
+        ? element.textContent
+        : element.children.map(getElementText).join('');
+}
+
 function loadAnalysis(fetchImpl = async () => {}, search = '', savedDomain = '') {
     const elements = new Map();
     const context = {
@@ -358,10 +364,12 @@ test('サマリーに親の委任 NS と子の権威 NS の比較結果を表示
         parentDelegationUnavailable: true,
         parentChildNsComparison: null
     }, expected);
+    const unavailableSummary = elements.get('summary').children[1].children[3];
     assert.equal(
-        elements.get('summary').children[1].children[3].textContent,
-        '親の委任 NS と子の権威 NS: 比較できません（親子ゾーンが同じ権威 DNS サーバーで提供されているためです。親子同居が意図した構成か確認してください。）'
+        getElementText(unavailableSummary),
+        '親の委任 NS と子の権威 NS: 比較できません'
     );
+    assert.equal(unavailableSummary.children.length, 0);
 });
 
 test('ゾーン頂点の NS 回答の下に親の委任 NS を表示し、非頂点では表示しない', () => {
@@ -434,10 +442,12 @@ test('ゾーン頂点の NS 回答の下に親の委任 NS を表示し、非頂
     recordCheck.name = 'example.com';
     recordCheck.parentDelegationUnavailable = true;
     renderRecordCheck(recordCheck, expected);
+    const unavailableDelegation = parentRows()[0].children[1].children[0].children[0];
     assert.equal(
-        parentRows()[0].children[1].children[0].children[0].textContent,
-        '親の委任情報: 取得できません（親子ゾーンが同じ権威 DNS サーバーで提供されているためです。親子同居が意図した構成か確認してください。）'
+        getElementText(unavailableDelegation),
+        '親の委任情報: 取得できません（現状: 親子ゾーンが同じ権威 DNS サーバーで提供されています。確認項目: 親子同居が意図した構成か確認してください。）'
     );
+    assert.equal(unavailableDelegation.children[1].className, 'confirmation-item');
 
     recordCheck.parentDelegationUnavailable = false;
     recordCheck.parentNsComparison = null;
@@ -493,7 +503,7 @@ test('親子 NS の不一致をゾーン頂点と比較元ごとの具体的な�
         finding.children[0].textContent,
         '[親子間の NS 名の不一致] 親の委任と、一部の権威 DNS サーバーの設定が一致していません。'
     );
-    assert.equal(finding.children.length, 2);
+    assert.equal(finding.children.length, 3);
     const details = finding.children[1].children;
     assert.equal(details[0].textContent, '対象ゾーン: example.com');
     assert.equal(details[1].textContent, '確認した子サーバー: ns1.example.com (192.0.2.1)');
@@ -510,7 +520,8 @@ test('親子 NS の不一致をゾーン頂点と比較元ごとの具体的な�
         '子のみにある: なし'
     ]);
     assert.equal(details[7].textContent, '比較できなかったサーバー: ns3.example.com (192.0.2.3)');
-    assert.match(details[8].textContent, /移転先の設定と親の委任情報/);
+    assert.equal(finding.children[2].className, 'finding-confirmation');
+    assert.match(finding.children[2].textContent, /移転先の設定と親の委任情報/);
     assert.ok(!elements.get('other-findings').children.some(item =>
         item.children[0].textContent.includes('親子間の NS 名の不一致')));
 
@@ -565,7 +576,7 @@ test('親子 NS の比較が不十分な場合は理由と確認先を優先所�
         { overrides: { parentChildNsComparison: null }, detail: /親の委任 NS と子の権威 NS: 未確認/ },
         {
             overrides: { parentDelegationUnavailable: true, parentChildNsComparison: comparison },
-            detail: /比較できません.*親子同居が意図した構成か確認/
+            detail: /比較できません.*親子ゾーンが同じ権威 DNS サーバー/
         }
     ];
     for (const { overrides, detail } of cases) {
@@ -575,7 +586,14 @@ test('親子 NS の比較が不十分な場合は理由と確認先を優先所�
         const finding = elements.get('priority-findings').children[0];
         assert.equal(finding.className, 'finding notice');
         assert.match(finding.children[0].textContent, /親子間の NS 名の確認不足/);
-        assert.match(finding.children[1].textContent, detail);
+        assert.match(getElementText(finding.children[1]), detail);
+        if (overrides.parentDelegationUnavailable) {
+            assert.equal(finding.children[2].className, 'finding-confirmation');
+            assert.match(finding.children[2].textContent, /親子同居が意図した構成か確認してください/);
+        } else {
+            assert.equal(finding.children[2].className, 'finding-confirmation');
+            assert.match(finding.children[2].textContent, /親の委任情報と子の権威 DNS サーバーの応答を確認してください/);
+        }
     }
 });
 

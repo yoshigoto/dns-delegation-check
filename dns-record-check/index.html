@@ -164,6 +164,20 @@
             display: block;
             white-space: pre-line;
         }
+        .confirmation-item {
+            color: #b45309;
+            font-weight: 600;
+        }
+        .finding-confirmation {
+            display: block;
+            margin-top: 10px;
+            padding: 9px 11px;
+            border-left: 4px solid #b45309;
+            border-radius: 4px;
+            background: #fff4df;
+            color: #7a3e00;
+            font-weight: 700;
+        }
         .ns-comparison {
             margin-top: 10px;
         }
@@ -376,7 +390,7 @@
             <li>通常の Web 閲覧では、端末はキャッシュ DNS サーバー（フルサービスリゾルバー）に問い合わせます。このツールはそれを利用せず、入力した名前の DNS 設定を管理する権威 DNS サーバーに直接問い合わせます。そのため、キャッシュ DNS サーバーに保存された情報や、利用者から見た設定の切り替わり状況は確認できません。</li>
             <li>変更後の IPv4 アドレス (A)・IPv6 アドレス (AAAA) を入力すると、権威 DNS サーバーの回答と比べます。複数のアドレスは順番に関係なく、すべて一致するかを確認します。TTL（キャッシュされる時間）は比較しません。</li>
             <li>「権威 DNS サーバーごとの回答」の A は IPv4 アドレス、AAAA は IPv6 アドレス、NS は権威 DNS サーバーの名前、SOA はドメインの管理情報を表します。CNAME は別名を設定するレコードであり、別名の参照先までは調べず、入力した名前への回答を表示します。</li>
-            <li>「参考：親の委任にある NS 名」では、入力した名前がゾーン頂点の場合に、親の権威 DNS サーバー（名前・IP アドレス）と、その親サーバーが返した委任 NS 名を表示します。親子ゾーンが同じ権威 DNS サーバーで提供される場合、親側の委任情報を DNS 問い合わせで取得できないことがあります。その構成が意図したものか確認してください。親サーバー間で委任が異なる場合は、それぞれの回答を表示します。</li>
+            <li>「参考：親の委任にある NS 名」では、入力した名前がゾーン頂点の場合に、親の権威 DNS サーバー（名前・IP アドレス）と、その親サーバーが返した委任 NS 名を表示します。親子ゾーンが同じ権威 DNS サーバーで提供される場合、親側の委任情報を DNS 問い合わせで取得できないことがあります。現状と確認項目は、それぞれ明示して表示します。親サーバー間で委任が異なる場合は、それぞれの回答を表示します。</li>
             <li>入力した名前が、そのドメインの DNS 設定の基準となる名前（ゾーン頂点）でない場合、NS（権威 DNS サーバー情報）や SOA（ドメインの管理情報）が「この種類のレコードはありません (NO_DATA)」と表示されても、通常は問題ありません。このツールでは、入力した名前と基準となる名前は分けて表示します。</li>
             <li>結果はこのツールが設置されたサーバーから見たものです。接続する場所やネットワークによって回答を変える設定や処理環境がある場合、利用者全員に対する回答までは確認できません。</li>
         </ul>
@@ -483,7 +497,23 @@ function formatRecordType(type) {
 }
 
 const parentDelegationUnavailableReason =
-    '親子ゾーンが同じ権威 DNS サーバーで提供されているためです。親子同居が意図した構成か確認してください。';
+    '現状: 親子ゾーンが同じ権威 DNS サーバーで提供されています。確認項目: 親子同居が意図した構成か確認してください。';
+
+function appendTextWithConfirmationItem(container, text) {
+    const marker = '確認項目: ';
+    const markerIndex = text.indexOf(marker);
+    if (markerIndex < 0) {
+        container.textContent = text;
+        return;
+    }
+    const prefix = document.createElement('span');
+    prefix.textContent = text.slice(0, markerIndex);
+    container.appendChild(prefix);
+    const confirmation = document.createElement('span');
+    confirmation.className = 'confirmation-item';
+    confirmation.textContent = text.slice(markerIndex);
+    container.appendChild(confirmation);
+}
 
 function parentChildNsComparisonStatus(recordCheck) {
     if (recordCheck.parentDelegationUnavailable) return 'unavailable';
@@ -500,7 +530,7 @@ function formatParentChildNsComparison(recordCheck) {
     const label = '親の委任 NS と子の権威 NS';
     const status = parentChildNsComparisonStatus(recordCheck);
     if (status === 'unavailable') {
-        return `${label}: 比較できません（${parentDelegationUnavailableReason}）`;
+        return `${label}: 比較できません`;
     }
     const comparison = recordCheck.parentChildNsComparison;
     if (status === 'unconfirmed') return `${label}: 未確認`;
@@ -635,14 +665,17 @@ function analyzeRecords(recordCheck, expected) {
             category: '親子間の NS 名の不一致',
             title: '親の委任と、一部の権威 DNS サーバーの設定が一致していません。',
             nsComparison: recordCheck.parentChildNsComparison,
-            zoneApex: recordCheck.zoneApex
+            zoneApex: recordCheck.zoneApex,
+            confirmation: '権威 DNS サーバーの移転中の場合は、移転先の設定と親の委任情報が意図した状態か確認してください。移転中でない場合も、親と子の NS 設定を確認してください。'
         });
     } else if (parentChildNsStatus !== 'match') {
         const parentComparison = recordCheck.parentNsComparison;
         const missingParents = parentComparison?.missingServers || [];
         const unavailableParents = parentComparison?.unavailableServers || [];
         const unconfirmedChildren = recordCheck.parentChildNsComparison?.unconfirmedServers || [];
-        const details = [formatParentChildNsComparison(recordCheck)];
+        const details = [parentChildNsStatus === 'unavailable'
+            ? '親の委任 NS と子の権威 NS: 比較できません（現状: 親子ゾーンが同じ権威 DNS サーバーで提供されています。）'
+            : formatParentChildNsComparison(recordCheck)];
         if (missingParents.length > 0) {
             details.push(`委任 NS 名を確認できなかった親サーバー: ${missingParents.map(formatServerDestination).join(', ')}`);
         }
@@ -652,14 +685,14 @@ function analyzeRecords(recordCheck, expected) {
         if (unconfirmedChildren.length > 0) {
             details.push(`比較できなかった子サーバー: ${unconfirmedChildren.map(formatServerDestination).join(', ')}`);
         }
-        if (parentChildNsStatus !== 'unavailable') {
-            details.push('親の委任情報と子の権威 DNS サーバーの応答を確認してください。');
-        }
         priority.push({
             severity: 'notice',
             category: '親子間の NS 名の確認不足',
             title: '親の委任 NS と子の権威 NS を十分に比較できませんでした。',
-            detail: details.join('\n')
+            detail: details.join('\n'),
+            confirmation: parentChildNsStatus === 'unavailable'
+                ? '親子同居が意図した構成か確認してください。'
+                : '親の委任情報と子の権威 DNS サーバーの応答を確認してください。'
         });
     }
 
@@ -832,7 +865,7 @@ function appendFinding(list, finding) {
     if (finding.detail) {
         const detail = document.createElement('span');
         detail.className = 'finding-detail';
-        detail.textContent = finding.detail;
+        appendTextWithConfirmationItem(detail, finding.detail);
         item.appendChild(detail);
     }
     if (finding.nsComparison) {
@@ -867,8 +900,13 @@ function appendFinding(list, finding) {
         if (finding.nsComparison.unconfirmedServers.length > 0) {
             appendText(`比較できなかったサーバー: ${finding.nsComparison.unconfirmedServers.map(formatServerDestination).join(', ')}`);
         }
-        appendText('権威 DNS サーバーの移転中の場合は、移転先の設定と親の委任情報が意図した状態か確認してください。移転中でない場合も、親と子の NS 設定を確認してください。');
         item.appendChild(comparison);
+    }
+    if (finding.confirmation) {
+        const confirmation = document.createElement('span');
+        confirmation.className = 'finding-confirmation';
+        confirmation.textContent = `確認項目: ${finding.confirmation}`;
+        item.appendChild(confirmation);
     }
     list.appendChild(item);
 }
@@ -914,7 +952,7 @@ function renderRecordCheck(recordCheck, expected) {
         formatParentChildNsComparison(recordCheck)
     ]) {
         const item = document.createElement('li');
-        item.textContent = text;
+        appendTextWithConfirmationItem(item, text);
         metadata.appendChild(item);
     }
     summary.appendChild(metadata);
@@ -1022,7 +1060,7 @@ function renderRecordCheck(recordCheck, expected) {
                     }
                     const delegation = document.createElement('span');
                     delegation.className = 'record-value';
-                    delegation.textContent = entry.delegation;
+                    appendTextWithConfirmationItem(delegation, entry.delegation);
                     item.appendChild(delegation);
                     parentValueCell.appendChild(item);
                 }
