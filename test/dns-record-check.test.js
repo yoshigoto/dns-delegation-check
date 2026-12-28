@@ -293,6 +293,24 @@ test('サマリーに親の委任 NS と子の権威 NS の比較結果を表示
 
     renderRecordCheck({
         ...base,
+        parentNsComparison: {
+            missingServers: [{ server: '192.0.2.10', serverName: 'parent.example' }],
+            unavailableServers: []
+        },
+        parentChildNsComparison: {
+            checkedServerCount: 1,
+            matchingServerCount: 1,
+            mismatchingServerCount: 0,
+            unconfirmedServers: [{ server: '192.0.2.11', serverName: 'ns2.example.com' }]
+        }
+    }, expected);
+    assert.equal(
+        elements.get('summary').children[1].children[3].textContent,
+        '親の委任 NS と子の権威 NS: 一部未確認（照合できた 1/1 台は一致、親の委任情報を確認できない親サーバー 1 台、比較できない子の権威 DNS サーバー 1 台）'
+    );
+
+    renderRecordCheck({
+        ...base,
         parentChildNsComparison: {
             checkedServerCount: 2,
             matchingServerCount: 1,
@@ -345,31 +363,48 @@ test('各サーバーの NS 回答の下にゾーン頂点の親の委任 NS を
     renderRecordCheck(recordCheck, expected);
     for (const row of parentRows()) {
         assert.equal(row.children[0].textContent, '参考：親の委任にある NS 名');
-        assert.equal(row.children[1].children[0].textContent, 'ns1.example.com, ns2.example.com');
+        const entry = row.children[1].children[0];
+        assert.equal(entry.children[0].textContent, '親の権威 DNS サーバー: parent.example (192.0.2.10)');
+        assert.equal(entry.children[1].textContent, '親が持つ委任 NS 名: ns1.example.com, ns2.example.com');
     }
 
     recordCheck.parentNsComparison.groups.push({
         nsNames: ['ns3.example.com'],
         servers: [{ server: '192.0.2.11', serverName: 'parent2.example' }]
     });
-    recordCheck.parentNsComparison.missingServers.push({ server: '192.0.2.12', serverName: 'parent3.example' });
+    recordCheck.parentNsComparison.missingServers.push(
+        { server: '192.0.2.12', serverName: 'parent3.example' },
+        { server: '192.0.2.14', serverName: 'parent5.example' }
+    );
     recordCheck.parentNsComparison.unavailableServers.push({ server: '192.0.2.13', serverName: 'parent4.example' });
     renderRecordCheck(recordCheck, expected);
-    assert.deepEqual(parentRows()[0].children[1].children.map(value => value.textContent), [
-        'parent.example (192.0.2.10): ns1.example.com, ns2.example.com',
-        'parent2.example (192.0.2.11): ns3.example.com',
-        'parent3.example (192.0.2.12): 委任 NS なし',
-        'parent4.example (192.0.2.13): 取得できません'
+    assert.deepEqual(parentRows()[0].children[1].children.map(entry => entry.children.map(value => value.textContent)), [
+        [
+            '親の権威 DNS サーバー: parent.example (192.0.2.10)',
+            '親が持つ委任 NS 名: ns1.example.com, ns2.example.com'
+        ],
+        [
+            '親の権威 DNS サーバー: parent2.example (192.0.2.11)',
+            '親が持つ委任 NS 名: ns3.example.com'
+        ],
+        [
+            '親の権威 DNS サーバー: parent3.example (192.0.2.12), parent5.example (192.0.2.14)',
+            '親が返した委任 NS 名: なし'
+        ],
+        [
+            '親の権威 DNS サーバー: parent4.example (192.0.2.13)',
+            '親の委任情報: 取得できません'
+        ]
     ]);
 
     recordCheck.parentDelegationUnavailable = true;
     renderRecordCheck(recordCheck, expected);
-    assert.equal(parentRows()[0].children[1].children[0].textContent, '親の委任情報を取得できません');
+    assert.equal(parentRows()[0].children[1].children[0].children[0].textContent, '親の委任情報: 取得できません');
 
     recordCheck.parentDelegationUnavailable = false;
     recordCheck.parentNsComparison = null;
     renderRecordCheck(recordCheck, expected);
-    assert.equal(parentRows()[0].children[1].children[0].textContent, '確認できません');
+    assert.equal(parentRows()[0].children[1].children[0].children[0].textContent, '親の委任情報: 確認できません');
 });
 
 test('親子 NS の不一致をゾーン頂点と比較元ごとの具体的な差分で表示する', () => {

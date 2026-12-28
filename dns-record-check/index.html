@@ -269,6 +269,18 @@
             color: #52606d;
             font-size: 0.8rem;
         }
+        .parent-delegation-entry {
+            margin: 4px 0 8px;
+            padding: 8px 10px;
+            border-left: 3px solid #8b9aaa;
+            background: #f7f9fc;
+        }
+        .parent-delegation-source {
+            display: block;
+            color: #52606d;
+            font-size: 0.84rem;
+            overflow-wrap: anywhere;
+        }
         .empty {
             color: #667085;
         }
@@ -360,7 +372,7 @@
             <li>通常の Web 閲覧では、端末はキャッシュ DNS サーバー（フルサービスリゾルバー）に問い合わせます。このツールはそれを利用せず、入力した名前の DNS 設定を管理する権威 DNS サーバーに直接問い合わせます。そのため、キャッシュ DNS サーバーに保存された情報や、利用者から見た設定の切り替わり状況は確認できません。</li>
             <li>変更後の IPv4 アドレス (A)・IPv6 アドレス (AAAA) を入力すると、権威 DNS サーバーの回答と比べます。複数のアドレスは順番に関係なく、すべて一致するかを確認します。TTL（キャッシュされる時間）は比較しません。</li>
             <li>「権威 DNS サーバーごとの回答」の A は IPv4 アドレス、AAAA は IPv6 アドレス、NS は権威 DNS サーバーの名前、SOA はドメインの管理情報を表します。CNAME は別名を設定するレコードであり、別名の参照先までは調べず、入力した名前への回答を表示します。</li>
-            <li>「参考：親の委任にある NS 名」は、入力した名前を管理するゾーンの頂点について、親の DNS サーバーから取得した委任情報です。入力名への NS の回答とは対象が異なる場合があります。また親サーバー間で委任が異なる場合は、それぞれの回答を表示します。</li>
+            <li>「参考：親の委任にある NS 名」では、親の権威 DNS サーバー（名前・IP アドレス）と、その親サーバーが返した委任 NS 名を分けて表示します。委任情報は入力した名前を管理するゾーンの頂点についてのもので、入力名への NS の回答とは対象が異なる場合があります。また親サーバー間で委任が異なる場合は、それぞれの回答を表示します。</li>
             <li>入力した名前が、そのドメインの DNS 設定の基準となる名前（ゾーン頂点）でない場合、NS（権威 DNS サーバー情報）や SOA（ドメインの管理情報）が「この種類のレコードはありません (NO_DATA)」と表示されても、通常は問題ありません。このツールでは、入力した名前と基準となる名前は分けて表示します。</li>
             <li>結果はこのツールが設置されたサーバーから見たものです。接続する場所やネットワークによって回答を変える設定や処理環境がある場合、利用者全員に対する回答までは確認できません。</li>
         </ul>
@@ -473,31 +485,53 @@ function formatParentChildNsComparison(recordCheck) {
     }
     const comparison = recordCheck.parentChildNsComparison;
     if (!comparison) return `${label}: 未確認`;
+    const parentComparison = recordCheck.parentNsComparison;
+    const unconfirmedParentServerCount =
+        (parentComparison?.missingServers?.length || 0) +
+        (parentComparison?.unavailableServers?.length || 0);
+    const unconfirmedChildServerCount = comparison.unconfirmedServers?.length || 0;
+    const unconfirmedDetails = [];
+    if (unconfirmedParentServerCount > 0) {
+        unconfirmedDetails.push(`親の委任情報を確認できない親サーバー ${unconfirmedParentServerCount} 台`);
+    }
+    if (unconfirmedChildServerCount > 0) {
+        unconfirmedDetails.push(`比較できない子の権威 DNS サーバー ${unconfirmedChildServerCount} 台`);
+    }
     if (comparison.mismatchingServerCount > 0) {
-        return `${label}: 不一致（${comparison.mismatchingServerCount}/${comparison.checkedServerCount} 台）`;
+        const detail = unconfirmedDetails.length > 0 ? `、${unconfirmedDetails.join('、')}` : '';
+        return `${label}: 不一致（${comparison.mismatchingServerCount}/${comparison.checkedServerCount} 台${detail}）`;
+    }
+    if (unconfirmedDetails.length > 0) {
+        return `${label}: 一部未確認（照合できた ${comparison.matchingServerCount}/${comparison.checkedServerCount} 台は一致、${unconfirmedDetails.join('、')}）`;
     }
     return `${label}: 一致（${comparison.matchingServerCount}/${comparison.checkedServerCount} 台）`;
 }
 
 function formatParentDelegationNs(recordCheck) {
-    if (recordCheck.parentDelegationUnavailable) return ['親の委任情報を取得できません'];
+    if (recordCheck.parentDelegationUnavailable) {
+        return [{ delegation: '親の委任情報: 取得できません' }];
+    }
     const comparison = recordCheck.parentNsComparison;
-    if (!comparison) return ['確認できません'];
-    const showSources = comparison.groups.length > 1 ||
-        comparison.missingServers.length > 0 || comparison.unavailableServers.length > 0;
+    if (!comparison) return [{ delegation: '親の委任情報: 確認できません' }];
     const lines = comparison.groups.map(group => {
-        const names = group.nsNames.join(', ');
-        return showSources
-            ? `${group.servers.map(formatServerDestination).join(', ')}: ${names}`
-            : names;
+        return {
+            source: group.servers.map(formatServerDestination).join(', '),
+            delegation: `親が持つ委任 NS 名: ${group.nsNames.join(', ')}`
+        };
     });
-    for (const server of comparison.missingServers) {
-        lines.push(`${formatServerDestination(server)}: 委任 NS なし`);
+    if (comparison.missingServers.length > 0) {
+        lines.push({
+            source: comparison.missingServers.map(formatServerDestination).join(', '),
+            delegation: '親が返した委任 NS 名: なし'
+        });
     }
     for (const server of comparison.unavailableServers) {
-        lines.push(`${formatServerDestination(server)}: 取得できません`);
+        lines.push({
+            source: formatServerDestination(server),
+            delegation: '親の委任情報: 取得できません'
+        });
     }
-    return lines.length > 0 ? lines : ['確認できません'];
+    return lines.length > 0 ? lines : [{ delegation: '親の委任情報: 確認できません' }];
 }
 
 function formatResponseCode(rcode) {
@@ -932,11 +966,20 @@ function renderRecordCheck(recordCheck, expected) {
                 parentTypeCell.scope = 'row';
                 parentTypeCell.textContent = '参考：親の委任にある NS 名';
                 const parentValueCell = document.createElement('td');
-                for (const text of formatParentDelegationNs(recordCheck)) {
-                    const value = document.createElement('span');
-                    value.className = 'record-value';
-                    value.textContent = text;
-                    parentValueCell.appendChild(value);
+                for (const entry of formatParentDelegationNs(recordCheck)) {
+                    const item = document.createElement('div');
+                    item.className = 'parent-delegation-entry';
+                    if (entry.source) {
+                        const source = document.createElement('span');
+                        source.className = 'parent-delegation-source';
+                        source.textContent = `親の権威 DNS サーバー: ${entry.source}`;
+                        item.appendChild(source);
+                    }
+                    const delegation = document.createElement('span');
+                    delegation.className = 'record-value';
+                    delegation.textContent = entry.delegation;
+                    item.appendChild(delegation);
+                    parentValueCell.appendChild(item);
                 }
                 parentRow.append(parentTypeCell, parentValueCell);
                 body.appendChild(parentRow);
