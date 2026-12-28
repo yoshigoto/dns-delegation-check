@@ -176,6 +176,35 @@ test('確認不足は優先所見だけに表示し、その他の確認結果�
     assert.ok(!analysis.other.some(item => item.category === '確認範囲'));
 });
 
+test('確認不足の詳細は項目ごとに改行して表示する', () => {
+    const { analyzeRecords, renderRecordCheck, elements } = loadAnalysis();
+    const recordCheck = {
+        name: 'example.com',
+        zoneApex: 'example.com',
+        queryTypes: ['A', 'AAAA'],
+        queriedServerCount: 1,
+        incomplete: true,
+        unavailableServers: [],
+        servers: [{
+            server: '192.0.2.1',
+            serverName: 'ns.example.com',
+            records: [
+                { type: 'A', status: 'TIMEOUT', authoritative: false, answers: [] },
+                { type: 'AAAA', status: 'SERVFAIL', authoritative: true, answers: [] }
+            ]
+        }]
+    };
+    const expected = { A: [], AAAA: [], invalid: { A: [], AAAA: [] } };
+    const finding = analyzeRecords(recordCheck, expected).priority.find(item => item.category === '確認不足');
+    assert.equal(finding.detail.split('\n').length, 2);
+    assert.ok(!finding.detail.includes(';'));
+
+    renderRecordCheck(recordCheck, expected);
+    const detail = elements.get('priority-findings').children[0].children[1];
+    assert.equal(detail.className, 'finding-detail');
+    assert.equal(detail.textContent.split('\n').length, 2);
+});
+
 test('CNAMEと他のRRsetの共存は同じ権威サーバーで観測した場合だけ警告する', () => {
     const { analyzeRecords } = loadAnalysis();
     const makeServer = (server, address, cname) => ({

@@ -160,6 +160,10 @@
             color: #263746;
             font-size: 1rem;
         }
+        .finding-detail {
+            display: block;
+            white-space: pre-line;
+        }
         .ns-comparison {
             margin-top: 10px;
         }
@@ -604,7 +608,7 @@ function analyzeRecords(recordCheck, expected) {
             severity: 'notice',
             category: '確認不足',
             title: '一部の権威 DNS サーバーから回答を確認できませんでした',
-            detail: [...unavailable, ...failedQueries].join('; ') ||
+            detail: [...unavailable, ...failedQueries].join('\n') ||
                 '詳しい状況は、下の権威 DNS サーバーごとの一覧をご確認ください。'
         });
     }
@@ -787,6 +791,7 @@ function appendFinding(list, finding) {
     item.appendChild(title);
     if (finding.detail) {
         const detail = document.createElement('span');
+        detail.className = 'finding-detail';
         detail.textContent = finding.detail;
         item.appendChild(detail);
     }
