@@ -360,7 +360,7 @@ test('サマリーに親の委任 NS と子の権威 NS の比較結果を表示
     }, expected);
     assert.equal(
         elements.get('summary').children[1].children[3].textContent,
-        '親の委任 NS と子の権威 NS: 比較できません（親の委任情報を取得できません）'
+        '親の委任 NS と子の権威 NS: 比較できません（親子ゾーンが同じ権威 DNS サーバーで提供されているためです。親子同居が意図した構成か確認してください。）'
     );
 });
 
@@ -434,7 +434,10 @@ test('ゾーン頂点の NS 回答の下に親の委任 NS を表示し、非頂
     recordCheck.name = 'example.com';
     recordCheck.parentDelegationUnavailable = true;
     renderRecordCheck(recordCheck, expected);
-    assert.equal(parentRows()[0].children[1].children[0].children[0].textContent, '親の委任情報: 取得できません');
+    assert.equal(
+        parentRows()[0].children[1].children[0].children[0].textContent,
+        '親の委任情報: 取得できません（親子ゾーンが同じ権威 DNS サーバーで提供されているためです。親子同居が意図した構成か確認してください。）'
+    );
 
     recordCheck.parentDelegationUnavailable = false;
     recordCheck.parentNsComparison = null;
