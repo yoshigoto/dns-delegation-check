@@ -175,7 +175,7 @@ test('DNSレコード確認は期待値との差と権威サーバー間の差�
     const serverDifference = analysis.priority.find(item => item.category === '権威 DNS サーバーごとの違い');
     assert.match(serverDifference.confirmation, /各サーバーの値を見比べ.*意図した違いか/);
     const zoneApexNotice = analysis.other.find(item => item.category === 'ドメインの管理範囲');
-    assert.match(zoneApexNotice.detail, /NS や SOA の「この種類のレコードはありません \(NO_DATA\)」/);
+    assert.match(zoneApexNotice.detail, /NS や SOA での「この種類のレコードはありません \(NO_DATA\)」/);
     assert.doesNotMatch(zoneApexNotice.detail, /該当レコードなし/);
     assert.match(zoneApexNotice.confirmation, /表示されたゾーン頂点 example\.com を入力して再確認/);
 });
