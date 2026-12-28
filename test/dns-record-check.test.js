@@ -648,7 +648,7 @@ test('親子 NS の比較が不十分な場合は理由と確認先を優先所�
         assert.match(getElementText(finding.children[1]), detail);
         if (overrides.parentDelegationUnavailable) {
             assert.equal(finding.children[2].className, 'finding-confirmation');
-            assert.match(finding.children[2].textContent, /親子ゾーンが同じ権威 DNS サーバーで提供される構成が意図したものか/);
+            assert.match(finding.children[2].textContent, /親子ゾーンが同じ権威 DNS サーバーで提供.*構成が意図したものか/);
         } else {
             assert.equal(finding.children[2].className, 'finding-confirmation');
             assert.match(finding.children[2].textContent, /参考：親の委任にある NS 名.*権威 DNS サーバーごとの回答.*ゾーン頂点に NS があるか.*CNAME になっていないか/s);

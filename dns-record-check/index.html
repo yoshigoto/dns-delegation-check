@@ -686,7 +686,7 @@ function analyzeRecords(recordCheck, expected) {
             title: '親の委任 NS と子の権威 NS を十分に比較できませんでした。',
             detail: details.join('\n'),
             confirmation: parentChildNsStatus === 'unavailable'
-                ? '親の委任 NS と子の権威 NS を比較できない状態です。親子ゾーンが同じ権威 DNS サーバーで提供される構成が意図したものか確認してください。'
+                ? '親子ゾーンが同じ権威 DNS サーバーで提供されており、親の委任 NS と子の権威 NS を比較できない状態です。この構成が意図したものかどうかを確認してください。'
                 : '「参考：親の委任にある NS 名」と「権威 DNS サーバーごとの回答」を確認してください。特に、ゾーン頂点に NS があるか、CNAME になっていないか、親の委任 NS 名と子の NS 名が一致するかを見てください。'
         });
     }
@@ -830,7 +830,7 @@ function analyzeRecords(recordCheck, expected) {
             category: 'ドメインの管理範囲',
             title: '入力した名前はドメインの基準名ではありません',
             detail: `入力した名前 ${recordCheck.name} は、DNS 設定の基準となる名前（ゾーン頂点）${recordCheck.zoneApex} ではありません。NS や SOA の「この種類のレコードはありません (NO_DATA)」は、この名前では通常の応答です。`,
-            confirmation: `ドメインの権威 DNS 設定を確認する場合は、入力した名前ではなく、表示されたゾーン頂点 ${recordCheck.zoneApex} を入力して再確認してください。`
+            confirmation: `ドメインの権威 DNS 設定を確認する場合は、今回入力した名前ではなく、表示されたゾーン頂点 ${recordCheck.zoneApex} を入力して再確認してください。`
         });
     }
     if (cnameOwners.has(recordCheck?.name)) {
