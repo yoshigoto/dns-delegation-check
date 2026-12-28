@@ -728,9 +728,9 @@ function analyzeRecords(recordCheck, expected) {
     if (cnameOwners.has(recordCheck?.name)) {
         other.push({
             severity: 'notice',
-            category: '変更後の IP アドレス',
+            category: 'DNS レコード',
             title: '入力した名前に別名設定 (CNAME) があります',
-            detail: 'CNAME の参照先までは調べません。変更後の IPv4/IPv6 アドレスを入力した場合、入力した名前への回答と比較します。'
+            detail: 'CNAME の参照先までは調べません。変更後の IPv4/IPv6 アドレスは、入力した名前そのものの A/AAAA レコードと比較します。'
         });
     }
     if (!expected.A?.length && !expected.AAAA?.length &&
