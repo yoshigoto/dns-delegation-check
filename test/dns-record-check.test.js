@@ -153,9 +153,12 @@ test('DNSレコード確認は期待値との差と権威サーバー間の差�
     assert.deepEqual(Array.from(analysis.expectedComparisons[0].rows, row => row.state), ['match', 'mismatch']);
     assert.ok(Array.from(analysis.priority, item => item.category).includes('権威 DNS サーバーごとの違い'));
     assert.ok(Array.from(analysis.other, item => item.category).includes('ドメインの管理範囲'));
+    const serverDifference = analysis.priority.find(item => item.category === '権威 DNS サーバーごとの違い');
+    assert.match(serverDifference.confirmation, /各サーバーの値を見比べ.*意図した違いか/);
     const zoneApexNotice = analysis.other.find(item => item.category === 'ドメインの管理範囲');
-    assert.match(zoneApexNotice.detail, /この種類のレコードはありません \(NO_DATA\)/);
+    assert.match(zoneApexNotice.detail, /NS や SOA の「この種類のレコードはありません \(NO_DATA\)」/);
     assert.doesNotMatch(zoneApexNotice.detail, /該当レコードなし/);
+    assert.match(zoneApexNotice.confirmation, /表示されたゾーン頂点 example\.com を入力して再確認/);
 });
 
 test('確認不足は優先所見だけに表示し、その他の確認結果に重複させない', () => {
@@ -204,11 +207,43 @@ test('確認不足の詳細は項目ごとに改行して表示する', () => {
     const finding = analyzeRecords(recordCheck, expected).priority.find(item => item.category === '確認不足');
     assert.equal(finding.detail.split('\n').length, 2);
     assert.ok(!finding.detail.includes(';'));
+    assert.match(finding.confirmation, /サーバー名・レコード種別・状態/);
 
     renderRecordCheck(recordCheck, expected);
     const detail = elements.get('priority-findings').children[0].children[1];
     assert.equal(detail.className, 'finding-detail');
     assert.equal(detail.textContent.split('\n').length, 2);
+});
+
+test('回答を得られない場合と比較用 IP 未指定の場合に確認先を示す', () => {
+    const { analyzeRecords } = loadAnalysis();
+    const expected = { A: [], AAAA: [], invalid: { A: [], AAAA: [] } };
+    const base = {
+        name: 'example.com',
+        zoneApex: 'example.com',
+        queryTypes: [],
+        queriedServerCount: 0,
+        incomplete: false,
+        servers: []
+    };
+
+    const noServers = analyzeRecords(base, expected).priority.find(item => item.category === '確認不足');
+    assert.match(noServers.confirmation, /入力した名前の綴り.*委任 NS の設定/);
+
+    const unavailable = analyzeRecords({
+        ...base,
+        unavailableServers: [{ server: 'ns1.example.com', reason: 'LAME_DELEGATION_NO_NS_IP_ADDRESS' }]
+    }, expected).priority.find(item => item.category === '確認不足');
+    assert.match(unavailable.detail, /IP アドレスを取得できません/);
+    assert.match(unavailable.confirmation, /NS 名の A\/AAAA・Glue/);
+
+    const noExpected = analyzeRecords({
+        ...base,
+        queriedServerCount: 1,
+        servers: [{ server: '192.0.2.1', records: [] }]
+    }, expected).other.find(item => item.category === '変更後の IP アドレス');
+    assert.equal(noExpected.detail, '現在の権威 DNS サーバーの回答を表示しています。');
+    assert.match(noExpected.confirmation, /変更後に設定したい IPv4\/IPv6 アドレスを入力/);
 });
 
 test('CNAMEと他のRRsetの共存は同じ権威サーバーで観測した場合だけ警告する', () => {
@@ -241,6 +276,8 @@ test('CNAMEと他のRRsetの共存は同じ権威サーバーで観測した場�
     const splitConfig = analyzeRecords(recordCheck, expected);
     assert.ok(splitConfig.priority.some(item => item.category === '権威 DNS サーバーごとの違い'));
     assert.ok(!splitConfig.priority.some(item => item.category === 'DNS のルール'));
+    const cnameFinding = splitConfig.other.find(item => item.category === 'DNS レコード');
+    assert.match(cnameFinding.confirmation, /参照先の名前を入力して別途確認/);
 
     recordCheck.servers[0] = {
         ...recordCheck.servers[0],
@@ -252,7 +289,10 @@ test('CNAMEと他のRRsetの共存は同じ権威サーバーで観測した場�
             : record)
     };
     const conflictingConfig = analyzeRecords(recordCheck, expected);
-    assert.ok(conflictingConfig.priority.some(item => item.category === 'DNS のルール'));
+    const conflict = conflictingConfig.priority.find(item => item.category === 'DNS のルール');
+    assert.ok(conflict);
+    assert.match(conflict.detail, /CNAME と A \(IPv4\) の両方が回答されました/);
+    assert.match(conflict.confirmation, /DNS 管理画面で CNAME と他のレコードのどちらを残すか/);
 });
 
 test('期待値の不一致はレコード種別ごとのテーブルに集約しサーバーごとに判定する', () => {
@@ -299,6 +339,7 @@ test('期待値の不一致はレコード種別ごとのテーブルに集約�
     assert.equal(rows.length, 3);
     assert.equal(rows[0].children[0].textContent, 'ns1.example.com (192.0.2.1)');
     assert.deepEqual(Array.from(rows, row => row.className), ['match', 'mismatch', 'mismatch']);
+    assert.match(panels[0].children[4].textContent, /「不一致」の接続先.*「未取得」の接続先/);
 });
 
 test('サマリーに親の委任 NS と子の権威 NS の比較結果を表示する', () => {
@@ -520,7 +561,7 @@ test('親子 NS の不一致をゾーン頂点と比較元ごとの具体的な�
     ]);
     assert.equal(details[7].textContent, '比較できなかったサーバー: ns3.example.com (192.0.2.3)');
     assert.equal(finding.children[2].className, 'finding-confirmation');
-    assert.match(finding.children[2].textContent, /移転先の設定と親の委任情報/);
+    assert.match(finding.children[2].textContent, /「親のみにある」「子のみにある」NS 名/);
     assert.ok(!elements.get('other-findings').children.some(item =>
         item.children[0].textContent.includes('親子間の NS 名の不一致')));
 
@@ -588,7 +629,7 @@ test('親子 NS の比較が不十分な場合は理由と確認先を優先所�
         assert.match(getElementText(finding.children[1]), detail);
         if (overrides.parentDelegationUnavailable) {
             assert.equal(finding.children[2].className, 'finding-confirmation');
-            assert.match(finding.children[2].textContent, /親子同居が意図した構成か確認してください/);
+            assert.match(finding.children[2].textContent, /親子ゾーンが同じ権威 DNS サーバーで提供される構成が意図したものか/);
         } else {
             assert.equal(finding.children[2].className, 'finding-confirmation');
             assert.match(finding.children[2].textContent, /参考：親の委任にある NS 名.*権威 DNS サーバーごとの回答.*ゾーン頂点に NS があるか.*CNAME になっていないか/s);

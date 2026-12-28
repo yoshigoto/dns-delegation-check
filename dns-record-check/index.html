@@ -615,13 +615,17 @@ function analyzeRecords(recordCheck, expected) {
         server.records.some(isUsableAuthoritativeResult)
     );
     if (servers.length === 0) {
+        const unavailableServers = recordCheck.unavailableServers || [];
         priority.push({
             severity: 'notice',
             category: '確認不足',
             title: '入力した名前を管理する権威 DNS サーバーから回答を得られませんでした',
-            detail: (recordCheck.unavailableServers || []).length > 0
-                ? `確認できなかった接続先: ${recordCheck.unavailableServers.map(server => `${formatServerDestination(server)}: ${formatUnavailableReason(server.reason)}`).join(', ')}`
-                : '権威 DNS サーバーを特定できなかったか、接続先を確認できませんでした。'
+            detail: unavailableServers.length > 0
+                ? `確認できなかった接続先: ${unavailableServers.map(server => `${formatServerDestination(server)}: ${formatUnavailableReason(server.reason)}`).join(', ')}`
+                : '権威 DNS サーバーを特定できなかったか、接続先を確認できませんでした。',
+            confirmation: unavailableServers.length > 0
+                ? '詳細に表示された接続先と理由を確認してください。理由に応じて、NS 名の A/AAAA・Glue、または権威 DNS サーバーの公開設定や応答状況を確認してください。問い合わせ数の上限の場合は時間をおいて再試行してください。'
+                : '入力した名前の綴りと、DNS 管理元に登録された委任 NS の設定を確認してください。'
         });
     } else if (recordCheck.incomplete) {
         const failedQueries = servers.flatMap(server => server.records
@@ -634,7 +638,8 @@ function analyzeRecords(recordCheck, expected) {
             category: '確認不足',
             title: '一部の権威 DNS サーバーから回答を確認できませんでした',
             detail: [...unavailable, ...failedQueries].join('\n') ||
-                '詳しい状況は、下の権威 DNS サーバーごとの一覧をご確認ください。'
+                '一部の権威 DNS サーバーの回答を取得できませんでした。',
+            confirmation: '詳細に表示されたサーバー名・レコード種別・状態を確認し、「権威 DNS サーバーごとの回答」で該当サーバーの応答状況を確認してください。'
         });
     }
 
@@ -646,7 +651,7 @@ function analyzeRecords(recordCheck, expected) {
             title: '親の委任と、一部の権威 DNS サーバーの設定が一致していません。',
             nsComparison: recordCheck.parentChildNsComparison,
             zoneApex: recordCheck.zoneApex,
-            confirmation: '権威 DNS サーバーの移転中の場合は、移転先の設定と親の委任情報が意図した状態か確認してください。移転中でない場合も、親と子の NS 設定を確認してください。'
+            confirmation: '比較結果の「親のみにある」「子のみにある」NS 名を確認してください。権威 DNS サーバーの移転中の場合は、親の委任 NS と各子サーバーのゾーン頂点 NS が、移転予定どおり切り替わっているか確認してください。'
         });
     } else if (parentChildNsStatus !== 'match') {
         const parentComparison = recordCheck.parentNsComparison;
@@ -671,7 +676,7 @@ function analyzeRecords(recordCheck, expected) {
             title: '親の委任 NS と子の権威 NS を十分に比較できませんでした。',
             detail: details.join('\n'),
             confirmation: parentChildNsStatus === 'unavailable'
-                ? '親子同居が意図した構成か確認してください。'
+                ? '親の委任 NS と子の権威 NS を比較できない状態です。親子ゾーンが同じ権威 DNS サーバーで提供される構成が意図したものか確認してください。'
                 : '「参考：親の委任にある NS 名」と「権威 DNS サーバーごとの回答」を確認してください。特に、ゾーン頂点に NS があるか、CNAME になっていないか、親の委任 NS 名と子の NS 名が一致するかを見てください。'
         });
     }
@@ -756,7 +761,7 @@ function analyzeRecords(recordCheck, expected) {
                 severity: 'warning',
                 category: '権威 DNS サーバーごとの違い',
                 title: `権威 DNS サーバーごとに ${formatRecordType(type)} の回答が異なります`,
-                confirmation: '回答の違いが意図したものか、下の一覧で確認してください。'
+                confirmation: `「権威 DNS サーバーごとの回答」で ${formatRecordType(type)} の各サーバーの値を見比べ、設定変更中など意図した違いか確認してください。`
             });
         }
     }
@@ -794,7 +799,7 @@ function analyzeRecords(recordCheck, expected) {
             category: 'DNS のルール',
             title: `${owner} に別名設定 (CNAME) と他の情報が同時にあります`,
             detail: `同じ権威 DNS サーバーから、CNAME と ${[...conflictingTypes].map(formatRecordType).join(', ')} の両方が回答されました。`,
-            confirmation: `DNS の仕様では、同じホスト名（ドメイン名）に対して CNAME レコードと他の種類のレコードを同時に設定できませんので、設定を見直してください。`
+            confirmation: `「権威 DNS サーバーごとの回答」で ${owner} のレコードを確認し、DNS 管理画面で CNAME と他のレコードのどちらを残すか整理してください。同じ名前に両方は設定できません。`
         });
     }
 
@@ -814,7 +819,8 @@ function analyzeRecords(recordCheck, expected) {
             severity: 'notice',
             category: 'ドメインの管理範囲',
             title: '入力した名前はドメインの基準名ではありません',
-            detail: `入力した名前 ${recordCheck.name} は、DNS 設定の基準となる名前（ゾーン頂点）${recordCheck.zoneApex} ではありません。NS（権威 DNS サーバー情報）や SOA（ドメインの管理情報）が「この種類のレコードはありません (NO_DATA)」と表示されても、通常は問題ありません。`
+            detail: `入力した名前 ${recordCheck.name} は、DNS 設定の基準となる名前（ゾーン頂点）${recordCheck.zoneApex} ではありません。NS や SOA の「この種類のレコードはありません (NO_DATA)」は、この名前では通常の応答です。`,
+            confirmation: `ドメインの権威 DNS 設定を確認する場合は、入力した名前ではなく、表示されたゾーン頂点 ${recordCheck.zoneApex} を入力して再確認してください。`
         });
     }
     if (cnameOwners.has(recordCheck?.name)) {
@@ -822,7 +828,8 @@ function analyzeRecords(recordCheck, expected) {
             severity: 'notice',
             category: 'DNS レコード',
             title: '入力した名前に別名設定 (CNAME) があります',
-            detail: 'CNAME の参照先までは調べません。変更後の IPv4/IPv6 アドレスは、入力した名前そのものの A/AAAA レコードと比較します。'
+            detail: 'CNAME の参照先までは調べず、変更後の IPv4/IPv6 アドレスは入力した名前そのものの A/AAAA レコードと比較します。',
+            confirmation: 'CNAME の参照先のアドレスを確認したい場合は、参照先の名前を入力して別途確認してください。'
         });
     }
     if (!expected.A?.length && !expected.AAAA?.length &&
@@ -831,7 +838,8 @@ function analyzeRecords(recordCheck, expected) {
             severity: 'notice',
             category: '変更後の IP アドレス',
             title: '変更後の IP アドレスは指定されていません',
-            detail: '現在の権威 DNS サーバーの回答を表示しています。変更後に設定したいアドレスを入力すると、その値と比較できます。'
+            detail: '現在の権威 DNS サーバーの回答を表示しています。',
+            confirmation: '変更後の回答と比較する場合は、変更後に設定したい IPv4/IPv6 アドレスを入力してください。'
         });
     }
     return { priority, expectedComparisons, other };
@@ -979,7 +987,10 @@ function renderRecordCheck(recordCheck, expected) {
         }
         table.append(head, body);
         wrapper.appendChild(table);
-        panel.append(heading, expectedText, resultText, wrapper);
+        const confirmation = document.createElement('p');
+        confirmation.className = 'finding-confirmation';
+        confirmation.textContent = '確認項目: 「不一致」の接続先では指定したアドレスが設定されているか、「未取得」の接続先では権威 DNS サーバーの応答状況を確認してください。';
+        panel.append(heading, expectedText, resultText, wrapper, confirmation);
         expectedComparisons.appendChild(panel);
     }
     const priorityList = document.getElementById('priority-findings');
