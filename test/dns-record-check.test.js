@@ -335,10 +335,10 @@ test('サマリーに親の委任 NS と子の権威 NS の比較結果を表示
     );
 });
 
-test('各サーバーの NS 回答の下にゾーン頂点の親の委任 NS を表示する', () => {
+test('ゾーン頂点の NS 回答の下に親の委任 NS を表示し、非頂点では表示しない', () => {
     const { renderRecordCheck, elements } = loadAnalysis();
     const recordCheck = {
-        name: 'www.example.com',
+        name: 'example.com',
         zoneApex: 'example.com',
         queryTypes: ['NS'],
         queriedServerCount: 2,
@@ -357,8 +357,9 @@ test('各サーバーの NS 回答の下にゾーン頂点の親の委任 NS を
         }
     };
     const expected = { A: [], AAAA: [], invalid: { A: [], AAAA: [] } };
-    const parentRows = () => elements.get('server-results').children.map(card =>
-        card.children[1].children[0].children[1]);
+    const parentRows = () => elements.get('server-results').children.flatMap(card =>
+        card.children[1].children[0].children.filter(row =>
+            row.children[0].textContent === '参考：親の委任にある NS 名'));
 
     renderRecordCheck(recordCheck, expected);
     for (const row of parentRows()) {
@@ -397,6 +398,11 @@ test('各サーバーの NS 回答の下にゾーン頂点の親の委任 NS を
         ]
     ]);
 
+    recordCheck.name = 'www.example.com';
+    renderRecordCheck(recordCheck, expected);
+    assert.equal(parentRows().length, 0);
+
+    recordCheck.name = 'example.com';
     recordCheck.parentDelegationUnavailable = true;
     renderRecordCheck(recordCheck, expected);
     assert.equal(parentRows()[0].children[1].children[0].children[0].textContent, '親の委任情報: 取得できません');
@@ -551,8 +557,8 @@ test('空の DNS 応答はステータスを保持し、NODATA と DNS エラー
     }, { A: [], AAAA: [], invalid: { A: [], AAAA: [] } });
 
     const rows = elements.get('server-results').children[0].children[1].children[0].children;
-    assert.equal(rows.length, types.length + 1);
-    const recordRows = rows.filter(row => row.children[0].textContent !== '参考：親の委任にある NS 名');
+    assert.equal(rows.length, types.length);
+    const recordRows = rows;
     for (const [index, type] of types.entries()) {
         const valueCell = recordRows[index].children[1];
         assert.match(valueCell.children[0].textContent, new RegExp(statuses[type].status));
