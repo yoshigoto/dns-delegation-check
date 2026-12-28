@@ -514,14 +514,68 @@ test('親子 NS の不一致をゾーン頂点と比較元ごとの具体的な�
     assert.ok(!elements.get('other-findings').children.some(item =>
         item.children[0].textContent.includes('親子間の NS 名の不一致')));
 
-    for (const comparison of [
-        { checkedServerCount: 1, matchingServerCount: 1, mismatchingServerCount: 0 },
-        null
-    ]) {
-        renderRecordCheck({ ...recordCheck, parentChildNsComparison: comparison }, expected);
-        assert.equal(elements.get('summary').children[0].className, 'verdict success');
-        assert.equal(elements.get('priority-section').hidden, true);
-        assert.equal(elements.get('priority-findings').children.length, 0);
+    renderRecordCheck({
+        ...recordCheck,
+        parentChildNsComparison: { checkedServerCount: 1, matchingServerCount: 1, mismatchingServerCount: 0 }
+    }, expected);
+    assert.equal(elements.get('summary').children[0].className, 'verdict success');
+    assert.equal(elements.get('priority-section').hidden, true);
+    assert.equal(elements.get('priority-findings').children.length, 0);
+});
+
+test('親子 NS の比較が不十分な場合は理由と確認先を優先所見に表示する', () => {
+    const { renderRecordCheck, elements } = loadAnalysis();
+    const comparison = {
+        checkedServerCount: 1,
+        matchingServerCount: 1,
+        mismatchingServerCount: 0,
+        groups: [],
+        unconfirmedServers: []
+    };
+    const base = {
+        name: 'example.com',
+        zoneApex: 'example.com',
+        queryTypes: ['A'],
+        queriedServerCount: 1,
+        incomplete: false,
+        servers: [{
+            server: '192.0.2.1',
+            records: [{ type: 'A', status: 'ANSWER', authoritative: true, answers: [
+                { type: 'A', name: 'example.com', data: '203.0.113.10' }
+            ] }]
+        }],
+        parentChildNsComparison: comparison
+    };
+    const expected = { A: ['203.0.113.10'], AAAA: [], invalid: { A: [], AAAA: [] } };
+    const cases = [
+        {
+            overrides: { parentNsComparison: { missingServers: [{ server: '192.0.2.10' }] } },
+            detail: /一部未確認[\s\S]*委任 NS 名を確認できなかった親サーバー: 192\.0\.2\.10/
+        },
+        {
+            overrides: { parentNsComparison: { unavailableServers: [{ server: '192.0.2.11' }] } },
+            detail: /一部未確認[\s\S]*委任情報を取得できなかった親サーバー: 192\.0\.2\.11/
+        },
+        {
+            overrides: { parentChildNsComparison: {
+                ...comparison, unconfirmedServers: [{ server: '192.0.2.12', serverName: 'ns2.example.com' }]
+            } },
+            detail: /一部未確認[\s\S]*比較できなかった子サーバー: ns2\.example\.com \(192\.0\.2\.12\)/
+        },
+        { overrides: { parentChildNsComparison: null }, detail: /親の委任 NS と子の権威 NS: 未確認/ },
+        {
+            overrides: { parentDelegationUnavailable: true, parentChildNsComparison: comparison },
+            detail: /比較できません.*親子同居が意図した構成か確認/
+        }
+    ];
+    for (const { overrides, detail } of cases) {
+        renderRecordCheck({ ...base, ...overrides }, expected);
+        assert.equal(elements.get('summary').children[0].className, 'verdict info');
+        assert.equal(elements.get('priority-section').hidden, false);
+        const finding = elements.get('priority-findings').children[0];
+        assert.equal(finding.className, 'finding notice');
+        assert.match(finding.children[0].textContent, /親子間の NS 名の確認不足/);
+        assert.match(finding.children[1].textContent, detail);
     }
 });
 

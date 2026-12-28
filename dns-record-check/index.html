@@ -485,13 +485,25 @@ function formatRecordType(type) {
 const parentDelegationUnavailableReason =
     '親子ゾーンが同じ権威 DNS サーバーで提供されているためです。親子同居が意図した構成か確認してください。';
 
+function parentChildNsComparisonStatus(recordCheck) {
+    if (recordCheck.parentDelegationUnavailable) return 'unavailable';
+    const comparison = recordCheck.parentChildNsComparison;
+    if (!comparison) return 'unconfirmed';
+    if (comparison.mismatchingServerCount > 0) return 'mismatch';
+    if (recordCheck.parentNsComparison?.missingServers?.length ||
+        recordCheck.parentNsComparison?.unavailableServers?.length ||
+        comparison.unconfirmedServers?.length) return 'partial';
+    return 'match';
+}
+
 function formatParentChildNsComparison(recordCheck) {
     const label = '親の委任 NS と子の権威 NS';
-    if (recordCheck.parentDelegationUnavailable) {
+    const status = parentChildNsComparisonStatus(recordCheck);
+    if (status === 'unavailable') {
         return `${label}: 比較できません（${parentDelegationUnavailableReason}）`;
     }
     const comparison = recordCheck.parentChildNsComparison;
-    if (!comparison) return `${label}: 未確認`;
+    if (status === 'unconfirmed') return `${label}: 未確認`;
     const parentComparison = recordCheck.parentNsComparison;
     const unconfirmedParentServerCount =
         (parentComparison?.missingServers?.length || 0) +
@@ -504,11 +516,11 @@ function formatParentChildNsComparison(recordCheck) {
     if (unconfirmedChildServerCount > 0) {
         unconfirmedDetails.push(`比較できない子の権威 DNS サーバー ${unconfirmedChildServerCount} 台`);
     }
-    if (comparison.mismatchingServerCount > 0) {
+    if (status === 'mismatch') {
         const detail = unconfirmedDetails.length > 0 ? `、${unconfirmedDetails.join('、')}` : '';
         return `${label}: 不一致（${comparison.mismatchingServerCount}/${comparison.checkedServerCount} 台${detail}）`;
     }
-    if (unconfirmedDetails.length > 0) {
+    if (status === 'partial') {
         return `${label}: 一部未確認（照合できた ${comparison.matchingServerCount}/${comparison.checkedServerCount} 台は一致、${unconfirmedDetails.join('、')}）`;
     }
     return `${label}: 一致（${comparison.matchingServerCount}/${comparison.checkedServerCount} 台）`;
@@ -616,13 +628,38 @@ function analyzeRecords(recordCheck, expected) {
         });
     }
 
-    if (recordCheck?.parentChildNsComparison?.mismatchingServerCount > 0) {
+    const parentChildNsStatus = parentChildNsComparisonStatus(recordCheck);
+    if (parentChildNsStatus === 'mismatch') {
         priority.push({
             severity: 'warning',
             category: '親子間の NS 名の不一致',
             title: '親の委任と、一部の権威 DNS サーバーの設定が一致していません。',
             nsComparison: recordCheck.parentChildNsComparison,
             zoneApex: recordCheck.zoneApex
+        });
+    } else if (parentChildNsStatus !== 'match') {
+        const parentComparison = recordCheck.parentNsComparison;
+        const missingParents = parentComparison?.missingServers || [];
+        const unavailableParents = parentComparison?.unavailableServers || [];
+        const unconfirmedChildren = recordCheck.parentChildNsComparison?.unconfirmedServers || [];
+        const details = [formatParentChildNsComparison(recordCheck)];
+        if (missingParents.length > 0) {
+            details.push(`委任 NS 名を確認できなかった親サーバー: ${missingParents.map(formatServerDestination).join(', ')}`);
+        }
+        if (unavailableParents.length > 0) {
+            details.push(`委任情報を取得できなかった親サーバー: ${unavailableParents.map(formatServerDestination).join(', ')}`);
+        }
+        if (unconfirmedChildren.length > 0) {
+            details.push(`比較できなかった子サーバー: ${unconfirmedChildren.map(formatServerDestination).join(', ')}`);
+        }
+        if (parentChildNsStatus !== 'unavailable') {
+            details.push('親の委任情報と子の権威 DNS サーバーの応答を確認してください。');
+        }
+        priority.push({
+            severity: 'notice',
+            category: '親子間の NS 名の確認不足',
+            title: '親の委任 NS と子の権威 NS を十分に比較できませんでした。',
+            detail: details.join('\n')
         });
     }
 
