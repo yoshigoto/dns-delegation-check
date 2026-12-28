@@ -52,6 +52,9 @@ function loadBuildSummary() {
 
 function loadPageWithSearch(search = '', fetchImpl, savedDomain = '') {
     const domainInput = createElement();
+    domainInput.listeners = {};
+    domainInput.addEventListener = (type, listener) => { domainInput.listeners[type] = listener; };
+    const recordCheckLink = createElement();
     const summaryPanel = createElement();
     const resultContainer = createElement();
     const localStorageValues = new Map();
@@ -86,6 +89,7 @@ function loadPageWithSearch(search = '', fetchImpl, savedDomain = '') {
             createElement,
             getElementById(id) {
                 if (id === 'domain') return domainInput;
+                if (id === 'record-check-link') return recordCheckLink;
                 if (id === 'summary-panel') return summaryPanel;
                 if (id === 'result-container') return resultContainer;
                 return null;
@@ -98,6 +102,7 @@ function loadPageWithSearch(search = '', fetchImpl, savedDomain = '') {
     vm.runInNewContext(script, context);
     return {
         domainInput,
+        recordCheckLink,
         summaryPanel,
         resultContainer,
         alerts,
@@ -112,6 +117,22 @@ function loadPageWithSearch(search = '', fetchImpl, savedDomain = '') {
         buildDualLogView: context.buildDualLogView
     };
 }
+
+test('レコード変更チェッカーへのリンクは現在の入力名を引き継ぐ', () => {
+    const { domainInput, recordCheckLink } = loadPageWithSearch('', undefined, 'saved.example.com');
+    assert.equal(recordCheckLink.href, '/dns-record-check/?domain=saved.example.com');
+
+    domainInput.value = 'https://WWW.Example.com/path?token=secret';
+    domainInput.listeners.input();
+    assert.equal(recordCheckLink.href, '/dns-record-check/?domain=www.example.com');
+
+    domainInput.value = 'invalid name';
+    domainInput.listeners.input();
+    assert.equal(recordCheckLink.href, '/dns-record-check/');
+    domainInput.value = '';
+    domainInput.listeners.input();
+    assert.equal(recordCheckLink.href, '/dns-record-check/');
+});
 
 test('入力検証は TLD 名を受け付けるが localhost を拒否する', () => {
     const { normalizeUserDomain } = loadPageWithSearch();

@@ -595,13 +595,14 @@
     © 2026 <a href="https://x.com/goto_ipv6" target="_blank" rel="noopener noreferrer">Y.Goto</a><br>
     <span id="footer-note">本ツールは検証・評価目的で提供されています。</span>
     <br><span id="footer-thanks-prefix">本ツールの一部には、</span><a href="https://x.com/tss_ontap_o" target="_blank" rel="noopener noreferrer">@tss_ontap_o</a><span id="footer-thanks-suffix">さんの研究成果を活用させていただいています。ありがとうございます。</span>
-    <br><a href="/dns-record-check/">DNSレコード変更チェッカー</a>
+    <br><a id="record-check-link" href="/dns-record-check/">DNSレコード変更チェッカー</a>
 </footer>
 
 <script>
 const isEnglish = document.documentElement?.lang === 'en';
 const languageSwitch = document.getElementById('language-switch');
 const domainNameInput = document.getElementById('domain');
+const recordCheckLink = document.getElementById('record-check-link');
 const parentNsComparisonLabel = isEnglish ? 'Delegated NS names across parent servers' : '親サーバー間の委任先 NS 名';
 const parentChildNsComparisonLabel = isEnglish ? 'Parent-child NS name comparison' : '親子間の NS 名の照合';
 
@@ -669,6 +670,16 @@ if (hasDomainNameParam) {
     document.getElementById('domain').value = savedDomainName;
 }
 
+function updateRecordCheckLink() {
+    const domain = normalizeUserDomain(domainNameInput.value);
+    const params = new URLSearchParams();
+    if (domain) params.set('domain', domain);
+    recordCheckLink.href = `/dns-record-check/${domain ? `?${params}` : ''}`;
+}
+
+domainNameInput?.addEventListener?.('input', updateRecordCheckLink);
+if (recordCheckLink) updateRecordCheckLink();
+
 function normalizeUserDomain(value) {
     const raw = String(value || '').trim();
     if (!raw) return '';
@@ -705,6 +716,7 @@ async function startTrace() {
     if (!domainName) return alert(isEnglish ? 'Enter a valid domain name or URL.' : '有効なドメイン名または URL を入力してください。');
 
     domainNameInput.value = domainName;
+    if (recordCheckLink) updateRecordCheckLink();
     localStorage.setItem('dns-delegation-check-domain', domainName);
     const summaryPanel = document.getElementById('summary-panel');
     summaryPanel.innerHTML = '';

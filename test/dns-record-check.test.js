@@ -69,6 +69,25 @@ function loadAnalysis(fetchImpl = async () => {}, search = '', savedDomain = '')
     };
 }
 
+test('委任チェッカーへのリンクは現在の入力名だけを引き継ぐ', () => {
+    const { elements } = loadAnalysis(undefined, '', 'saved.example.com');
+    const domainInput = elements.get('domain');
+    const link = elements.get('delegation-check-link');
+    assert.equal(link.href, '/dns-delegation-check/?domain=saved.example.com');
+
+    domainInput.value = 'https://WWW.Example.com/path?token=secret';
+    elements.get('expected-a').value = '203.0.113.10';
+    domainInput.listeners.input();
+    assert.equal(link.href, '/dns-delegation-check/?domain=www.example.com');
+
+    domainInput.value = 'invalid name';
+    domainInput.listeners.input();
+    assert.equal(link.href, '/dns-delegation-check/');
+    domainInput.value = '';
+    domainInput.listeners.input();
+    assert.equal(link.href, '/dns-delegation-check/');
+});
+
 test('URLの a と aaaa パラメーターを変更後のアドレスとして使う', async () => {
     const recordCheck = {
         name: 'example.com',

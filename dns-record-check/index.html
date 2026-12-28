@@ -396,12 +396,13 @@
     © 2026 <a href="https://x.com/goto_ipv6" target="_blank" rel="noopener noreferrer">Y.Goto</a><br>
     本ツールは検証・評価目的で提供されています。
     <br>本ツールの一部には <a href="https://x.com/tss_ontap_o" target="_blank" rel="noopener noreferrer">@tss_ontap_o</a> さんの研究成果を活用させていただいています。
-    <br><a href="/dns-delegation-check/">DNS委任チェッカー（DNS エンジニア向け）</a>
+    <br><a id="delegation-check-link" href="/dns-delegation-check/">DNS委任チェッカー（DNS エンジニア向け）</a>
 </footer>
 
 <script>
 const form = document.getElementById('record-check-form');
 const domainInput = document.getElementById('domain');
+const delegationCheckLink = document.getElementById('delegation-check-link');
 const expectedAInput = document.getElementById('expected-a');
 const expectedAaaaInput = document.getElementById('expected-aaaa');
 const checkButton = document.getElementById('check-button');
@@ -421,6 +422,15 @@ function normalizeDomain(value) {
         return '';
     }
 }
+
+function updateDelegationCheckLink() {
+    const domain = normalizeDomain(domainInput.value);
+    const params = new URLSearchParams();
+    if (domain) params.set('domain', domain);
+    delegationCheckLink.href = `/dns-delegation-check/${domain ? `?${params}` : ''}`;
+}
+
+domainInput.addEventListener('input', updateDelegationCheckLink);
 
 function normalizeAddress(value, type) {
     const candidate = String(value || '').trim();
@@ -1094,6 +1104,7 @@ form.addEventListener('submit', async event => {
         return;
     }
     domainInput.value = domain;
+    updateDelegationCheckLink();
     localStorage.setItem('dns-record-check-domain', domain);
     const expected = {
         A: expectedA.values,
@@ -1142,6 +1153,7 @@ const initialDomain = hasDomainParam
 if (initialDomain) {
     domainInput.value = initialDomain;
 }
+updateDelegationCheckLink();
 if (hasDomainParam) {
     form.requestSubmit();
 }
