@@ -30,7 +30,7 @@ https://www.on-link.jp/dns-delegation-check/?domain=example.com
 
 - 指定したドメイン名を起点に DNS 委任状態を調査し、親ゾーンと子ゾーンの NS 情報を照合
 - 親から委任された名前と、各委任先でのゾーン頂点の確認結果を区別して表示。権威 NS・SOA と CNAME の追加確認ができたサーバーは「頂点を確認」、対象名の権威 CNAME 応答があるサーバーは正常な頂点として成立していない状態、応答不足や非権威応答の場合は「確認不能」とします。これはサーバーごとの観測であり、未調査のサーバーを含むゾーン全体の状態を断定するものではありません。
-- 委任先ごとに対象ゾーンの SOA を問い合わせ、AA フラグと SOA Owner が対象ゾーン名に一致することを確認し、権威サーバー間で SOA 内容（シリアル番号と TTL を含む）を比較
+- 委任先ごとに対象ゾーンの SOA を問い合わせ、AA フラグと SOA Owner が対象ゾーン名に一致することを確認し、権威サーバー間で SOA 内容（シリアル番号と TTL を含む）を比較。対象ゾーンの SOA がなく、AA=1 の応答の Authority セクションに別の SOA があれば、その Owner もサーバー別の検査詳細に表示します。
 - 採用した in-domain Glue は、委任先から直接取得した権威応答（AA=1）と A・AAAA 別に比較します。同じアドレスを複数の NS 名が Glue に持つ場合も、NS 名ごとに比較します。タイムアウトや非権威応答は比較不能とし、その理由と、もう一方で確認できた不一致を別々に表示します。権威 NODATA・NXDOMAIN はレコードなしとして比較し、名前解決結果で権威応答を代用しません。
 - 親の権威サーバー間で委任 NS RRset を比較し、各サーバーの RRset と、不在・未応答をサーバー別に表示。委任の内容（NS 名と in-domain glue）が親サーバー間で異なる場合は、どの親サーバーが返した委任先にも問い合わせ、親サーバーごとの委任（NS 名と Glue）との照合結果を委任追跡ログに表示
 - 子の権威サーバー間でも対象ゾーンの NS RRset と SOA を比較し、「子の権威サーバー応答」パネルの「子サーバー間の NS 情報と SOA 情報の比較」に表示。親の委任になく子のサーバーだけが返す NS 名も名前解決して問い合わせ、比較対象に加えます（最大 16 NS 名）。子の NS レコードの値が IP アドレス形式の場合は RFC 違反として警告し、問い合わせ・比較の対象にはせず、`childNsComparison.invalidNsNames` と委任追跡ログ（`LAME_DELEGATION_INVALID_NS_NAME`）に示します。
@@ -251,7 +251,7 @@ Content-Type: application/json
 | --- | --- |
 | `nsMatch` | `parentNs`、`childNs`（正規化・ソート済みの NS 名）、`cached` |
 | `glueMatches` | そのサーバーのアドレスを Glue に持つ NS 名ごとの照合結果の配列（委任の NS の順。同じアドレスを複数の NS 名が Glue に持つ場合も、すべての NS 名を含む）。各要素は `nsName`、`parentIps`、`childIps`（比較できた権威 A/AAAA のみ。両方とも比較不能なら `null`）、`status`（`MATCH`、`MISMATCH`、`INCOMPLETE`、`MISMATCH_INCOMPLETE`）、`records`（A/AAAA 別のアドレス、判定、比較不能の `error` または権威否定応答の `negative`） |
-| `soaMatch` | `zone`、SOA Owner の `owner` と `ownerMatch`、`record`（Owner を含む。Owner 不一致の場合も受信した内容を保持し、権威サーバー間の比較には含めない）、`cached`、`comparisonStatus`、`comparedCount`、`totalCount`。SOA を問い合わせて確認できなかった場合は `failure`（`status`、`detail`）。NOERROR 応答を受信して確認できなかった場合（AA=0、SOA なし、Owner 不一致）は `authoritative`、`soaPresent` も含む（タイムアウトや NOERROR 以外の応答では含まない） |
+| `soaMatch` | `zone`、SOA Owner の `owner` と `ownerMatch`、`record`（Owner を含む。Owner 不一致の場合も受信した内容を保持し、権威サーバー間の比較には含めない）、`cached`、`comparisonStatus`、`comparedCount`、`totalCount`。SOA を問い合わせて確認できなかった場合は `failure`（`status`、`detail`）。NOERROR 応答を受信して確認できなかった場合（AA=0、SOA なし、Owner 不一致）は `authoritative`、`soaPresent` も含む（タイムアウトや NOERROR 以外の応答では含まない）。AA=1 の応答の Answer に SOA がなく、Authority に対象外の SOA がある場合は、その Owner の一覧 `otherAuthoritySoaOwners` も含む |
 
 ### `POST /api/record-check`
 

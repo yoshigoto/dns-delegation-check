@@ -1542,11 +1542,18 @@ async function traceDomain(zoneName, servers, dnsResponseCache, parentIP = null,
                 } else {
                     soaFailureStatus = 'LAME_DELEGATION_NO_AUTHORITY_SOA';
                     soaFailureDetail = `対象ゾーン ${soaName} の SOA が AA=1 で返りませんでした (AA: ${soaIsAuthoritative}, SOA: ${soaRecord ? 'あり' : 'なし'})。${soaCacheNote}`;
+                    const otherAuthoritySoaOwners = soaIsAuthoritative && !soaRecord
+                        ? [...new Set((soaRes.authorities || [])
+                            .filter(record => record.type === 'SOA' && typeof record.name === 'string' && record.name.trim())
+                            .map(record => normalizeDnsName(record.name) || '.')
+                            .filter(owner => owner !== soaName))]
+                        : [];
                     logEntry.soaMatch = {
                         success: false, zone: soaName, record: null,
                         owner: soaOwner,
                         ownerMatch: soaRecord ? soaOwner === soaName : null,
                         authoritative: soaIsAuthoritative, soaPresent: !!soaRecord,
+                        ...(otherAuthoritySoaOwners.length ? { otherAuthoritySoaOwners } : {}),
                         ...(findAuthoritativeCname(soaRes, soaName) ? { cname: true } : {})
                     };
                 }

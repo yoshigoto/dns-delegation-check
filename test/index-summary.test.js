@@ -2118,6 +2118,26 @@ test('SOA の権威応答の詳細には Owner の一致とキャッシュ再利
     assert.equal(text.match(/SOA 権威応答を確認しました/g).length, 1);
 });
 
+test('対象外の SOA Owner を子サーバーごとの SOA 失敗詳細に表示する', () => {
+    for (const [lang, expected] of [
+        ['ja', /対象ゾーン child\.example\.com の SOA が AA=1 で返りませんでした.*\n⚠️ AA=1 の応答の Authority セクションに、対象ゾーン以外の SOA が含まれていました: example\.com。/],
+        ['en', /Zone child\.example\.com did not return its SOA authoritatively.*\n⚠️ The AA=1 response contained SOA records for other zones in the Authority section: example\.com\./]
+    ]) {
+        const { context } = loadPage(lang);
+        const target = createElement();
+        context.renderChildServerDiagnostics([{
+            server: '192.0.2.2', parent: '192.0.2.1', status: 'LAME_DELEGATION_NO_APEX_NS',
+            soaMatch: {
+                zone: 'child.example.com', authoritative: true, soaPresent: false,
+                otherAuthoritySoaOwners: ['example.com'],
+                failure: { status: 'LAME_DELEGATION_NO_AUTHORITY_SOA', detail: '' }
+            }
+        }], target);
+        const detail = collectElements(target).find(element => element.id === 'child-server-diagnostic-0');
+        assert.match(getElementText(detail), expected);
+    }
+});
+
 test('子サーバーごとの検査詳細は比較項目ごとに外枠を付ける', () => {
     const { buildDualLogView } = loadPageWithSearch();
     const target = createElement();

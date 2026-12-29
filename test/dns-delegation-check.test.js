@@ -1349,6 +1349,30 @@ test('委任先は対象ゾーン名の SOA を AA=1 で返す必要がある', 
         assert.equal(typeof result[0].soaMatch.soaPresent, 'boolean');
     }
 
+    const authorityRecords = [
+        { type: 'SOA', name: 'EXAMPLE.COM.', data: soaData },
+        { type: 'SOA', name: 'example.com', data: soaData },
+        { type: 'SOA', name: zone, data: soaData },
+        { type: 'SOA', name: '.', data: soaData },
+        { type: 'NS', name: 'other.example.com', data: 'ns.example.com' }
+    ];
+    const otherAuthoritySoa = await runTrace({ flags: 1024, answers: [], authorities: authorityRecords });
+    assert.equal(otherAuthoritySoa[0].soaMatch.failure.status, 'LAME_DELEGATION_NO_AUTHORITY_SOA');
+    assert.equal(otherAuthoritySoa[0].soaMatch.soaPresent, false);
+    assert.equal(otherAuthoritySoa[0].soaMatch.record, null);
+    assert.deepEqual(otherAuthoritySoa[0].soaMatch.otherAuthoritySoaOwners, ['example.com', '.']);
+    const nonAuthoritativeSoa = await runTrace({ flags: 0, answers: [], authorities: authorityRecords });
+    assert.equal(nonAuthoritativeSoa[0].soaMatch.otherAuthoritySoaOwners, undefined);
+    const apexSoa = await runTrace({
+        flags: 1024, answers: [{ type: 'SOA', name: zone, data: soaData }], authorities: authorityRecords
+    });
+    assert.equal(apexSoa[0].status, 'SUCCESS');
+    assert.equal(apexSoa[0].soaMatch.otherAuthoritySoaOwners, undefined);
+    const onlyApexAuthoritySoa = await runTrace({
+        flags: 1024, answers: [], authorities: [{ type: 'SOA', name: zone, data: soaData }]
+    });
+    assert.equal(onlyApexAuthoritySoa[0].soaMatch.otherAuthoritySoaOwners, undefined);
+
     const wrongOwner = await runTrace({
         flags: 1024,
         answers: [{ type: 'SOA', name: 'other.example.com', data: soaData }]

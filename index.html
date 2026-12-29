@@ -1001,9 +1001,14 @@ function buildSoaMatchText(soaMatch) {
             return soaMatch.record ? `${mismatchText}\n${formatSoaRecordText(soaMatch.record)}` : mismatchText;
         }
         if (soaMatch.failure.status === 'LAME_DELEGATION_NO_AUTHORITY_SOA') {
-            return isEnglish
+            const failureText = isEnglish
                 ? `⚠️ Zone ${soaMatch.zone} did not return its SOA authoritatively (AA: ${soaMatch.authoritative}, SOA: ${soaMatch.soaPresent ? 'present' : 'missing'}).${cachedNote}`
                 : `⚠️ 対象ゾーン ${soaMatch.zone} の SOA が AA=1 で返りませんでした (AA: ${soaMatch.authoritative}, SOA: ${soaMatch.soaPresent ? 'あり' : 'なし'})。${cachedNote}`;
+            const otherOwners = soaMatch.otherAuthoritySoaOwners || [];
+            if (!otherOwners.length) return failureText;
+            return `${failureText}\n${isEnglish
+                ? `⚠️ The AA=1 response contained SOA records for other zones in the Authority section: ${otherOwners.join(', ')}.`
+                : `⚠️ AA=1 の応答の Authority セクションに、対象ゾーン以外の SOA が含まれていました: ${otherOwners.join(', ')}。`}`;
         }
         return `⚠️ ${translateSoaFailureDetail(soaMatch.failure.detail)}`;
     }
