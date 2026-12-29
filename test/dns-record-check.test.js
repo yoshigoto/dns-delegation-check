@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-function createElement() {
+function createElement(tagName) {
     const classes = new Set();
     return {
+        tagName,
         children: [],
         classList: {
             add(...names) { names.forEach(name => classes.add(name)); },
@@ -194,13 +195,18 @@ test('概要に入力名とゾーン頂点を分けて表示する', () => {
     const expected = { A: [], AAAA: [], invalid: { A: [], AAAA: [] } };
 
     renderRecordCheck(recordCheck, expected);
-    let metadata = elements.get('summary').children[1].children;
-    assert.equal(metadata[0].textContent, '入力した名前: www.example.com');
-    assert.equal(metadata[1].textContent, 'ゾーン頂点（DNS 設定の基準となる名前）: example.com');
+    let metadata = elements.get('summary').children[1];
+    assert.equal(metadata.tagName, 'dl');
+    assert.deepEqual(metadata.children.map(item => item.children.map(child => [child.tagName, child.textContent])), [
+        [['dt', '入力した名前'], ['dd', 'www.example.com']],
+        [['dt', 'ゾーン頂点（DNS 設定の基準となる名前）'], ['dd', 'example.com']],
+        [['dt', '確認した権威 DNS サーバーの接続先 IP アドレス'], ['dd', '0 件']],
+        [['dt', '親の委任 NS と子の権威 NS'], ['dd', '未確認']]
+    ]);
 
     renderRecordCheck({ ...recordCheck, zoneApex: null }, expected);
-    metadata = elements.get('summary').children[1].children;
-    assert.equal(metadata[1].textContent, 'ゾーン頂点（DNS 設定の基準となる名前）: 特定できません');
+    metadata = elements.get('summary').children[1];
+    assert.equal(metadata.children[1].children[1].textContent, '特定できません');
 });
 
 test('確認不足は優先所見だけに表示し、その他の確認結果に重複させない', () => {
@@ -405,8 +411,8 @@ test('サマリーに親の委任 NS と子の権威 NS の比較結果を表示
         }
     }, expected);
     assert.equal(
-        elements.get('summary').children[1].children[3].textContent,
-        '親の委任 NS と子の権威 NS: 一致（1/1 台）'
+        elements.get('summary').children[1].children[3].children[1].textContent,
+        '一致（1/1 台）'
     );
 
     renderRecordCheck({
@@ -423,8 +429,8 @@ test('サマリーに親の委任 NS と子の権威 NS の比較結果を表示
         }
     }, expected);
     assert.equal(
-        elements.get('summary').children[1].children[3].textContent,
-        '親の委任 NS と子の権威 NS: 一部未確認（照合できた 1/1 台は一致、親の委任情報を確認できない親サーバー 1 台、比較できない子の権威 DNS サーバー 1 台）'
+        elements.get('summary').children[1].children[3].children[1].textContent,
+        '一部未確認（照合できた 1/1 台は一致、親の委任情報を確認できない親サーバー 1 台、比較できない子の権威 DNS サーバー 1 台）'
     );
 
     renderRecordCheck({
@@ -438,8 +444,8 @@ test('サマリーに親の委任 NS と子の権威 NS の比較結果を表示
         }
     }, expected);
     assert.equal(
-        elements.get('summary').children[1].children[3].textContent,
-        '親の委任 NS と子の権威 NS: 不一致（1/2 台）'
+        elements.get('summary').children[1].children[3].children[1].textContent,
+        '不一致（1/2 台）'
     );
 
     renderRecordCheck({
@@ -447,10 +453,10 @@ test('サマリーに親の委任 NS と子の権威 NS の比較結果を表示
         parentDelegationUnavailable: true,
         parentChildNsComparison: null
     }, expected);
-    const unavailableSummary = elements.get('summary').children[1].children[3];
+    const unavailableSummary = elements.get('summary').children[1].children[3].children[1];
     assert.equal(
         getElementText(unavailableSummary),
-        '親の委任 NS と子の権威 NS: 比較できません'
+        '比較できません'
     );
     assert.equal(unavailableSummary.children.length, 0);
 });
@@ -707,7 +713,8 @@ test('期待値比較は接続先 IP ごとに判定し、権威サーバー名�
     const summary = elements.get('summary');
     const comparison = elements.get('expected-comparisons').children[0];
     const rows = comparison.children[3].children[0].children[1].children;
-    assert.match(summary.children[1].children[2].textContent, /確認した権威 DNS サーバーの接続先 IP アドレス: 6 件/);
+    assert.equal(summary.children[1].children[2].children[0].textContent, '確認した権威 DNS サーバーの接続先 IP アドレス');
+    assert.equal(summary.children[1].children[2].children[1].textContent, '6 件');
     assert.match(comparison.children[2].textContent, /確認した 6 件の接続先 IP アドレスのうち 6 件で、指定した値と異なります/);
     assert.equal(rows.length, 6);
     assert.equal(rows[0].children[0].textContent, 'ns1.example.com (192.0.2.1)');

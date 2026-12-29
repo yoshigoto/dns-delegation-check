@@ -114,12 +114,23 @@
         }
         .summary-meta {
             margin: 12px 0 0;
-            padding-left: 1.5em;
             color: #455a64;
             text-align: left;
         }
-        .summary-meta li + li {
-            margin-top: 4px;
+        .summary-meta > div {
+            display: grid;
+            grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+            gap: 12px;
+            padding: 8px 0;
+            border-top: 1px solid #dfeaf7;
+        }
+        .summary-meta dt {
+            color: #34495e;
+            font-weight: bold;
+        }
+        .summary-meta dd {
+            margin: 0;
+            overflow-wrap: anywhere;
         }
         .result-section {
             margin: 24px 0;
@@ -335,6 +346,10 @@
             .input-group.domain-group, button {
                 grid-column: 1;
             }
+            .summary-meta > div {
+                grid-template-columns: 1fr;
+                gap: 3px;
+            }
             .record-table th {
                 width: 88px;
             }
@@ -517,14 +532,15 @@ function parentChildNsComparisonStatus(recordCheck) {
     return 'match';
 }
 
-function formatParentChildNsComparison(recordCheck) {
-    const label = '親の委任 NS と子の権威 NS';
+const parentChildNsComparisonLabel = '親の委任 NS と子の権威 NS';
+
+function formatParentChildNsComparisonValue(recordCheck) {
     const status = parentChildNsComparisonStatus(recordCheck);
     if (status === 'unavailable') {
-        return `${label}: 比較できません`;
+        return '比較できません';
     }
     const comparison = recordCheck.parentChildNsComparison;
-    if (status === 'unconfirmed') return `${label}: 未確認`;
+    if (status === 'unconfirmed') return '未確認';
     const parentComparison = recordCheck.parentNsComparison;
     const unconfirmedParentServerCount =
         (parentComparison?.missingServers?.length || 0) +
@@ -539,12 +555,12 @@ function formatParentChildNsComparison(recordCheck) {
     }
     if (status === 'mismatch') {
         const detail = unconfirmedDetails.length > 0 ? `、${unconfirmedDetails.join('、')}` : '';
-        return `${label}: 不一致（${comparison.mismatchingServerCount}/${comparison.checkedServerCount} 台${detail}）`;
+        return `不一致（${comparison.mismatchingServerCount}/${comparison.checkedServerCount} 台${detail}）`;
     }
     if (status === 'partial') {
-        return `${label}: 一部未確認（照合できた ${comparison.matchingServerCount}/${comparison.checkedServerCount} 台は一致、${unconfirmedDetails.join('、')}）`;
+        return `一部未確認（照合できた ${comparison.matchingServerCount}/${comparison.checkedServerCount} 台は一致、${unconfirmedDetails.join('、')}）`;
     }
-    return `${label}: 一致（${comparison.matchingServerCount}/${comparison.checkedServerCount} 台）`;
+    return `一致（${comparison.matchingServerCount}/${comparison.checkedServerCount} 台）`;
 }
 
 function formatParentDelegationNs(recordCheck) {
@@ -671,7 +687,7 @@ function analyzeRecords(recordCheck, expected) {
         const unconfirmedChildren = recordCheck.parentChildNsComparison?.unconfirmedServers || [];
         const details = [parentChildNsStatus === 'unavailable'
             ? '親の委任 NS と子の権威 NS: 比較できません'
-            : formatParentChildNsComparison(recordCheck)];
+            : `${parentChildNsComparisonLabel}: ${formatParentChildNsComparisonValue(recordCheck)}`];
         if (missingParents.length > 0) {
             details.push(`委任 NS 名を確認できなかった親サーバー: ${missingParents.map(formatServerDestination).join(', ')}`);
         }
@@ -943,16 +959,20 @@ function renderRecordCheck(recordCheck, expected) {
                 ? '指定した IP アドレスと DNS の回答が一致しました'
                 : '現在の DNS の回答を確認しました';
     summary.replaceChildren(summaryTitle);
-    const metadata = document.createElement('ul');
+    const metadata = document.createElement('dl');
     metadata.className = 'summary-meta';
-    for (const text of [
-        `入力した名前: ${recordCheck.name}`,
-        `ゾーン頂点（DNS 設定の基準となる名前）: ${recordCheck.zoneApex || '特定できません'}`,
-        `確認した権威 DNS サーバーの接続先 IP アドレス: ${recordCheck.queriedServerCount} 件`,
-        formatParentChildNsComparison(recordCheck)
+    for (const [label, value] of [
+        ['入力した名前', recordCheck.name],
+        ['ゾーン頂点（DNS 設定の基準となる名前）', recordCheck.zoneApex || '特定できません'],
+        ['確認した権威 DNS サーバーの接続先 IP アドレス', `${recordCheck.queriedServerCount} 件`],
+        [parentChildNsComparisonLabel, formatParentChildNsComparisonValue(recordCheck)]
     ]) {
-        const item = document.createElement('li');
-        item.textContent = text;
+        const item = document.createElement('div');
+        const term = document.createElement('dt');
+        term.textContent = label;
+        const description = document.createElement('dd');
+        description.textContent = value;
+        item.append(term, description);
         metadata.appendChild(item);
     }
     summary.appendChild(metadata);
