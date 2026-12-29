@@ -688,6 +688,16 @@ function analyzeRecords(recordCheck, expected) {
         const details = [parentChildNsStatus === 'unavailable'
             ? '親の委任 NS と子の権威 NS: 比較できません'
             : `${parentChildNsComparisonLabel}: ${formatParentChildNsComparisonValue(recordCheck)}`];
+        if (parentChildNsStatus === 'unconfirmed') {
+            details.push('比較に必要な情報がそろわず、比較結果を取得できませんでした。');
+            if (recordCheck.zoneApex && recordCheck.zoneApex === recordCheck.name) {
+                for (const server of servers) {
+                    const result = server.records.find(record => record.type === 'NS');
+                    if (!result) continue;
+                    details.push(`ゾーン頂点の NS の問い合わせ結果: ${formatServerDestination(server)}: ${formatRecordStatus(result.status)}${result.authoritative ? ' (AA=1)' : ' (権威応答を確認できません)'}`);
+                }
+            }
+        }
         if (missingParents.length > 0) {
             details.push(`委任 NS 名を確認できなかった親サーバー: ${missingParents.map(formatServerDestination).join(', ')}`);
         }

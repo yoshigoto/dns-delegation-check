@@ -685,6 +685,41 @@ test('親子 NS の比較が不十分な場合は理由と確認先を優先所�
     }
 });
 
+test('親子 NS を一つも比較できない場合はゾーン頂点への NS 問い合わせ結果を表示する', () => {
+    const { analyzeRecords, renderRecordCheck, elements } = loadAnalysis();
+    const recordCheck = {
+        name: 'example.com',
+        zoneApex: 'example.com',
+        queryTypes: ['NS'],
+        incomplete: false,
+        parentChildNsComparison: null,
+        servers: [{
+            server: '192.0.2.1',
+            serverName: 'ns1.example.com',
+            records: [{ type: 'NS', status: 'NO_DATA', authoritative: true, answers: [] }]
+        }, {
+            server: '192.0.2.2',
+            serverName: 'ns2.example.com',
+            records: [{ type: 'NS', status: 'TIMEOUT', authoritative: false, answers: [] }]
+        }]
+    };
+    const expected = { A: [], AAAA: [], invalid: { A: [], AAAA: [] } };
+    const finding = analyzeRecords(recordCheck, expected).priority.find(item =>
+        item.category === '親子間の NS 名の確認不足');
+    assert.match(finding.detail, /比較に必要な情報がそろわず/);
+    assert.match(finding.detail, /ns1\.example\.com \(192\.0\.2\.1\): この種類のレコードはありません \(NO_DATA\) \(AA=1\)/);
+    assert.match(finding.detail, /ns2\.example\.com \(192\.0\.2\.2\): 応答がありません \(TIMEOUT\) \(権威応答を確認できません\)/);
+    renderRecordCheck(recordCheck, expected);
+    const renderedFinding = elements.get('priority-findings').children.find(item =>
+        item.children[0].textContent.includes('親子間の NS 名の確認不足'));
+    assert.equal(getElementText(renderedFinding.children[1]), finding.detail);
+
+    const nonApexFinding = analyzeRecords({ ...recordCheck, name: 'www.example.com' }, expected)
+        .priority.find(item => item.category === '親子間の NS 名の確認不足');
+    assert.match(nonApexFinding.detail, /比較に必要な情報がそろわず/);
+    assert.doesNotMatch(nonApexFinding.detail, /ゾーン頂点の NS の問い合わせ結果/);
+});
+
 test('期待値比較は接続先 IP ごとに判定し、権威サーバー名と IP を併記する', () => {
     const { renderRecordCheck, elements } = loadAnalysis();
     const servers = ['ns1.example.com', 'ns2.example.com', 'ns3.example.com'].flatMap((serverName, index) => [
