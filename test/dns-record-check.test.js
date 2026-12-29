@@ -175,9 +175,32 @@ test('DNSレコード確認は期待値との差と権威サーバー間の差�
     const serverDifference = analysis.priority.find(item => item.category === '権威 DNS サーバーごとの違い');
     assert.match(serverDifference.confirmation, /各サーバーの値を見比べ.*意図した違いか/);
     const zoneApexNotice = analysis.other.find(item => item.category === 'ドメインの管理範囲');
+    assert.equal(zoneApexNotice.title, '入力した名前はゾーン頂点ではありません');
+    assert.match(zoneApexNotice.detail, /入力した名前 www\.example\.com は、ゾーン頂点 example\.com ではありません/);
     assert.match(zoneApexNotice.detail, /NS や SOA での「この種類のレコードはありません \(NO_DATA\)」/);
     assert.doesNotMatch(zoneApexNotice.detail, /該当レコードなし/);
     assert.match(zoneApexNotice.confirmation, /表示されたゾーン頂点 example\.com を入力して再確認/);
+});
+
+test('概要に入力名とゾーン頂点を分けて表示する', () => {
+    const { renderRecordCheck, elements } = loadAnalysis();
+    const recordCheck = {
+        name: 'www.example.com',
+        zoneApex: 'example.com',
+        queryTypes: [],
+        queriedServerCount: 0,
+        servers: []
+    };
+    const expected = { A: [], AAAA: [], invalid: { A: [], AAAA: [] } };
+
+    renderRecordCheck(recordCheck, expected);
+    let metadata = elements.get('summary').children[1].children;
+    assert.equal(metadata[0].textContent, '入力した名前: www.example.com');
+    assert.equal(metadata[1].textContent, 'ゾーン頂点（DNS 設定の基準となる名前）: example.com');
+
+    renderRecordCheck({ ...recordCheck, zoneApex: null }, expected);
+    metadata = elements.get('summary').children[1].children;
+    assert.equal(metadata[1].textContent, 'ゾーン頂点（DNS 設定の基準となる名前）: 特定できません');
 });
 
 test('確認不足は優先所見だけに表示し、その他の確認結果に重複させない', () => {
@@ -651,7 +674,7 @@ test('親子 NS の比較が不十分な場合は理由と確認先を優先所�
             assert.match(finding.children[2].textContent, /親子ゾーンが同じ権威 DNS サーバーで提供.*構成が意図したものか/);
         } else {
             assert.equal(finding.children[2].className, 'finding-confirmation');
-            assert.match(finding.children[2].textContent, /参考：親の委任にある NS 名.*権威 DNS サーバーごとの回答.*ゾーン頂点に NS があるか.*CNAME になっていないか/s);
+            assert.match(finding.children[2].textContent, /権威 DNS サーバーごとの回答.*ゾーン頂点に NS があるか.*CNAME になっていないか/s);
         }
     }
 });
